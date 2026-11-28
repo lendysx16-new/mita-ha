@@ -184,6 +184,22 @@ class HysteriaTests(unittest.TestCase):
         self.assertEqual(view[0]["day_down"], "5.0KiB")
         self.assertEqual(view[0]["day_up"], "3.0KiB")
 
+    def test_last_activity_uses_sample_time_and_ignores_unchanged_counters(self):
+        base = 500000 * 3600
+        polls = [{"alice": {"tx": 10, "rx": 0}}, {"alice": {"tx": 10, "rx": 0}},
+                 {"alice": {"tx": 10, "rx": 5}}]
+        stamps = []
+        with mock.patch.object(app, "hy2_api", side_effect=polls), \
+                mock.patch.object(app.time, "time") as clock:
+            for offset in (60, 120, 180):
+                clock.return_value = base + offset
+                app.poll_hysteria2_traffic()
+                view = app.hy2_traffic_rows()["alice"]
+                stamps.append(app.datetime.fromisoformat(view["last_active"]).timestamp())
+        self.assertEqual(stamps, [base + 60, base + 60, base + 180])
+        self.assertEqual(view["day_down"], "10B")
+        self.assertEqual(view["day_up"], "5B")
+
     def test_cumulative_counters_do_not_double_count_and_survive_restart(self):
         samples = [
             {"alice": {"tx": 4096, "rx": 1024}},

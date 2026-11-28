@@ -3628,14 +3628,17 @@ def hy2_hourly_buckets(buckets, now):
 
 
 def hy2_traffic_rows():
-    history = hy2_traffic_state()["hours"]
-    now = int(time.time() // 3600)
+    state = hy2_traffic_state()
+    history = state["hours"]
+    last_samples = state.get("last_activity", {})
+    now_seconds = int(time.time())
+    now = now_seconds // 3600
     result = {}
     for account_id, buckets in history.items():
         if not isinstance(buckets, dict):
             continue
         sums = [[0, 0] for _ in range(3)]
-        last = "-"
+        last_hour = None
         for hour, down, up in hy2_hourly_buckets(buckets, now):
             age = now - hour
             for i, window in enumerate((24, 7 * 24, 30 * 24)):
@@ -3643,8 +3646,13 @@ def hy2_traffic_rows():
                     sums[i][0] += down
                     sums[i][1] += up
             if age < 30 * 24 and (down or up):
-                stamp = datetime.fromtimestamp(hour * 3600, tz=timezone.utc).isoformat().replace("+00:00", "Z")
-                last = latest_activity((last, stamp))
+                last_hour = hour if last_hour is None else max(last_hour, hour)
+        last = "-"
+        if last_hour is not None:
+            seconds = last_samples.get(account_id)
+            if type(seconds) is not int or not last_hour * 3600 <= seconds <= now_seconds:
+                seconds = last_hour * 3600
+            last = datetime.fromtimestamp(seconds, tz=timezone.utc).isoformat().replace("+00:00", "Z")
         result[account_id] = {
             **{field: format_iec_bytes(value) for field, value in zip(TRAFFIC_FIELDS, sum(sums, []))},
             "last_active": last,
@@ -3966,7 +3974,9 @@ def poll_hysteria2_traffic():
         state = hy2_traffic_state()
         history = state["hours"]
         previous = state["counters"] if state.get("generation", "") == generation else {}
-        current_hour = int(time.time() // 3600)
+        sampled_at = int(time.time())
+        current_hour = sampled_at // 3600
+        last_activity = state.get("last_activity", {})
         for name, counters in traffic.items():
             if not isinstance(name, str) or not isinstance(counters, dict):
                 continue
@@ -3986,11 +3996,15 @@ def poll_hysteria2_traffic():
                 entry = buckets.setdefault(str(current_hour), [0, 0])
                 entry[0] += delta_tx  # Hysteria tx = download towards client
                 entry[1] += delta_rx  # Hysteria rx = upload from client
+                last_activity[name] = sampled_at
             previous[name] = [tx, rx]
         floor = current_hour - 30 * 24
         state["hours"] = {name: {key: value for key, value in buckets.items() if int(key) >= floor}
                           for name, buckets in history.items()}
         state["counters"] = previous
+        state["last_activity"] = {name: stamp for name, stamp in last_activity.items()
+                                  if name in state["hours"] and type(stamp) is int
+                                  and floor * 3600 <= stamp <= sampled_at}
         state["generation"] = generation
         write_json(HY2_TRAFFIC_PATH, state)
 
