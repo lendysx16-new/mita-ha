@@ -3603,9 +3603,19 @@ def hy2_traffic_state():
     Old installations stored the hourly buckets directly at the top level.
     """
     state = load_json(HY2_TRAFFIC_PATH, {})
-    if state.get("version") == 2:
+    if state.get("version") == 3:
         return state
-    return {"version": 2, "hours": state, "counters": {}}
+    if state.get("version") != 2:
+        state = {"hours": state, "counters": {}}
+    # Older versions wrote [tx, rx] into [download, upload] buckets.
+    # Keep the cumulative baselines in API order so the next poll counts only new bytes.
+    state["hours"] = {
+        name: {hour: [counts[1], counts[0]] for hour, counts in buckets.items()
+               if isinstance(counts, list) and len(counts) == 2}
+        for name, buckets in state["hours"].items() if isinstance(buckets, dict)
+    }
+    state["version"] = 3
+    return state
 
 
 def hy2_generation():
@@ -3994,8 +4004,8 @@ def poll_hysteria2_traffic():
             if delta_tx or delta_rx:
                 buckets = history.setdefault(name, {})
                 entry = buckets.setdefault(str(current_hour), [0, 0])
-                entry[0] += delta_tx  # Hysteria tx = download towards client
-                entry[1] += delta_rx  # Hysteria rx = upload from client
+                entry[0] += delta_rx  # Remote to server to client (download)
+                entry[1] += delta_tx  # Client to server to remote (upload)
                 last_activity[name] = sampled_at
             previous[name] = [tx, rx]
         floor = current_hour - 30 * 24

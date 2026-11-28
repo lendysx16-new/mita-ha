@@ -171,7 +171,7 @@ class HysteriaTests(unittest.TestCase):
             self.assertIsNone(app.hy2_authenticate(app.hy2_credential("dev_abc", "secret-dev")))
 
     def test_hysteria_counters_are_added_to_mita_counters(self):
-        with mock.patch.object(app, "hy2_api", return_value={"alice": {"tx": 4096, "rx": 1024}}):
+        with mock.patch.object(app, "hy2_api", return_value={"alice": {"tx": 1024, "rx": 4096}}):
             app.poll_hysteria2_traffic()
         rows = app.hy2_traffic_rows()
         self.assertEqual(rows["alice"]["day_down"], "4.0KiB")
@@ -186,8 +186,8 @@ class HysteriaTests(unittest.TestCase):
 
     def test_last_activity_uses_sample_time_and_ignores_unchanged_counters(self):
         base = 500000 * 3600
-        polls = [{"alice": {"tx": 10, "rx": 0}}, {"alice": {"tx": 10, "rx": 0}},
-                 {"alice": {"tx": 10, "rx": 5}}]
+        polls = [{"alice": {"tx": 0, "rx": 10}}, {"alice": {"tx": 0, "rx": 10}},
+                 {"alice": {"tx": 5, "rx": 10}}]
         stamps = []
         with mock.patch.object(app, "hy2_api", side_effect=polls), \
                 mock.patch.object(app.time, "time") as clock:
@@ -202,9 +202,9 @@ class HysteriaTests(unittest.TestCase):
 
     def test_cumulative_counters_do_not_double_count_and_survive_restart(self):
         samples = [
-            {"alice": {"tx": 4096, "rx": 1024}},
-            {"alice": {"tx": 4096, "rx": 1024}},
-            {"alice": {"tx": 5120, "rx": 1536}},
+            {"alice": {"tx": 1024, "rx": 4096}},
+            {"alice": {"tx": 1024, "rx": 4096}},
+            {"alice": {"tx": 1536, "rx": 5120}},
         ]
         with mock.patch.object(app, "hy2_api", side_effect=samples) as api:
             for _ in samples:
@@ -216,39 +216,56 @@ class HysteriaTests(unittest.TestCase):
         # A fresh process can have higher counters than the old one already.
         # Its generation marker still ensures those bytes are all accounted for.
         app.HY2_GENERATION_PATH.write_text("server-2")
-        with mock.patch.object(app, "hy2_api", return_value={"alice": {"tx": 8192, "rx": 2048}}):
+        with mock.patch.object(app, "hy2_api", return_value={"alice": {"tx": 2048, "rx": 8192}}):
             app.poll_hysteria2_traffic()
         self.assertEqual(app.hy2_traffic_rows()["alice"]["day_down"], "13.0KiB")
         self.assertEqual(app.hy2_traffic_rows()["alice"]["day_up"], "3.5KiB")
 
     def test_failed_checkpoint_does_not_clear_hysteria_counters(self):
-        with mock.patch.object(app, "hy2_api", return_value={"alice": {"tx": 4096, "rx": 1024}}), \
+        with mock.patch.object(app, "hy2_api", return_value={"alice": {"tx": 1024, "rx": 4096}}), \
              mock.patch.object(app, "write_json", side_effect=OSError("disk full")):
             with self.assertRaises(OSError):
                 app.poll_hysteria2_traffic()
         self.assertFalse(app.HY2_TRAFFIC_PATH.exists())
 
-        with mock.patch.object(app, "hy2_api", return_value={"alice": {"tx": 6144, "rx": 2048}}):
+        with mock.patch.object(app, "hy2_api", return_value={"alice": {"tx": 2048, "rx": 6144}}):
             app.poll_hysteria2_traffic()
         self.assertEqual(app.hy2_traffic_rows()["alice"]["day_down"], "6.0KiB")
         self.assertEqual(app.hy2_traffic_rows()["alice"]["day_up"], "2.0KiB")
 
     def test_sample_is_discarded_if_hysteria_restarts_mid_request(self):
         with mock.patch.object(app, "hy2_generation", side_effect=["server-1", "server-2"]), \
-             mock.patch.object(app, "hy2_api", return_value={"alice": {"tx": 4096, "rx": 1024}}):
+             mock.patch.object(app, "hy2_api", return_value={"alice": {"tx": 1024, "rx": 4096}}):
             with self.assertRaisesRegex(ValueError, "restarted during"):
                 app.poll_hysteria2_traffic()
         self.assertFalse(app.HY2_TRAFFIC_PATH.exists())
 
     def test_old_hourly_history_is_migrated_without_losing_totals(self):
         app.write_json(app.HY2_TRAFFIC_PATH, {
-            "alice": {str(int(time.time() // 3600)): [1024, 512]},
+            "alice": {str(int(time.time() // 3600)): [512, 1024]},
         })
-        with mock.patch.object(app, "hy2_api", return_value={"alice": {"tx": 2048, "rx": 1024}}):
+        with mock.patch.object(app, "hy2_api", return_value={"alice": {"tx": 1024, "rx": 2048}}):
             app.poll_hysteria2_traffic()
         self.assertEqual(app.hy2_traffic_rows()["alice"]["day_down"], "3.0KiB")
         self.assertEqual(app.hy2_traffic_rows()["alice"]["day_up"], "1.5KiB")
-        self.assertEqual(app.load_json(app.HY2_TRAFFIC_PATH, {})["version"], 2)
+        self.assertEqual(app.load_json(app.HY2_TRAFFIC_PATH, {})["version"], 3)
+
+    def test_version_two_history_swaps_once_and_keeps_raw_counter_baseline(self):
+        hour = str(int(time.time() // 3600))
+        app.write_json(app.HY2_TRAFFIC_PATH, {
+            "version": 2, "hours": {"alice": {hour: [40, 400]}},
+            "counters": {"alice": [40, 400]}, "generation": app.hy2_generation(),
+        })
+        old = app.hy2_traffic_rows()["alice"]
+        self.assertEqual((old["day_down"], old["day_up"]), ("400B", "40B"))
+        with mock.patch.object(app, "hy2_api", return_value={"alice": {"tx": 41, "rx": 405}}):
+            app.poll_hysteria2_traffic()
+            app.poll_hysteria2_traffic()
+        state = app.load_json(app.HY2_TRAFFIC_PATH, {})
+        self.assertEqual(state["version"], 3)
+        self.assertEqual(state["counters"]["alice"], [41, 405])
+        current = app.hy2_traffic_rows()["alice"]
+        self.assertEqual((current["day_down"], current["day_up"]), ("405B", "41B"))
 
     def test_config_change_flushes_traffic_before_hysteria_restart(self):
         with mock.patch.object(app, "hy2_api", return_value={}), \
