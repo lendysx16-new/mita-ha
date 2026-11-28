@@ -214,6 +214,38 @@ td.num { font-variant-numeric: tabular-nums; }
 .traffic-table .child-row td { background: color-mix(in srgb, var(--muted) 35%, var(--card)); }
 .traffic-table .child-row td:first-child { padding-left: 36px; }
 #trafficUpdated { padding: 10px 22px; border-bottom: 1px solid var(--border); }
+/* Daily traffic card: Tabler card, segment and chart styling, scoped to Traffic. */
+.traffic-device-name { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.traffic-table .traffic-history-row[hidden], .traffic-table .child-row[hidden] { display: none; }
+.traffic-table .traffic-history-row > td { padding: 12px 18px 18px; background: var(--card); }
+.traffic-history { border: 1px solid var(--border); border-radius: 8px; padding: 16px; }
+.traffic-history-header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 12px; }
+.traffic-history-header h3 { margin: 0; font-size: 16px; }
+.traffic-history-meta, .traffic-legend { font-size: 12px; color: var(--muted-foreground); }
+.traffic-history-tools, .traffic-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.traffic-legend { margin: 10px 0 6px; }
+.traffic-legend span { display: inline-flex; align-items: center; gap: 5px; }
+.traffic-legend i { width: 8px; height: 8px; border-radius: 50%; background: var(--foreground); }
+.traffic-legend .traffic-upload { background: var(--muted-foreground); }
+.traffic-series-scroll { overflow-x: auto; padding-top: 27px; }
+.traffic-chart { display: grid; grid-template-columns: 54px 1fr; gap: 8px; min-width: calc(62px + var(--days) * 39px); }
+.traffic-axis { position: relative; height: 148px; }
+.traffic-axis span { position: absolute; right: 0; bottom: var(--level); transform: translateY(50%); font-size: 11px; white-space: nowrap; color: var(--muted-foreground); }
+.traffic-plot { position: relative; display: grid; grid-template-columns: repeat(var(--days), minmax(0, 1fr)); }
+.traffic-gridline { position: absolute; inset-inline: 0; bottom: calc(24px + 148px * var(--fraction)); border-top: 1px dashed var(--border); pointer-events: none; }
+.traffic-day { z-index: 1; min-width: 0; text-align: center; }
+.traffic-day-bars { height: 148px; display: flex; align-items: flex-end; justify-content: center; gap: 3px; padding: 0 3px; }
+.traffic-bar { position: relative; width: clamp(6px, 33%, 13px); height: var(--bar-height); min-height: 2px; border: 0; padding: 0; border-radius: 5px; background: var(--foreground); cursor: help; }
+.traffic-bar.traffic-upload { background: var(--muted-foreground); }
+.traffic-bar:focus-visible, .traffic-bar:hover { z-index: 2; outline: 2px solid var(--primary); outline-offset: 2px; }
+.traffic-bar:hover::after, .traffic-bar:focus-visible::after { content: attr(data-value); position: absolute; bottom: calc(100% + 5px); left: 50%; transform: translateX(-50%); background: var(--foreground); color: var(--card); padding: 3px 6px; border-radius: 5px; white-space: nowrap; font-size: 11px; }
+.traffic-day:first-of-type .traffic-bar::after { left: 0; transform: none; }
+.traffic-day:last-of-type .traffic-bar::after { left: auto; right: 0; transform: none; }
+.traffic-day-label { display: block; height: 24px; line-height: 24px; font-size: 11px; white-space: nowrap; color: var(--muted-foreground); }
+@media (max-width: 700px) {
+  .traffic-table .traffic-history-row > td { grid-column: 1 / -1; }
+  .traffic-history { padding: 12px; }
+}
 
 /* Status lines */
 .status-line { display: flex; gap: 9px; align-items: baseline; padding: 11px 14px; border-radius: var(--radius-sm); background: var(--secondary); overflow-wrap: anywhere; }
@@ -688,6 +720,7 @@ const userPath = (username, ...rest) => ['api/users', username, ...rest].map((p,
 const api = {
   state: () => request('api/state'),
   traffic: () => request('api/traffic'),
+  deviceTraffic: (username, id) => request(userPath(username, 'devices', id, 'traffic')),
   logDbStatus: () => request('api/log-db-status'),
   backupStatus: () => request('api/backup-status'),
   createUser: body => request('api/users', {method: 'POST', body}),
@@ -1057,7 +1090,7 @@ async function loadTraffic() {
       import(new URL('assets/traffic.mjs', BASE_URL).href),
       api.traffic(),
     ]);
-    renderTrafficRows($('#traffic'), data.users || [], {parseTime, displayTime, displayRelativeTime});
+    renderTrafficRows($('#traffic'), data.users || [], {parseTime, displayTime, displayRelativeTime}, api.deviceTraffic);
     $('#trafficUpdated').textContent = 'Updated ' + displayClock() + '. Rolling counters from mita.';
   } catch (e) {
     $('#trafficUpdated').textContent = 'Unable to load traffic: ' + e.message;

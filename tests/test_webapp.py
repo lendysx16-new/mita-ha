@@ -105,6 +105,34 @@ class AdminAPITests(unittest.TestCase):
         users[0]["allow_loopback_ip"] = True
         self.assertFalse(app.build_mita_config(users, app.get_settings())["users"][0]["allowLoopbackIP"])
 
+    def test_daily_traffic_combines_protocols_only_for_the_requested_device(self):
+        users = app.get_users()
+        device_id = "0123456789abcdef"
+        account = "first-device"
+        users[0]["devices"] = [{"id": device_id, "mita_username": account}]
+        app.write_json(app.USERS_PATH, users)
+        now = app.datetime(2026, 11, 28, 12, tzinfo=app.timezone.utc)
+        hour = int(now.timestamp() // 3600)
+        history = {"hours": {account: {str(hour): [200, 30], str(hour - 24): [0, 4],
+                                      str(hour + 1): [999, 999], "bad": [999, 999]},
+                             "another-device": {str(hour): [900, 900]}}}
+        path = f"/api/users/first/devices/{device_id}/traffic"
+        with mock.patch.object(app, "get_mita_daily_traffic", return_value={"2026-11-28": [100, 20]}) as mieru, \
+                mock.patch.object(app, "hy2_traffic_state", return_value=history), \
+                mock.patch.object(app, "datetime", wraps=app.datetime) as clock:
+            clock.now.return_value = now
+            self.assertEqual(self.call("GET", path, auth=False)[0], 401)
+            self.assertEqual(self.call("GET", path.replace(device_id, "f" * 16))[0], 404)
+            status, body = self.call("GET", path)
+            self.assertEqual(status, 200)
+            mieru.assert_called_once_with(account)
+        self.assertEqual(len(body["days"]), 30)
+        self.assertEqual(body["days"][:3], [
+            {"date": "2026-11-28", "down": 300, "up": 50},
+            {"date": "2026-11-27", "down": 0, "up": 4},
+            {"date": "2026-11-26", "down": 0, "up": 0},
+        ])
+
     def test_telegram_settings_and_test_message(self):
         token = "123456:example-token"
         path = Path(self.temp.name) / "notifications.json"

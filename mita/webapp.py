@@ -27,7 +27,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from collections import deque
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from email.errors import MessageError
 from email.headerregistry import Address
 from email.message import EmailMessage
@@ -3612,6 +3612,21 @@ def hy2_generation():
     return HY2_GENERATION_PATH.read_text().strip() if HY2_GENERATION_PATH.exists() else ""
 
 
+def hy2_hourly_buckets(buckets, now):
+    if not isinstance(buckets, dict):
+        return
+    for key, counts in buckets.items():
+        try:
+            hour = int(key)
+            if not isinstance(counts, list) or len(counts) != 2:
+                continue
+            down, up = int(counts[0]), int(counts[1])
+            if min(down, up, hour) >= 0 and hour <= now:
+                yield hour, down, up
+        except (ValueError, TypeError, OverflowError):
+            continue
+
+
 def hy2_traffic_rows():
     history = hy2_traffic_state()["hours"]
     now = int(time.time() // 3600)
@@ -3621,16 +3636,7 @@ def hy2_traffic_rows():
             continue
         sums = [[0, 0] for _ in range(3)]
         last = "-"
-        for key, counts in buckets.items():
-            try:
-                hour = int(key)
-                if not isinstance(counts, list) or len(counts) != 2:
-                    continue
-                down, up = int(counts[0]), int(counts[1])
-                if min(down, up) < 0 or hour > now:
-                    continue
-            except (ValueError, TypeError):
-                continue
+        for hour, down, up in hy2_hourly_buckets(buckets, now):
             age = now - hour
             for i, window in enumerate((24, 7 * 24, 30 * 24)):
                 if age < window:
@@ -3644,6 +3650,37 @@ def hy2_traffic_rows():
             "last_active": last,
         }
     return result
+
+
+def get_mita_daily_traffic(account):
+    proc = subprocess.run(
+        ["/usr/bin/mita", "get", "users", "daily", account],
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=10,
+    )
+    if proc.returncode != 0:
+        raise RuntimeError("Mieru daily traffic is unavailable")
+    try:
+        days = json.loads(proc.stdout)
+        if not isinstance(days, dict):
+            raise ValueError
+    except ValueError as exc:
+        raise RuntimeError("Mieru returned invalid daily traffic") from exc
+    return days
+
+
+def get_device_daily_traffic(account, now=None):
+    now = now if now is not None else datetime.now(timezone.utc)
+    today = now.astimezone(timezone.utc).date()
+    dates = [(today - timedelta(days=ago)).isoformat() for ago in range(30)]
+    mieru = get_mita_daily_traffic(account)
+    totals = {day: list(mieru.get(day, (0, 0))) for day in dates}
+    hours = hy2_traffic_state()["hours"].get(account)
+    for hour, down, up in hy2_hourly_buckets(hours, int(now.timestamp() // 3600)):
+        date = datetime.fromtimestamp(hour * 3600, tz=timezone.utc).date().isoformat()
+        if date in totals:
+            totals[date][0] += down
+            totals[date][1] += up
+    return [{"date": day, "down": down, "up": up} for day, (down, up) in totals.items()]
 
 
 def merge_protocol_traffic(mita_row, hy2_row):
@@ -4338,6 +4375,7 @@ ADMIN_ROUTES = [
     ("GET", r"/assets/(?P<asset>traffic\.mjs|vendor/(?:preact|htm)\.mjs)", "asset"),
     ("GET", r"/api/state", "get_state"),
     ("GET", r"/api/traffic", "get_traffic"),
+    ("GET", USER + r"/devices/(?P<device_id>[A-Fa-f0-9]{16})/traffic", "get_device_traffic"),
     ("GET", r"/api/log-db-status", "get_log_db"),
     ("GET", r"/api/backup-status", "get_backup"),
     ("POST", r"/api/users", "create_user"),
@@ -4482,6 +4520,17 @@ class AdminHandler(CommonHandler):
             return HTTPStatus.OK, {"users": get_traffic_view()}
         except (RuntimeError, subprocess.SubprocessError, OSError) as exc:
             raise ApiError(HTTPStatus.SERVICE_UNAVAILABLE, str(exc)) from exc
+
+    def route_get_device_traffic(self, username, device_id):
+        user = find_user(get_users(), username)
+        account = next((device.get("mita_username") for device in user.get("devices", [])
+                        if device.get("id") == device_id), None)
+        if not account:
+            raise ApiError(HTTPStatus.NOT_FOUND, "device not found")
+        try:
+            return HTTPStatus.OK, {"days": get_device_daily_traffic(account)}
+        except (RuntimeError, subprocess.SubprocessError, OSError) as exc:
+            raise ApiError(HTTPStatus.SERVICE_UNAVAILABLE, "Daily traffic is unavailable. Try again.") from exc
 
     def route_get_log_db(self):
         return HTTPStatus.OK, {"status": get_log_db_status()}
