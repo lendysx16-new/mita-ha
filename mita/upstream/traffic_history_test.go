@@ -14,7 +14,7 @@ import (
 )
 
 func TestWriteUserTrafficHistory(t *testing.T) {
-	now := time.UnixMilli(1800000000000)
+	now := time.UnixMilli(1800000000000 + 10*60*1000) // ten minutes into an hour
 	hour := time.Hour.Milliseconds()
 	start := now.UnixMilli() - now.UnixMilli()%hour
 	bucket := func(at, delta int64, label metricspb.RollUpLabel) *metricspb.History {
