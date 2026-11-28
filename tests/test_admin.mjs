@@ -602,21 +602,32 @@ test('subscription groups filter concrete servers and only the chosen config is 
   assert.equal(element('#outboundSubscriptionHeaders').value, '');
 });
 
-test('reopening an outbound restores its saved subscription fields', async () => {
+test('reopening an outbound restores its subscription and loads servers by outbound name', async () => {
   const {ctx, state, element} = setup();
   const source = {url: 'https://provider.example/sub?token=private', headers: 'User-Agent: Happ'};
   state.settings.outbounds = [{name: 'nl', outbound: {type: 'trojan'}, subscription: {refresh: false}}];
   await ctx.load();
   element('#outboundEditor').elements = {name: {value: '', focus() {}}, config: {value: '', focus() {}}};
+  const requests = [];
   ctx.fetch = async (url, request) => {
     assert.equal(request.method, 'POST');
-    assert.match(url, /\/outbounds\/nl\/subscription\/source$/);
-    return {ok: true, json: async () => source};
+    const path = new URL(url).pathname;
+    requests.push(path);
+    if (path.endsWith('/subscription/source')) return {ok: true, json: async () => source};
+    return {ok: true, json: async () => ({
+      groups: [], servers: [{name: 'NL', groups: [], config: {type: 'trojan', server: 'nl.example'}}], active_index: 0,
+    })};
   };
   await ctx.openOutboundEditor('nl');
   assert.equal(element('#outboundSubscriptionUrl').value, source.url);
   assert.equal(element('#outboundSubscriptionHeaders').value, source.headers);
   assert.equal(element('#outboundSubscriptionRefresh').checked, false);
+  await element('#loadOutboundSubscription').onclick();
+  assert.equal(element('#outboundSubscriptionStatus').textContent, '1 server loaded');
+  assert.equal(element('#outboundSubscriptionServer').value, '0');
+  assert.deepEqual(requests, [
+    '/api/outbounds/nl/subscription/source', '/api/outbounds/nl/subscription',
+  ]);
 });
 
 test('Hysteria status warns when subscriptions include a server that does not answer', async () => {

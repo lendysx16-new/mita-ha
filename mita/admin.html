@@ -1712,7 +1712,8 @@ function renderSubscriptionServers(activeIndex) {
 $('#loadOutboundSubscription').onclick = async () => {
   const source = subscriptionFields();
   const {url, headers} = source;
-  const saved = savedSubscriptionName && ((!url && !headers) || sameSubscriptionSource(source, savedSubscriptionSource));
+  const useSaved = (!url && !headers) || sameSubscriptionSource(source, savedSubscriptionSource);
+  const saved = useSaved ? savedSubscriptionName : null;
   if (!url && !saved) { toast('Enter a subscription URL.', 'error'); return; }
   const load = ++subscriptionLoad;
   const status = $('#outboundSubscriptionStatus');
