@@ -12,6 +12,20 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Detect frontend-only changes
+        id: changes
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          # Image steps are skipped when only the admin frontend, its Node tests or docs changed.
+          if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch ]] && bash scripts/frontend-only.sh "$BASE" "$GITHUB_SHA"; then
+            echo "Frontend-only change: skipping the image build and image-based checks."
+            echo "image=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "image=true" >> "$GITHUB_OUTPUT"
+          fi
       - name: Python syntax
         run: python3 -m py_compile mita/webapp.py mita/daemon.py
       - name: Backend regression tests
@@ -19,6 +33,7 @@ jobs:
       - name: Shell syntax and offline Linux installer checks
         run: |
           bash -n scripts/deploy-compose.sh
+          bash -n scripts/frontend-only.sh
           bash -n mita/run-backend.sh
           sh -n hysteria/watch.sh
           bash -n mita/install-linux.sh
@@ -56,13 +71,18 @@ jobs:
           from pathlib import Path
 
           source = Path("mita/webapp.py").read_text(encoding="utf-8")
-          html = Path("mita/admin.html").read_text(encoding="utf-8")
+          html = Path("mita/web/admin.html").read_text(encoding="utf-8")
           docker = Path("mita/Dockerfile").read_text(encoding="utf-8")
-          assert 'Path(__file__).with_name("admin.html")' in source
-          assert "COPY admin.html /app/admin.html" in docker
+          compose = Path("compose.yaml").read_text(encoding="utf-8")
+          assert 'WEB_DIR = Path(__file__).with_name("web")' in source
+          assert "COPY web/ /app/web/" in docker
+          assert "./mita/web:/app/web:ro" in compose
           assert "COPY clients.json /app/clients.json" in docker
-          required = ("users", "deviceUsers", "traffic", "refreshTraffic", "contactEmail", "backupStatus",
-                      "username", "password", "host", "port", "base",
+          for tag in ("mita-users", "mita-user-detail", "mita-traffic"):
+              assert f"<{tag} " in html, tag
+              assert f"customElements.define('{tag}'" in "".join(
+                  p.read_text(encoding="utf-8") for p in Path("mita/web/assets").glob("*.mjs")), tag
+          required = ("deviceUsers", "contactEmail", "backupStatus", "host", "port", "base",
                       "logLevel", "postgresDsn", "msg")
           for name in required:
               assert f'id="{name}"' in html, name
@@ -71,7 +91,8 @@ jobs:
           Path("/tmp/mita-admin.js").write_text(script.group(1), encoding="utf-8")
           PY
           node --check /tmp/mita-admin.js
-          node --test tests/test_admin.mjs
+          for module in mita/web/assets/*.mjs; do node --check "$module"; done
+          node --test tests/test_admin.mjs tests/test_users_view.mjs tests/test_user_detail_view.mjs tests/test_traffic_view.mjs
       - name: Validate subscription page
         run: |
           python3 - <<'PY'
@@ -94,6 +115,7 @@ jobs:
           node --test tests/test_subscription.mjs
 
       - name: Build the image and verify bundled awgm-box
+        if: steps.changes.outputs.image == 'true'
         run: |
           docker build -t mita-ci mita
           docker run --rm --network none --entrypoint /usr/local/bin/awgm-box mita-ci version
@@ -102,6 +124,7 @@ jobs:
           docker run --rm --network none awgm-box-ci version
 
       - name: awgm-box accepts the router config Mita generates
+        if: steps.changes.outputs.image == 'true'
         run: |
           # Every outbound type the share-link parser produces, policies with a local
           # rule set, reject/direct, Everything else and the PostgreSQL forward.
@@ -111,6 +134,7 @@ jobs:
             --entrypoint /usr/local/bin/awgm-box mita-ci check -c "$out/config.json"
 
       - name: Validate Hysteria 2.14 ACL with its real parser
+        if: steps.changes.outputs.image == 'true'
         run: |
           out="$PWD/ci-hysteria"
           python3 tests/render_hysteria_config.py "$out"

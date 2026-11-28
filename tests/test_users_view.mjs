@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {installDom, fire} from './dom_shim.mjs';
 
 const document = installDom();
-const {accessBadges, filterUsers, lastRefresh, avatarTone} = await import('../mita/assets/users.mjs');
+const {accessBadges, filterUsers, lastRefresh, avatarTone} = await import('../mita/web/assets/users.mjs');
 
 const rows = view => view.querySelector('tbody').querySelectorAll('tr');
 const tick = () => new Promise(resolve => setTimeout(resolve, 0));

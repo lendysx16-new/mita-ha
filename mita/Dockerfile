@@ -72,12 +72,11 @@ COPY --from=awgm-box-downloader /usr/local/bin/awgm-box /usr/local/bin/awgm-box
 COPY run-backend.sh /run-backend.sh
 COPY webapp.py /app/webapp.py
 COPY subscription.html /app/subscription.html
-COPY admin.html /app/admin.html
-COPY assets/ /app/assets/
+COPY web/ /app/web/
 COPY clients.json /app/clients.json
 
 RUN chmod 0755 /usr/bin/mita /run-backend.sh /app/webapp.py \
-    && chmod 0644 /app/subscription.html /app/admin.html /app/clients.json
+    && chmod 0644 /app/subscription.html /app/clients.json
 
 HEALTHCHECK --interval=5s --timeout=2s --start-period=30s --retries=12 \
     CMD python3 -c 'import socket; socket.create_connection(("127.0.0.1", 8098), timeout=2).close()' || exit 1

@@ -222,7 +222,7 @@ mita-users { display: block; }
 .traffic-pair span { display: block; line-height: 1.6; }
 .traffic-pair span:last-child { color: var(--muted-foreground); }
 .traffic-table td:first-child { min-width: 145px; }
-#trafficUpdated { padding: 10px 22px; border-bottom: 1px solid var(--border); }
+.traffic-updated { padding: 10px 22px; border-bottom: 1px solid var(--border); }
 /* Daily traffic card: Tabler card, segment and chart styling, scoped to Traffic. */
 .traffic-devices { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px; }
 .traffic-device-badge { max-width: 100%; border: 1px solid var(--border); border-radius: 5px; padding: 2px 7px; background: var(--secondary); color: var(--foreground); cursor: pointer; font: inherit; font-size: 11px; overflow-wrap: anywhere; }
@@ -415,41 +415,7 @@ dialog form { display: grid; gap: 10px; padding: 22px; }
 
       <div id="userDetailTab" class="tab-panel" aria-label="User details">
         <div class="detail-navigation"><button id="backToUsers" class="btn btn-secondary" type="button">← Back</button></div>
-        <section class="card">
-          <div class="card-header">
-            <div class="detail-title">
-              <span class="avatar detail-avatar" id="detailAvatar" aria-hidden="true">U</span>
-              <div><h2 id="detailUsername"></h2><p class="card-subtitle" id="detailAccess"></p></div>
-            </div>
-            <button id="detailDelete" class="btn btn-danger" type="button">Delete user</button>
-          </div>
-          <div id="detailPasswordWarning" class="notice-warning" role="alert" hidden>
-            <span><strong>Default password.</strong> This user still uses the public placeholder password from an old install. <span id="detailPasswordRisk"></span></span>
-            <button id="detailFixPassword" class="btn btn-sm" type="button">Reset password</button>
-          </div>
-          <div class="card-body">
-            <div class="detail-label">Subscription link</div>
-            <div class="detail-link-row">
-              <code id="detailSubscription" class="detail-subscription"></code>
-              <button id="detailCopy" class="btn btn-secondary" type="button">Copy link</button>
-              <a id="detailOpen" class="btn btn-secondary" href="#" target="_blank" rel="noopener noreferrer">Open</a>
-            </div>
-            <p class="field-help">The link contains a private access token. Share it only with this user.</p>
-          </div>
-          <div class="card-actions"><span class="field-help">Rotating invalidates the current link immediately.</span><button id="detailResetPassword" class="btn btn-secondary" type="button">Reset password</button><button id="detailRotate" class="btn btn-secondary" type="button">Rotate token</button></div>
-          <div class="generated-credential" id="detailPasswordPanel" hidden>
-            <div><strong>New legacy password</strong><p class="field-help">Shown only once. Clients using the old password must be updated.</p></div>
-            <label>Password<input id="detailPassword" type="text" readonly spellcheck="false"></label>
-            <div class="actions">
-              <button id="detailCopyPassword" class="btn btn-secondary" type="button">Copy password</button>
-              <button id="detailDismissPassword" class="btn btn-secondary" type="button">Dismiss</button>
-            </div>
-          </div>
-        </section>
-        <section class="card">
-          <div class="card-header"><div><h2>Devices and access</h2><p class="card-subtitle">HWID credentials and legacy access for this user.</p></div><span class="badge badge-subtle" id="detailDeviceCount"></span></div>
-          <div id="detailDeviceUsers"></div>
-        </section>
+        <mita-user-detail id="userDetailView"></mita-user-detail>
       </div>
 
       <div id="devicesTab" class="tab-panel" aria-label="Devices">
@@ -466,14 +432,7 @@ dialog form { display: grid; gap: 10px; padding: 22px; }
       </div>
 
       <div id="trafficTab" class="tab-panel" aria-label="Traffic">
-        <section class="card">
-          <div class="card-header"><div><h2>Traffic</h2><p class="card-subtitle">Per-user transfer totals and last activity. Refreshes every 30 seconds.</p></div><button id="refreshTraffic" class="btn btn-secondary" type="button">Refresh</button></div>
-          <div id="trafficUpdated" class="muted" aria-live="polite">Traffic counters are reported by mita per authenticated user.</div>
-          <div class="table-scroll"><table class="traffic-table">
-            <thead><tr><th>User / Device</th><th>Last active</th><th>24 hours</th><th>7 days</th><th>30 days</th></tr></thead>
-            <tbody id="traffic"></tbody>
-          </table></div>
-        </section>
+        <mita-traffic id="trafficView"></mita-traffic>
       </div>
 
       <div id="outboundsTab" class="tab-panel settings-stack" aria-label="Outbounds">
@@ -634,7 +593,6 @@ dialog form { display: grid; gap: 10px; padding: 22px; }
     </div>
   </main>
 </div>
-<dialog id="trafficHistoryDialog" aria-labelledby="trafficHistoryTitle"></dialog>
 <dialog id="confirmDialog" aria-labelledby="confirmTitle" aria-describedby="confirmText">
   <form method="dialog">
     <h2 id="confirmTitle">Are you sure?</h2>
@@ -858,7 +816,6 @@ function setTab(id) {
 function openUser(username) {
   if (!state.users.some(u => u.username === username)) return;
   if (state.tab === 'usersTab' || state.tab === 'devicesTab') state.returnTab = state.tab;
-  if (state.user !== username) hideDetailPassword();
   state.user = username;
   renderUserDetail();
   setTab('userDetailTab');
@@ -895,17 +852,6 @@ function syncPolling() {
 const refreshState = () => load().catch(e => toast('Unable to refresh: ' + e.message, 'error'));
 
 /* ---------- Users ---------- */
-const initial = name => String(name).slice(0, 1).toUpperCase();
-function accessBadges(u) {
-  return [
-    u.default_password && ['Default password', 'warning'],
-    u.allow_private_ip && ['LAN', false],
-    !u.allow_private_ip && ['Public only', true],
-    u.legacy_enabled ? ['Legacy', true] : ['HWID only', true],
-  ].filter(Boolean);
-}
-const deviceCountText = u => u.devices.length + (u.device_limit ? ' / ' + u.device_limit : '');
-
 /** The Users tab is the <mita-users> custom element from assets/users.mjs. */
 function renderUsers() {
   const view = $('#usersView');
@@ -929,100 +875,30 @@ function renderStats() {
 }
 
 /* ---------- User detail ---------- */
+/** The detail view is the <mita-user-detail> custom element from assets/user-detail.mjs. */
+function renderUserDetail() {
+  const view = $('#userDetailView');
+  view.services = {
+    clock: {parseTime, displayTime, displayRelativeTime},
+    api: {
+      updateUser: api.updateUser, resetPassword: api.resetPassword, rotateToken: api.rotateToken,
+      deleteUser: api.deleteUser, removeDevice: api.removeDevice,
+    },
+    refresh: load, confirm: confirmAction, copyText, toast,
+  };
+  view.canDelete = state.users.length > 1;
+  view.outboundEnabled = !!state.outbound_enabled;
+  view.proxyOutbounds = state.proxy_outbounds;
+  view.pendingProxyOutbounds = state.pending_proxy_outbounds;
+  view.user = currentUser();
+}
+
+/* ---------- Device directory ---------- */
 function deviceIdentity(d) {
   const name = d.name || 'Unnamed device';
   const meta = [d.os, d.os_version].filter(Boolean).join(' ');
   return html`<strong>${name}</strong>${meta && meta !== name ? html`<div class="device-meta">${meta}</div>` : ''}`;
 }
-function renderUserDetail() {
-  const u = currentUser();
-  if (!u) return;
-  $('#detailUsername').textContent = u.username;
-  $('#detailAvatar').textContent = initial(u.username);
-  $('#detailAccess').textContent = accessBadges(u).filter(([, tone]) => tone !== 'warning').map(([text]) => text).join(' · ');
-  $('#detailPasswordWarning').hidden = !u.default_password;
-  $('#detailPasswordRisk').textContent = u.legacy_enabled
-    ? 'Anyone can connect with it.'
-    : 'It is inactive while legacy access is off, but becomes usable if legacy access is enabled again.';
-  $('#detailSubscription').textContent = u.subscription_url;
-  $('#detailOpen').href = u.subscription_url;
-  $('#detailDeviceCount').textContent = deviceCountText(u) + ' devices';
-  const lastUser = state.users.length <= 1;
-  $('#detailDelete').disabled = lastUser;
-  $('#detailDelete').title = lastUser ? 'At least one user must remain' : '';
-
-  const lockLast = !u.legacy_enabled && u.devices.length === 1;
-  const devices = u.devices.length ? html`<div class="table-scroll"><table class="device-list">
-      <thead><tr><th>Device</th><th>HWID</th><th>Last subscription refresh</th><th><span class="sr-only">Actions</span></th></tr></thead>
-      <tbody>${u.devices.map(d => html`<tr>
-        <td data-label="Device">${deviceIdentity(d)}</td>
-        <td data-label="HWID"><code title="${d.hwid}">${d.hwid}</code></td>
-        <td data-label="Last refresh">${timeControl(d.last_seen, 'device:' + u.username + ':' + d.id)}</td>
-        <td class="row-actions"><button type="button" class="btn btn-danger btn-sm" data-remove-device="${d.id}" data-user="${u.username}"${attr('disabled', lockLast)} title="${lockLast ? 'Enable legacy access before removing the last device' : 'Remove device'}">Remove</button></td>
-      </tr>`)}</tbody></table></div>`
-    : html`<p class="muted device-empty">No HWID devices registered yet. Refresh the subscription from a supported client to register one.</p>`;
-
-  setHTML($('#detailDeviceUsers'), html`
-    <form class="device-settings" data-device-form="${u.username}">
-      <label>Device limit<input name="device_limit" data-device-limit type="number" min="0" max="100" required value="${u.device_limit}"><span class="field-help">0 = unlimited</span></label>
-      <div class="check-stack">
-        <label class="check"><input name="legacy_enabled" data-legacy type="checkbox"${attr('checked', u.legacy_enabled)}>Legacy credential enabled</label>
-        <label class="check"><input name="allow_private_ip" type="checkbox"${attr('checked', u.allow_private_ip)}>Allow private / LAN IPs</label>
-      </div>
-      ${state.outbound_enabled ? html`<label>Outbound for PROXY<select name="proxy_outbound">
-        <option value=""${attr('selected', !u.proxy_outbound)}>Routing rule default</option>
-        ${outboundChoices(u).map(name => html`<option value="${name}"${attr('selected', name === u.proxy_outbound)}>${name}</option>`)}
-      </select><span class="field-help">Applies to this account and all its devices when a server rule selects PROXY.</span>${
-        state.pending_proxy_outbounds.length ? html`<span class="field-help" data-pending-outbounds>Restart Mita before assigning: ${state.pending_proxy_outbounds.join(', ')}</span>` : ''
-      }</label>` : ''}
-      <button class="btn" type="submit">Save</button>
-    </form>
-    <p class="field-help device-settings-note">With legacy disabled, clients without X-HWID cannot fetch the subscription. Supported clients can still register a new HWID on their first refresh.</p>
-    ${devices}`);
-}
-// Outbounds that are live in the running Mita, plus the account's current choice so
-// saving other settings never silently clears it.
-function outboundChoices(u) {
-  const names = [...state.proxy_outbounds];
-  if (u.proxy_outbound && !names.includes(u.proxy_outbound)) names.push(u.proxy_outbound);
-  return names;
-}
-async function saveDeviceSettings(form) {
-  const username = form.dataset.deviceForm;
-  await mutate(form.querySelector('[type="submit"]'), () => api.updateUser(username, {
-    device_limit: Number(form.elements.device_limit.value || 0),
-    legacy_enabled: form.elements.legacy_enabled.checked,
-    allow_private_ip: form.elements.allow_private_ip.checked,
-    ...(form.elements.proxy_outbound ? {proxy_outbound: form.elements.proxy_outbound.value} : {}),
-  }), 'User settings saved');
-}
-function hideDetailPassword() {
-  $('#detailPassword').value = '';
-  $('#detailPasswordPanel').hidden = true;
-}
-async function resetPassword(username) {
-  if (!await confirmAction('Reset password for ' + username + '?', 'A new legacy password is generated; clients using the old one stop working.', 'Reset')) return;
-  let result;
-  const ok = await mutate($('#detailResetPassword'), async () => { result = await api.resetPassword(username); });
-  if (!ok || !result.generated_password) return;
-  $('#detailPassword').value = result.generated_password;
-  $('#detailPasswordPanel').hidden = false;
-  toast('Password reset. Save the new password.');
-}
-async function removeDevice(username, deviceId, button) {
-  if (!await confirmAction('Remove this device?', 'Its current device credential will stop working.', 'Remove')) return;
-  await mutate(button, () => api.removeDevice(username, deviceId), 'Device removed');
-}
-async function rotate(username) {
-  if (!await confirmAction('Rotate subscription link for ' + username + '?', 'The old link will stop working immediately.', 'Rotate')) return;
-  await mutate($('#detailRotate'), () => api.rotateToken(username), 'Token rotated');
-}
-async function removeUser(username) {
-  if (!await confirmAction('Delete ' + username + '?', 'The user, its devices and subscription link are removed permanently.', 'Delete')) return;
-  await mutate($('#detailDelete'), () => api.deleteUser(username), 'User deleted');
-}
-
-/* ---------- Device directory ---------- */
 function renderDeviceDirectory() {
   const query = $('#deviceSearch').value.trim().toLowerCase();
   const all = state.users.flatMap(u => (u.devices || []).map(d => ({user: u.username, d})));
@@ -1041,30 +917,14 @@ function renderDeviceDirectory() {
     : html`<tr><td colspan="5" class="table-empty">${all.length ? 'No devices match your search.' : 'No registered devices yet. Devices appear after a supported client refreshes its subscription.'}</td></tr>`);
 }
 
+
 /* ---------- Traffic ---------- */
-let trafficLoading = false;
-async function loadTraffic() {
-  if (trafficLoading) return;
-  trafficLoading = true;
-  const button = $('#refreshTraffic');
-  button.disabled = true;
-  button.setAttribute('aria-busy', 'true');
-  try {
-    const [{renderTrafficRows}, data] = await Promise.all([
-      import(new URL('assets/traffic.mjs', BASE_URL).href),
-      api.traffic(),
-    ]);
-    renderTrafficRows($('#traffic'), data.users || [], {parseTime, displayTime, displayRelativeTime},
-      api.deviceTraffic, $('#trafficHistoryDialog'));
-    $('#trafficUpdated').textContent = 'Updated ' + displayClock() + '. Rolling counters from mita.';
-  } catch (e) {
-    $('#trafficUpdated').textContent = 'Unable to load traffic: ' + e.message;
-  } finally {
-    trafficLoading = false;
-    button.disabled = false;
-    button.setAttribute('aria-busy', 'false');
-  }
-}
+/** The Traffic tab is the <mita-traffic> custom element from assets/traffic.mjs. */
+$('#trafficView').services = {
+  clock: {parseTime, displayTime, displayRelativeTime}, displayClock,
+  readTraffic: api.traffic, readDaily: api.deviceTraffic,
+};
+const loadTraffic = () => customElements.whenDefined('mita-traffic').then(() => $('#trafficView').refresh());
 
 /* ---------- Settings ---------- */
 function setStatus(el, kind, text) { el.dataset.state = kind; el.textContent = text; }
@@ -1233,26 +1093,20 @@ async function load() {
   renderHysteriaStatus();
   if (telegramLoaded) renderTelegramOutbounds();
   if (ROUTING_TABS.includes(state.tab) && !state.outbound_enabled) setTab('usersTab');
-  if (state.user) {
-    if (currentUser()) renderUserDetail();
-    else if (state.tab === 'userDetailTab') setTab('usersTab');
+  if (state.user && !currentUser()) {
+    if (state.tab === 'userDetailTab') setTab('usersTab');
     else state.user = null;
   }
+  renderUserDetail();
 }
 
 /* ---------- Event wiring ---------- */
 document.addEventListener('click', e => {
-  const target = e.target.closest && e.target.closest('[data-time-key],[data-remove-device],[data-open-user]');
+  const target = e.target.closest && e.target.closest('[data-time-key],[data-open-user]');
   if (!target) return;
   const data = target.dataset;
   if ('timeKey' in data) toggleTime(target);
-  else if ('removeDevice' in data) removeDevice(data.user, data.removeDevice, target);
   else if ('openUser' in data) openUser(data.openUser);
-});
-document.addEventListener('submit', e => {
-  if (!e.target.matches('[data-device-form]')) return;
-  e.preventDefault();
-  saveDeviceSettings(e.target);
 });
 document.addEventListener('keydown', e => {
   if (e.key !== '/' || e.metaKey || e.ctrlKey || e.altKey || e.target.closest('input,textarea,select,dialog')) return;
@@ -1267,20 +1121,7 @@ addEventListener('hashchange', applyRoute);
 
 $('#usersView').addEventListener('open-user', e => openUser(e.detail.username));
 $('#deviceSearch').addEventListener('input', renderDeviceDirectory);
-$('#refreshTraffic').onclick = loadTraffic;
 $('#backToUsers').onclick = () => setTab(state.returnTab);
-$('#detailCopy').onclick = () => {
-  const u = currentUser();
-  if (!u) return;
-  return copyText(u.subscription_url).then(() => toast('Subscription link copied'), e => toast(e.message, 'error'));
-};
-$('#detailRotate').onclick = () => { if (state.user) rotate(state.user); };
-$('#detailResetPassword').onclick = () => { if (state.user) resetPassword(state.user); };
-$('#detailFixPassword').onclick = () => { if (state.user) resetPassword(state.user); };
-$('#detailCopyPassword').onclick = () => copyText($('#detailPassword').value)
-  .then(() => toast('Password copied'), e => toast('Unable to copy password: ' + e.message, 'error'));
-$('#detailDismissPassword').onclick = hideDetailPassword;
-$('#detailDelete').onclick = () => { if (state.user) removeUser(state.user); };
 
 $('#connectionForm').addEventListener('submit', async e => {
   e.preventDefault();
@@ -1935,9 +1776,11 @@ $('#showDsn').onclick = () => {
 };
 
 /* ---------- Boot ---------- */
-// Defines <mita-users>; properties set on #usersView before this resolves are picked up on upgrade.
-import(new URL('assets/users.mjs', BASE_URL).href)
-  .catch(e => { $('#usersTab').textContent = 'Unable to load the Users view: ' + e.message; });
+// Each module defines a <mita-*> element; properties set before it loads are picked up on upgrade.
+for (const [module, panel] of [['users', 'usersTab'], ['user-detail', 'userDetailTab'], ['traffic', 'trafficTab']]) {
+  import(new URL('assets/' + module + '.mjs', BASE_URL).href)
+    .catch(e => { $('#' + panel).textContent = 'Unable to load this view: ' + e.message; });
+}
 load()
   .then(() => { fillSettings(state.settings); applyRoute(); syncPolling(); })
   .catch(e => {

@@ -4304,7 +4304,9 @@ def resolve_subscription(token, headers):
         return user, credential, response_headers, None, None
 
 
-PAGE = Path(__file__).with_name("admin.html").read_text(encoding="utf-8")
+# The admin page and its modules. Compose bind-mounts mita/web from the checkout here, so a
+# frontend-only deploy is a `git merge` without an image rebuild; both are read per request.
+WEB_DIR = Path(__file__).with_name("web")
 
 class CommonHandler(BaseHTTPRequestHandler):
     server_version = "mita/1"
@@ -4396,7 +4398,7 @@ USER = r"/api/users/(?P<username>[^/]+)"
 OUTBOUND = r"/api/outbounds/(?P<name>[A-Za-z0-9_.-]{1,64})"
 ADMIN_ROUTES = [
     ("GET", r"/?", "page"),
-    ("GET", r"/assets/(?P<asset>(?:traffic|users)\.mjs|vendor/(?:preact|htm)\.mjs)", "asset"),
+    ("GET", r"/assets/(?P<asset>(?:ui|traffic|users|user-detail)\.mjs|vendor/(?:preact|htm)\.mjs)", "asset"),
     ("GET", r"/api/state", "get_state"),
     ("GET", r"/api/traffic", "get_traffic"),
     ("GET", USER + r"/devices/(?P<device_id>[A-Fa-f0-9]{16})/traffic", "get_device_traffic"),
@@ -4513,10 +4515,11 @@ class AdminHandler(CommonHandler):
 
     # ----- read-only -----
     def route_page(self):
-        self.send_bytes(HTTPStatus.OK, "text/html; charset=utf-8", PAGE, headers=ADMIN_PAGE_HEADERS)
+        page = (WEB_DIR / "admin.html").read_bytes()
+        self.send_bytes(HTTPStatus.OK, "text/html; charset=utf-8", page, headers=ADMIN_PAGE_HEADERS)
 
     def route_asset(self, asset):
-        data = (Path(__file__).with_name("assets") / asset).read_bytes()
+        data = (WEB_DIR / "assets" / asset).read_bytes()
         self.send_bytes(HTTPStatus.OK, "text/javascript; charset=utf-8", data,
                         headers={"X-Content-Type-Options": "nosniff"})
 

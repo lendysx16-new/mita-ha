@@ -1258,10 +1258,12 @@ proxy-groups:
 class AdminAssetTests(unittest.TestCase):
     def test_only_bundled_modules_are_served_and_they_exist(self):
         assets = [r for m, r, name in app.ADMIN_ROUTES if name == "asset"][0]
-        root = Path(__file__).resolve().parents[1] / "mita" / "assets"
-        for asset in ("traffic.mjs", "users.mjs", "vendor/preact.mjs", "vendor/htm.mjs"):
+        root = Path(__file__).resolve().parents[1] / "mita" / "web" / "assets"
+        for asset in ("ui.mjs", "traffic.mjs", "users.mjs", "user-detail.mjs", "vendor/preact.mjs", "vendor/htm.mjs"):
             self.assertTrue(assets.fullmatch("/assets/" + asset), asset)
             self.assertTrue((root / asset).is_file(), asset)
+        modules = sorted(str(p.relative_to(root)) for p in root.rglob("*.mjs"))
+        self.assertTrue(all(assets.fullmatch("/assets/" + m) for m in modules), f"unrouted module in {modules}")
         for path in ("/assets/../webapp.py", "/assets/vendor/README.md", "/assets/other.mjs"):
             self.assertIsNone(assets.fullmatch(path), path)
 

@@ -12,10 +12,9 @@
 //   open-user           detail: {username}; bubbles
 // Methods:
 //   focusSearch()
-import {Component, createRef, h, render} from './vendor/preact.mjs';
-import htm from './vendor/htm.mjs';
+import {Component, createRef} from './vendor/preact.mjs';
+import {FALLBACK_CLOCK, PreactElement, html} from './ui.mjs';
 
-const html = htm.bind(h);
 const DAY_MS = 24 * 60 * 60 * 1000;
 const AVATAR_TONES = 6;
 
@@ -200,63 +199,27 @@ class UsersView extends Component {
   }
 }
 
-const PROPERTIES = ['users', 'error', 'defaultAllowPrivate', 'services'];
 const DEFAULT_SERVICES = {
-  clock: {parseTime: () => null, displayTime: String, displayRelativeTime: String},
+  clock: FALLBACK_CLOCK,
   createUser: () => Promise.reject(new Error('The panel is still loading.')),
   copyText: () => Promise.reject(new Error('Clipboard is unavailable.')),
   toast: () => {},
 };
 
-export class MitaUsers extends HTMLElement {
-  #props = {users: null, error: '', defaultAllowPrivate: false, services: DEFAULT_SERVICES};
+export class MitaUsers extends PreactElement {
+  static properties = ['users', 'error', 'defaultAllowPrivate', 'services'];
+  static defaults = {users: null, error: '', defaultAllowPrivate: false, services: DEFAULT_SERVICES};
   #view = createRef();
-
-  constructor() {
-    super();
-    for (const name of PROPERTIES) {
-      // A value assigned before the element was upgraded is an own property that hides the setter.
-      if (Object.prototype.hasOwnProperty.call(this, name)) {
-        const value = this[name];
-        delete this[name];
-        this.#props[name] = value;
-      }
-    }
-  }
-
-  connectedCallback() {
-    this.#render();
-  }
-
-  disconnectedCallback() {
-    render(null, this);
-  }
-
-  get users() { return this.#props.users; }
-  set users(value) { this.#set('users', value); }
-  get error() { return this.#props.error; }
-  set error(value) { this.#set('error', value); }
-  get defaultAllowPrivate() { return this.#props.defaultAllowPrivate; }
-  set defaultAllowPrivate(value) { this.#set('defaultAllowPrivate', value); }
-  get services() { return this.#props.services; }
-  set services(value) { this.#set('services', value); }
 
   focusSearch() {
     this.#view.current?.focusSearch();
   }
 
-  #set(name, value) {
-    this.#props[name] = value;
-    this.#render();
-  }
-
-  #render() {
-    if (!this.isConnected) return;
-    const props = this.#props;
-    render(html`<${UsersView} ref=${this.#view} ...${props}
+  view(props) {
+    return html`<${UsersView} ref=${this.#view} ...${props}
       services=${{...DEFAULT_SERVICES, ...props.services}}
-      onOpen=${username => this.dispatchEvent(new CustomEvent('open-user', {bubbles: true, detail: {username}}))} />`, this);
+      onOpen=${username => this.emit('open-user', {username})} />`;
   }
 }
 
-if (!customElements.get('mita-users')) customElements.define('mita-users', MitaUsers);
+MitaUsers.define('mita-users');

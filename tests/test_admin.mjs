@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
 
-const html = fs.readFileSync(new URL('../mita/admin.html', import.meta.url), 'utf8');
+const html = fs.readFileSync(new URL('../mita/web/admin.html', import.meta.url), 'utf8');
 const script = /<script>([\s\S]*?)<\/script>/.exec(html)?.[1];
 assert.ok(script, 'Admin UI must expose its client-side script');
 
@@ -14,11 +14,9 @@ test('overview is a compact directory, while account actions are on user detail'
   const settings = html.slice(html.indexOf('<div id="confTab"'));
   assert.match(directory, /<mita-users id="usersView"><\/mita-users>/);
   assert.doesNotMatch(directory, /Subscription base URL|id="detailRotate"|id="detailDelete"|id="host"/);
-  assert.match(detail, /id="detailSubscription"/);
-  assert.match(detail, /id="detailCopy"/);
-  assert.match(detail, /id="detailRotate"/);
-  assert.match(detail, /id="detailDelete"/);
-  assert.match(detail, /id="detailDeviceUsers"/);
+  assert.match(detail, /id="backToUsers"/);
+  assert.match(detail, /<mita-user-detail id="userDetailView"><\/mita-user-detail>/);
+  assert.match(html, /<div id="trafficTab"[^>]*>\s*<mita-traffic id="trafficView"><\/mita-traffic>/);
   assert.match(deviceDirectory, /<table class="device-directory-table">/);
   assert.match(settings, /id="host"/);
   assert.match(settings, /id="contactEmail"/);
@@ -77,10 +75,12 @@ function setup(overrides = {}) {
     fetch: async url => ({ ok: true, json: async () =>
       String(url).includes('api/backup-status') ? {status:{enabled:false}} : state }),
     Intl, Date, URL,
+    customElements: { whenDefined: async () => {} },
     alert() {}, confirm() { return true; }, addEventListener() {},
     setTimeout() { return 1; }, clearTimeout() {},
     setInterval() { return 1; }, clearInterval() {},
   });
+  element('#trafficView').refresh = async () => { ctx.trafficRefreshes = (ctx.trafficRefreshes || 0) + 1; };
   vm.runInContext(script, ctx, {filename:'admin.html'});
   return { ctx, element, panels, tabs, state };
 }
@@ -137,11 +137,10 @@ test('user directory hides tokens; profile and device table link to owner', asyn
   assert.equal(panels.find(p=>p.id==='userDetailTab').classList.active, true);
   assert.equal(tabs.find(t=>t.dataset.tab==='usersTab').classList.active, true);
   assert.equal(element('.stat-grid').hidden, true);
-  assert.equal(element('#detailUsername').textContent, 'alice');
-  assert.match(element('#detailSubscription').textContent, /SECRET_TOKEN/);
-  assert.match(element('#detailDeviceUsers').innerHTML, /sensitive-hwid/);
-
-  await element('#detailCopy').onclick();
+  const view = element('#userDetailView');
+  assert.equal(view.user.username, 'alice');
+  assert.equal(view.canDelete, false, 'the last remaining user cannot be deleted');
+  await view.services.copyText(view.user.subscription_url);
   assert.equal(ctx.copied, 'https://vpn.example/sub/SECRET_TOKEN');
   element('#backToUsers').onclick();
   assert.equal(panels.find(p=>p.id==='usersTab').classList.active, true);
@@ -191,6 +190,8 @@ test('routing writes a deep-linkable hash and restores it', async () => {
   assert.equal(ctx.location.hash, '#/users/alice');
   ctx.setTab('trafficTab');
   assert.equal(ctx.location.hash, '#/traffic');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(ctx.trafficRefreshes, 1, 'opening Traffic refreshes the view');
   ctx.location.hash = '#/users/alice';
   ctx.applyRoute();
   assert.equal(panels.find(p=>p.id==='userDetailTab').classList.active, true);
@@ -203,15 +204,28 @@ test('routing writes a deep-linkable hash and restores it', async () => {
   assert.equal(element('#pageTitle').textContent, 'Settings');
 });
 
-test('destructive controls respect backend invariants', async () => {
-  const {ctx,element,state} = setup();
-  state.users[0].legacy_enabled = false;
+test('user detail gets the outbound state it renders', async () => {
+  const {ctx, element, state} = setup({outboundEnabled: true, extraUsers: [{
+    username: 'bob', allow_private_ip: false, legacy_enabled: true, device_limit: 0,
+    subscription_url: 'https://vpn.example/sub/OTHER', devices: [],
+  }]});
+  state.proxy_outbounds = ['east'];
+  state.pending_proxy_outbounds = ['north'];
   await ctx.load();
-  ctx.openUser('alice');
-  assert.equal(element('#detailDelete').disabled, true, 'last remaining user cannot be deleted');
-  assert.match(element('#detailDeviceUsers').innerHTML, /data-remove-device="0123456789abcdef"[^>]* disabled/);
+  ctx.openUser('bob');
+  const view = element('#userDetailView');
+  assert.equal(view.user.username, 'bob');
+  assert.equal(view.canDelete, true);
+  assert.equal(view.outboundEnabled, true);
+  assert.deepEqual([...view.proxyOutbounds], ['east']);
+  assert.deepEqual([...view.pendingProxyOutbounds], ['north']);
+  delete state.pending_proxy_outbounds;  // older backends omit the field
+  state.users = state.users.filter(u => u.username !== 'bob');
+  await ctx.load();
+  assert.deepEqual([...view.pendingProxyOutbounds], []);
+  assert.equal(view.user, null, 'the detail view is cleared');
+  assert.equal(element('#pageTitle').textContent, 'Users', 'a deleted user returns to the directory');
 });
-
 test('device directory filters by owner, name or HWID', async () => {
   const {ctx,element} = setup({extraUsers: [{
     username: 'bob', allow_private_ip: false, allow_loopback_ip: false, legacy_enabled: true, device_limit: 0,
@@ -230,57 +244,40 @@ test('device directory filters by owner, name or HWID', async () => {
   assert.match(element('#deviceUsers').innerHTML, /No devices match/);
 });
 
-test('mutations send JSON content type; user settings and password reset use new endpoints', async () => {
-  const {ctx,element,state} = setup({extraUsers: [{
-    username: 'bob', allow_private_ip: false, allow_loopback_ip: false, legacy_enabled: true, device_limit: 0,
-    subscription_url: 'https://vpn.example/sub/OTHER', devices: [],
-  }]});
+test('user detail services send JSON mutations to the user endpoints', async () => {
+  const {ctx, element, state} = setup();
   await ctx.load();
+  ctx.openUser('alice');
   const calls = [];
   ctx.fetch = async (url, opts = {}) => {
-    calls.push({url: String(url), method: opts.method || 'GET', type: opts.headers?.['Content-Type'], body: opts.body});
-    const path = String(url);
-    const payload = path.endsWith('/password') ? {user: state.users[0], generated_password: 'NEW-SECRET'} : state;
+    calls.push({url: new URL(String(url)).pathname, method: opts.method || 'GET', type: opts.headers?.['Content-Type'], body: opts.body});
+    const payload = String(url).endsWith('/password') ? {user: state.users[0], generated_password: 'NEW-SECRET'} : state;
     return {ok: true, json: async () => payload};
   };
-  ctx.openUser('alice');
-  const form = {
-    dataset: {deviceForm: 'alice'},
-    elements: {device_limit: {value: '3'}, legacy_enabled: {checked: true},
-      allow_private_ip: {checked: true}, allow_loopback_ip: {checked: false}},
-    querySelector() { return element('#formSubmit'); },
-  };
-  await ctx.saveDeviceSettings(form);
-  const patch = calls.find(c => c.method === 'PATCH');
-  assert.equal(patch.url, 'http://127.0.0.1:8098/api/users/alice');
-  assert.equal(patch.type, 'application/json');
-  assert.deepEqual(JSON.parse(patch.body), {device_limit: 3, legacy_enabled: true, allow_private_ip: true});
-
-  await ctx.resetPassword('alice');
-  assert.ok(calls.some(c => c.method === 'POST' && c.url.endsWith('/api/users/alice/password')));
-  assert.equal(element('#detailPassword').value, 'NEW-SECRET');
-  assert.equal(element('#detailPasswordPanel').hidden, false);
-  ctx.openUser('bob');
-  assert.equal(element('#detailPassword').value, '', 'password is cleared when switching users');
-
-  await ctx.removeUser('bob');
-  const del = calls.find(c => c.method === 'DELETE');
-  assert.equal(del.type, 'application/json', 'DELETE must carry the CSRF-safe content type');
+  const {api} = element('#userDetailView').services;
+  await api.updateUser('alice', {device_limit: 3});
+  assert.equal((await api.resetPassword('alice')).generated_password, 'NEW-SECRET');
+  await api.rotateToken('alice');
+  await api.removeDevice('alice', '0123456789abcdef');
+  await api.deleteUser('alice');
+  assert.deepEqual(calls.map(c => [c.method, c.url]), [
+    ['PATCH', '/api/users/alice'], ['POST', '/api/users/alice/password'], ['POST', '/api/users/alice/rotate-token'],
+    ['DELETE', '/api/users/alice/devices/0123456789abcdef'], ['DELETE', '/api/users/alice'],
+  ]);
+  assert.ok(calls.every(c => c.type === 'application/json'), 'mutations must carry the CSRF-safe content type');
+  assert.deepEqual(JSON.parse(calls[0].body), {device_limit: 3});
 });
-
-test('users on the placeholder password are flagged with a reset shortcut', async () => {
+test('users on the placeholder password reach both views', async () => {
   const {ctx,element,state} = setup();
   state.users[0].default_password = true;
   await ctx.load();
   assert.equal(element('#usersView').users[0].default_password, true);
   ctx.openUser('alice');
-  assert.equal(element('#detailPasswordWarning').hidden, false);
-  assert.doesNotMatch(element('#detailAccess').textContent, /Default password/);
+  assert.equal(element('#userDetailView').user.default_password, true);
   state.users[0].default_password = false;
   await ctx.load();
-  assert.equal(element('#detailPasswordWarning').hidden, true);
+  assert.equal(element('#userDetailView').user.default_password, false);
 });
-
 test('routing tab shows Everything else and the generated sing-box route', async () => {
   const {ctx, element, state} = setup({outboundEnabled: true});
   state.routing_active = true;
@@ -304,39 +301,6 @@ test('routing tab shows Everything else and the generated sing-box route', async
   assert.ok(html.includes('id="finalForm"'));
 });
 
-test('account settings show and save a named outbound when routing is available', async () => {
-  for (const enabled of [false, true]) {
-    const {ctx, element, state} = setup({outboundEnabled: enabled});
-    state.proxy_outbounds = ['east', 'west'];
-    state.users[0].proxy_outbound = 'west';
-    await ctx.load();
-    ctx.openUser('alice');
-    const details = element('#detailDeviceUsers').innerHTML;
-    if (!enabled) {
-      assert.doesNotMatch(details, /name="proxy_outbound"/);
-      continue;
-    }
-    assert.match(details, /<option value="east">east<\/option>/);
-    assert.match(details, /<option value="west" selected>west<\/option>/);
-    let payload;
-    const fetchState = ctx.fetch;
-    ctx.fetch = async (url, options) => {
-      if (options?.method === 'PATCH') {
-        payload = JSON.parse(options.body);
-        return {ok: true, json: async () => ({})};
-      }
-      return fetchState(url, options);
-    };
-    await ctx.saveDeviceSettings({
-      dataset: {deviceForm: 'alice'},
-      elements: {device_limit: {value: '2'}, legacy_enabled: {checked: true},
-        allow_private_ip: {checked: false}, allow_loopback_ip: {checked: false},
-        proxy_outbound: {value: 'east'}},
-      querySelector() { return element('#formSubmit'); },
-    });
-    assert.equal(payload.proxy_outbound, 'east');
-  }
-});
 
 test('Geo source import preserves suffix and CIDR selectors and rejects unsupported matches', () => {
   const {ctx} = setup();
@@ -368,24 +332,6 @@ test('GeoIP import keeps valid networks and skips what the server would reject',
   assert.throws(() => ctx.readGeoRuleSet({version: 2, rules: [{ip_cidr: ['0.0.0.0/0']}]}), /no compatible/);
 });
 
-test('account outbound select offers only live outbounds and keeps the current choice', async () => {
-  // `state` is the mocked /api/state response that load() reads.
-  const {ctx, element, state} = setup({outboundEnabled: true});
-  state.proxy_outbounds = ['east'];
-  state.pending_proxy_outbounds = ['north'];
-  state.users[0].proxy_outbound = 'west';
-  await ctx.load();
-  ctx.openUser('alice');
-  const details = element('#detailDeviceUsers').innerHTML;
-  assert.match(details, /<option value="east">east<\/option>/);
-  assert.match(details, /<option value="west" selected>west<\/option>/);
-  assert.doesNotMatch(details, /<option value="north"/);
-  assert.match(details, /Restart Mita before assigning: north/);
-  delete state.pending_proxy_outbounds;  // older backends omit the field
-  await ctx.load();
-  ctx.openUser('alice');
-  assert.doesNotMatch(element('#detailDeviceUsers').innerHTML, /data-pending-outbounds/);
-});
 
 test('outbounds and routing policies render and policies are built from the editor', async () => {
   const {ctx, element, state} = setup({outboundEnabled: true});

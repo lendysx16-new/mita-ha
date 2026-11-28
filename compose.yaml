@@ -25,6 +25,8 @@ services:
       - mita-data:/data
       - hysteria-config:/hysteria-config
       - hysteria-status:/run/hysteria2:ro
+      # The admin frontend is served from the checkout, so frontend-only updates need no rebuild.
+      - ./mita/web:/app/web:ro
 
   mita:
     build:

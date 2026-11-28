@@ -1,7 +1,13 @@
-import {Component, Fragment, h, render} from './vendor/preact.mjs';
-import htm from './vendor/htm.mjs';
+// <mita-traffic>: the Traffic tab (per-user totals and per-device daily charts) as a custom element.
+//
+// Properties:
+//   services  {clock: {parseTime, displayTime, displayRelativeTime}, displayClock() -> string,
+//              readTraffic() -> Promise<{users}>, readDaily(username, deviceId) -> Promise<{days}>}
+// Methods:
+//   refresh() -> Promise   reload the totals (the panel calls it when the tab opens and while polling)
+import {Component, Fragment, createRef} from './vendor/preact.mjs';
+import {FALLBACK_CLOCK, PreactElement, TimeToggle, html} from './ui.mjs';
 
-const html = htm.bind(h);
 const periods = [['24 hours', 'day'], ['7 days', 'week'], ['30 days', 'month']];
 const shortDate = new Intl.DateTimeFormat(undefined, {day: 'numeric', month: 'short', timeZone: 'UTC'});
 const byteNumber = new Intl.NumberFormat(undefined, {maximumFractionDigits: 1});
@@ -17,7 +23,7 @@ function formatBytes(bytes) {
   return byteNumber.format(value) + ' ' + units[unit];
 }
 
-function DailyTrafficChart({days, deviceName}) {
+export function DailyTrafficChart({days, deviceName}) {
   const peak = Math.max(4, ...days.flatMap(day => [day.down, day.up]));
   const magnitude = 10 ** Math.floor(Math.log10(peak / 4));
   const step = [1, 2, 5, 10].find(factor => factor * magnitude * 4 >= peak) * magnitude;
@@ -47,21 +53,9 @@ function DailyTrafficChart({days, deviceName}) {
     </div>`;
 }
 
-class TrafficTime extends Component {
-  state = {absolute: false};
-
-  render({value, clock}, {absolute}) {
-    if (clock.parseTime(value) === null) return value && value !== '-' ? value : '—';
-    return html`<button type="button" class="timestamp-toggle"
-      title=${absolute ? 'Show relative time' : clock.displayTime(value)}
-      onClick=${() => this.setState(state => ({absolute: !state.absolute}))}
-    >${absolute ? clock.displayTime(value) : clock.displayRelativeTime(value)}</button>`;
-  }
-}
-
 function TrafficCells({row, clock}) {
   return html`<${Fragment}>
-    <td data-label="Last active"><${TrafficTime} value=${row.last_active} clock=${clock} /></td>
+    <td data-label="Last active"><${TimeToggle} value=${row.last_active} clock=${clock} /></td>
     ${periods.map(([label, key]) => html`<td data-label=${label} key=${key}>
       <div class="traffic-pair"><span>↓ ${row[key + '_down'] || '—'}</span><span>↑ ${row[key + '_up'] || '—'}</span></div>
     </td>`)}
@@ -109,23 +103,7 @@ class TrafficHistory extends Component {
   }
 }
 
-function openTrafficHistory(dialog, trigger, username, device, readDaily) {
-  const finish = () => {
-    if (dialog.open) return;
-    dialog.onclose = null;
-    render(null, dialog);
-    if (trigger.isConnected) trigger.focus();
-  };
-  const close = () => {
-    dialog.close();
-    finish();
-  };
-  render(html`<${TrafficHistory} username=${username} device=${device} readDaily=${readDaily} close=${close} />`, dialog);
-  dialog.onclose = finish;
-  dialog.showModal();
-}
-
-function TrafficUser({user, clock, readDaily, dialog}) {
+function TrafficUser({user, clock, onHistory}) {
   const devices = (user.children || []).filter(device => device.device_id);
   return html`<tr class="traffic-parent-row">
     <td data-label="User">
@@ -133,15 +111,91 @@ function TrafficUser({user, clock, readDaily, dialog}) {
       ${devices.length > 0 && html`<div class="traffic-devices">
         ${devices.map(device => html`<button type="button" class="traffic-device-badge"
           key=${device.device_id} aria-haspopup="dialog" aria-controls="trafficHistoryDialog"
-          onClick=${event => openTrafficHistory(dialog, event.currentTarget, user.username, device, readDaily)}>${device.name}</button>`)}
+          onClick=${event => onHistory(event.currentTarget, user.username, device)}>${device.name}</button>`)}
       </div>`}
     </td>
     <${TrafficCells} row=${user} clock=${clock} />
   </tr>`;
 }
 
-export function renderTrafficRows(tableBody, users, clock, readDaily, dialog) {
-  render(users.length
-    ? users.map(user => html`<${TrafficUser} key=${user.username} user=${user} clock=${clock} readDaily=${readDaily} dialog=${dialog} />`)
-    : html`<tr><td colspan="5" class="table-empty">No traffic data yet.</td></tr>`, tableBody);
+class TrafficView extends Component {
+  state = {users: null, error: '', updated: '', loading: false, history: null};
+  dialog = createRef();
+  trigger = null;
+
+  async refresh() {
+    if (this.state.loading) return;
+    const {services} = this.props;
+    this.setState({loading: true});
+    try {
+      const data = await services.readTraffic();
+      this.setState({users: data.users || [], error: '', updated: services.displayClock()});
+    } catch (error) {
+      this.setState({error: error.message || String(error)});
+    } finally {
+      this.setState({loading: false});
+    }
+  }
+
+  openHistory(trigger, username, device) {
+    if (this.state.history) return;
+    this.trigger = trigger;
+    this.setState({history: {username, device}}, () => this.dialog.current?.showModal());
+  }
+
+  closed() {
+    // The dialog's close event: Escape, the Close button or a programmatic close.
+    this.setState({history: null});
+    if (this.trigger?.isConnected) this.trigger.focus();
+    this.trigger = null;
+  }
+
+  render({services}, {users, error, updated, loading, history}) {
+    const status = error ? 'Unable to load traffic: ' + error
+      : updated ? 'Updated ' + updated + '. Rolling counters from mita.'
+      : 'Traffic counters are reported by mita per authenticated user.';
+    return html`<section class="card">
+        <div class="card-header">
+          <div><h2>Traffic</h2><p class="card-subtitle">Per-user transfer totals and last activity. Refreshes every 30 seconds.</p></div>
+          <button class="btn btn-secondary" type="button" disabled=${loading} aria-busy=${String(loading)}
+            onClick=${() => this.refresh()}>Refresh</button>
+        </div>
+        <div class="muted traffic-updated" aria-live="polite">${status}</div>
+        <div class="table-scroll"><table class="traffic-table">
+          <thead><tr><th>User / Device</th><th>Last active</th><th>24 hours</th><th>7 days</th><th>30 days</th></tr></thead>
+          <tbody>${users?.length
+            ? users.map(user => html`<${TrafficUser} key=${user.username} user=${user} clock=${services.clock}
+                onHistory=${(trigger, username, device) => this.openHistory(trigger, username, device)} />`)
+            : html`<tr><td colspan="5" class="table-empty">${users ? 'No traffic data yet.' : 'Loading traffic…'}</td></tr>`}</tbody>
+        </table></div>
+      </section>
+      <dialog id="trafficHistoryDialog" ref=${this.dialog} aria-labelledby="trafficHistoryTitle" onClose=${() => this.closed()}>
+        ${history && html`<${TrafficHistory} key=${history.username + '/' + history.device.device_id}
+          username=${history.username} device=${history.device} readDaily=${services.readDaily}
+          close=${() => this.dialog.current?.close()} />`}
+      </dialog>`;
+  }
 }
+
+const DEFAULT_SERVICES = {
+  clock: FALLBACK_CLOCK,
+  displayClock: () => '',
+  readTraffic: () => Promise.reject(new Error('The panel is still loading.')),
+  readDaily: () => Promise.reject(new Error('The panel is still loading.')),
+};
+
+export class MitaTraffic extends PreactElement {
+  static properties = ['services'];
+  static defaults = {services: DEFAULT_SERVICES};
+  #view = createRef();
+
+  refresh() {
+    return this.#view.current ? this.#view.current.refresh() : Promise.resolve();
+  }
+
+  view({services}) {
+    return html`<${TrafficView} ref=${this.#view} services=${{...DEFAULT_SERVICES, ...services}} />`;
+  }
+}
+
+MitaTraffic.define('mita-traffic');
