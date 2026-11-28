@@ -4322,9 +4322,9 @@ def find_user(users, username):
 
 
 ADMIN_PAGE_HEADERS = {
-    # The page's only scripts and styles are inline; it is never framed.
+    # The page uses inline code and same-origin traffic modules; it is never framed.
     "Content-Security-Policy": (
-        "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
+        "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; "
         "img-src 'self' data:; connect-src 'self'; form-action 'self'; "
         "base-uri 'none'; frame-ancestors 'none'"
     ),
@@ -4335,6 +4335,7 @@ USER = r"/api/users/(?P<username>[^/]+)"
 OUTBOUND = r"/api/outbounds/(?P<name>[A-Za-z0-9_.-]{1,64})"
 ADMIN_ROUTES = [
     ("GET", r"/?", "page"),
+    ("GET", r"/assets/(?P<asset>traffic\.mjs|vendor/(?:preact|htm)\.mjs)", "asset"),
     ("GET", r"/api/state", "get_state"),
     ("GET", r"/api/traffic", "get_traffic"),
     ("GET", r"/api/log-db-status", "get_log_db"),
@@ -4451,6 +4452,11 @@ class AdminHandler(CommonHandler):
     # ----- read-only -----
     def route_page(self):
         self.send_bytes(HTTPStatus.OK, "text/html; charset=utf-8", PAGE, headers=ADMIN_PAGE_HEADERS)
+
+    def route_asset(self, asset):
+        data = (Path(__file__).with_name("assets") / asset).read_bytes()
+        self.send_bytes(HTTPStatus.OK, "text/javascript; charset=utf-8", data,
+                        headers={"X-Content-Type-Options": "nosniff"})
 
     def route_get_state(self):
         settings = get_settings()

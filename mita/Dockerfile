@@ -70,6 +70,7 @@ COPY run-backend.sh /run-backend.sh
 COPY webapp.py /app/webapp.py
 COPY subscription.html /app/subscription.html
 COPY admin.html /app/admin.html
+COPY assets/ /app/assets/
 COPY clients.json /app/clients.json
 
 RUN chmod 0755 /usr/bin/mita /run-backend.sh /app/webapp.py \

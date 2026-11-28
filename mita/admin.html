@@ -1045,39 +1045,6 @@ function renderDeviceDirectory() {
 }
 
 /* ---------- Traffic ---------- */
-const openTrafficUsers = new Set();
-function trafficPair(down, up) {
-  return html`<div class="traffic-pair"><span>↓ ${down || '—'}</span><span>↑ ${up || '—'}</span></div>`;
-}
-function trafficCells(row, key) {
-  return html`<td data-label="Last active">${timeControl(row.last_active, key)}</td>
-    <td data-label="24 hours">${trafficPair(row.day_down, row.day_up)}</td>
-    <td data-label="7 days">${trafficPair(row.week_down, row.week_up)}</td>
-    <td data-label="30 days">${trafficPair(row.month_down, row.month_up)}</td>`;
-}
-function trafficRows(u) {
-  const name = String(u.username);
-  const open = openTrafficUsers.has(name);
-  const children = u.children || [];
-  return html`<tr class="traffic-parent-row">
-      <td data-label="User"><button type="button" class="traffic-toggle${open ? ' open' : ''}" data-traffic-toggle="${name}" aria-expanded="${open}"${attr('disabled', !children.length)}><span class="chevron" aria-hidden="true">›</span><span>${name}</span><span class="traffic-count">${children.length}</span></button></td>
-      ${trafficCells(u, 'traffic:' + name)}
-    </tr>
-    ${children.map(d => html`<tr class="child-row" data-traffic-child="${name}"${attr('hidden', !open)}>
-      <td data-label="Device">${d.name}${d.kind === 'legacy' ? html` <span class="muted">(legacy)</span>` : ''}</td>
-      ${trafficCells(d, 'traffic:' + name + ':' + String(d.device_id || d.username || d.name))}
-    </tr>`)}`;
-}
-function toggleTrafficUser(username) {
-  if (openTrafficUsers.has(username)) openTrafficUsers.delete(username); else openTrafficUsers.add(username);
-  const open = openTrafficUsers.has(username);
-  $$('[data-traffic-child]').forEach(row => { if (row.dataset.trafficChild === username) row.hidden = !open; });
-  $$('[data-traffic-toggle]').forEach(button => {
-    if (button.dataset.trafficToggle !== username) return;
-    button.classList.toggle('open', open);
-    button.setAttribute('aria-expanded', String(open));
-  });
-}
 let trafficLoading = false;
 async function loadTraffic() {
   if (trafficLoading) return;
@@ -1086,9 +1053,11 @@ async function loadTraffic() {
   button.disabled = true;
   button.setAttribute('aria-busy', 'true');
   try {
-    const data = await api.traffic();
-    const users = data.users || [];
-    setHTML($('#traffic'), users.length ? users.map(trafficRows) : html`<tr><td colspan="5" class="table-empty">No traffic data yet.</td></tr>`);
+    const [{renderTrafficRows}, data] = await Promise.all([
+      import(new URL('assets/traffic.mjs', BASE_URL).href),
+      api.traffic(),
+    ]);
+    renderTrafficRows($('#traffic'), data.users || [], {parseTime, displayTime, displayRelativeTime});
     $('#trafficUpdated').textContent = 'Updated ' + displayClock() + '. Rolling counters from mita.';
   } catch (e) {
     $('#trafficUpdated').textContent = 'Unable to load traffic: ' + e.message;
@@ -1281,11 +1250,10 @@ async function load() {
 
 /* ---------- Event wiring ---------- */
 document.addEventListener('click', e => {
-  const target = e.target.closest && e.target.closest('[data-time-key],[data-traffic-toggle],[data-remove-device],[data-open-user]');
+  const target = e.target.closest && e.target.closest('[data-time-key],[data-remove-device],[data-open-user]');
   if (!target) return;
   const data = target.dataset;
   if ('timeKey' in data) toggleTime(target);
-  else if ('trafficToggle' in data) toggleTrafficUser(data.trafficToggle);
   else if ('removeDevice' in data) removeDevice(data.user, data.removeDevice, target);
   else if ('openUser' in data) openUser(data.openUser);
 });
