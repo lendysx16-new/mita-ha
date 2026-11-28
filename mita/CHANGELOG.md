@@ -1,5 +1,6 @@
 ## Unreleased
 
+- The admin Users tab is a `<mita-users>` web component rendered with Preact (`assets/users.mjs`): tinted avatars, an activity dot for devices seen in the last 24 hours, and the add-user form with the one-time generated password. Component tests run in Node on a small DOM shim, with no new dependencies.
 - Update the bundled awgm-box from release 42 to 48 for amd64 and arm64, with pinned SHA-256 checksums.
 - Split the Mieru server and Python backend into separate Docker Compose containers using the existing shared data volume and a local Unix control socket. The backend still manages the outbound-only awgm-box process.
 - Add optional Hysteria 2.14 inbound in its own container, configured from the admin panel and published alongside Mieru in the same Mihomo subscription.

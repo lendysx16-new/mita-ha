@@ -178,8 +178,25 @@ td.num { font-variant-numeric: tabular-nums; }
 .user-table .row-chevron { width: 1%; color: var(--muted-foreground); font-size: 20px; text-align: right; }
 .list-tools { display: flex; align-items: end; gap: 10px; flex-wrap: wrap; }
 .list-tools .search-box { width: 240px; }
-#emptyUsers { border-top: 1px solid var(--border); margin: 0; }
-#addUserPanel .card { max-width: 780px; }
+mita-users { display: block; }
+.users-empty { border-top: 1px solid var(--border); margin: 0; }
+.add-user-card { max-width: 780px; }
+/* Tabler-style user cells: tinted avatars, a secondary line and an activity dot. */
+.user-cell { gap: 12px; }
+.user-cell-text { display: grid; min-width: 0; text-align: left; }
+.user-cell-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.user-cell-sub { display: none; font-size: 11px; font-weight: 450; color: var(--muted-foreground); }
+.avatar[class*="avatar-tone-"] { color: var(--tone); background: color-mix(in srgb, var(--tone) 14%, var(--card)); }
+.avatar-tone-0 { --tone: #206bc4; } .avatar-tone-1 { --tone: #2fb344; } .avatar-tone-2 { --tone: #f76707; }
+.avatar-tone-3 { --tone: #ae3ec9; } .avatar-tone-4 { --tone: #0ca678; } .avatar-tone-5 { --tone: #d63939; }
+@media (prefers-color-scheme: dark) {
+  .avatar[class*="avatar-tone-"] { color: color-mix(in srgb, var(--tone) 70%, #fff); background: color-mix(in srgb, var(--tone) 24%, var(--card)); }
+}
+.badge-info { color: #206bc4; border-color: color-mix(in srgb, #206bc4 35%, transparent); background: color-mix(in srgb, #206bc4 9%, transparent); }
+@media (prefers-color-scheme: dark) { .badge-info { color: #74a7e6; } }
+.activity { display: inline-flex; align-items: center; gap: 7px; }
+.activity-dot { width: 7px; height: 7px; flex: none; border-radius: 50%; background: var(--border); }
+.activity-dot.active { background: var(--success); box-shadow: 0 0 0 3px color-mix(in srgb, var(--success) 18%, transparent); }
 .generated-credential { padding: 18px 22px; border-top: 1px solid var(--border); background: var(--secondary); display: grid; gap: 10px; }
 .generated-credential input { font-family: var(--mono); }
 
@@ -299,7 +316,8 @@ dialog form { display: grid; gap: 10px; padding: 22px; }
   .user-table td::before { display: none; }
   .user-table td:nth-child(1) { grid-column: 1; grid-row: 1; }
   .user-table td:nth-child(2) { grid-column: 1; grid-row: 2; }
-  .user-table td:nth-child(3) { grid-column: 2; grid-row: 1; text-align: right; }
+  .user-table td:nth-child(3) { display: none; } /* the count is under the name */
+  .user-table .user-cell-sub { display: block; }
   .user-table td:nth-child(4) { grid-column: 2; grid-row: 2; text-align: right; }
   .user-table td:nth-child(5) { display: none; }
   .user-table .avatar { width: 28px; height: 28px; }
@@ -392,43 +410,7 @@ dialog form { display: grid; gap: 10px; padding: 22px; }
       </div>
 
       <div id="usersTab" class="tab-panel active" aria-label="Users">
-        <section class="card">
-          <div class="card-header">
-            <div><h2>Accounts</h2><p class="card-subtitle">Select a user to manage subscriptions, devices and access.</p></div>
-            <div class="list-tools">
-              <label class="search-box"><span class="sr-only">Search users</span><input id="userSearch" type="search" placeholder="Filter by username…" aria-keyshortcuts="/" autocomplete="off"></label>
-              <button id="toggleAddUser" class="btn" type="button" aria-controls="addUserPanel">+ Add user</button>
-            </div>
-          </div>
-          <div class="table-scroll"><table class="user-table">
-            <thead><tr><th>User</th><th>Access</th><th>Devices</th><th>Last refresh</th><th><span class="sr-only">Open</span></th></tr></thead>
-            <tbody id="users"></tbody>
-          </table></div>
-          <p id="emptyUsers" class="table-empty">Loading users…</p>
-        </section>
-        <div id="addUserPanel" hidden>
-          <form class="card" id="addUserForm" autocomplete="off">
-            <div class="card-header"><div><h2>Add user</h2><p class="card-subtitle">Create credentials for a new client.</p></div><button id="cancelAddUser" class="btn btn-secondary" type="button">Cancel</button></div>
-            <div class="card-body"><div class="form-grid">
-              <label>Username<input id="username" required maxlength="64" pattern="[A-Za-z0-9_.\-]+" title="Letters, digits, _ . or -" placeholder="e.g. mobile-user"></label>
-              <label>Password<input id="password" type="password" autocomplete="new-password" placeholder="Generated automatically if empty"></label>
-              <div class="span-2 check-stack">
-                <label class="check"><input id="private" type="checkbox">Allow private / LAN IPs</label>
-                <label class="check"><input id="newLegacy" type="checkbox" checked>Enable legacy credential</label>
-              </div>
-            </div></div>
-            <div class="card-actions"><button id="add" class="btn" type="submit">Add user</button></div>
-            <div class="generated-credential" id="generatedCredential" hidden>
-              <div><strong>Save the generated password</strong><p class="field-help">This password is only shown once. Copy it before dismissing.</p></div>
-              <label>Generated password<input id="generatedPassword" type="text" readonly spellcheck="false"></label>
-              <div class="actions">
-                <button id="copyGenerated" class="btn btn-secondary" type="button">Copy password</button>
-                <button id="openCreated" class="btn btn-secondary" type="button">Open user →</button>
-                <button id="dismissGenerated" class="btn btn-secondary" type="button">Dismiss</button>
-              </div>
-            </div>
-          </form>
-        </div>
+        <mita-users id="usersView"></mita-users>
       </div>
 
       <div id="userDetailTab" class="tab-panel" aria-label="User details">
@@ -922,33 +904,23 @@ function accessBadges(u) {
     u.legacy_enabled ? ['Legacy', true] : ['HWID only', true],
   ].filter(Boolean);
 }
-function lastRefresh(u) {
-  let best = null;
-  for (const d of u.devices || []) {
-    const t = parseTime(d.last_seen);
-    if (t !== null && (best === null || t > best.t)) best = {t, value: d.last_seen};
-  }
-  return best && best.value;
-}
 const deviceCountText = u => u.devices.length + (u.device_limit ? ' / ' + u.device_limit : '');
 
-function userRow(u) {
-  const last = lastRefresh(u);
-  return html`<tr data-open-user="${u.username}">
-    <td data-label="User"><button type="button" class="link-button" data-open-user="${u.username}"><span class="avatar" aria-hidden="true">${initial(u.username)}</span><span>${u.username}</span></button></td>
-    <td data-label="Access"><div class="cell-chips">${accessBadges(u).map(([text, tone]) => html`<span class="badge${tone === 'warning' ? ' badge-warning' : tone ? ' badge-subtle' : ''}">${text}</span>`)}</div></td>
-    <td data-label="Devices" class="num">${deviceCountText(u)}</td>
-    <td data-label="Last refresh">${last ? html`<span title="${displayTime(last)}">${displayRelativeTime(last)}</span>` : html`<span class="muted">Never</span>`}</td>
-    <td class="row-chevron" aria-hidden="true">›</td>
-  </tr>`;
-}
+/** The Users tab is the <mita-users> custom element from assets/users.mjs. */
 function renderUsers() {
-  const query = $('#userSearch').value.trim().toLowerCase();
-  const list = state.users.filter(u => u.username.toLowerCase().includes(query));
-  setHTML($('#users'), list.map(userRow));
-  const empty = $('#emptyUsers');
-  empty.hidden = list.length > 0;
-  empty.textContent = state.users.length ? 'No users match “' + query + '”.' : 'No users yet. Add one to get started.';
+  const view = $('#usersView');
+  view.services = {
+    clock: {parseTime, displayTime, displayRelativeTime},
+    createUser: async body => {
+      const result = await api.createUser(body);
+      await refreshState();
+      return result;
+    },
+    copyText, toast,
+  };
+  view.defaultAllowPrivate = !!state.settings.default_allow_private_ip;
+  view.error = '';
+  view.users = state.users;
 }
 function renderStats() {
   $('#statUsers').textContent = String(state.users.length);
@@ -1238,17 +1210,6 @@ function fillSettings(s) {
   }
 
 }
-function resetAddUserForm() {
-  $('#username').value = '';
-  $('#password').value = '';
-  $('#private').checked = !!state.settings.default_allow_private_ip;
-  $('#newLegacy').checked = true;
-}
-function hideGeneratedCredential() {
-  $('#generatedPassword').value = '';
-  $('#generatedCredential').hidden = true;
-}
-
 /* ---------- Load ---------- */
 async function load() {
   const data = await api.state();
@@ -1295,8 +1256,8 @@ document.addEventListener('submit', e => {
 });
 document.addEventListener('keydown', e => {
   if (e.key !== '/' || e.metaKey || e.ctrlKey || e.altKey || e.target.closest('input,textarea,select,dialog')) return;
-  const search = state.tab === 'usersTab' ? $('#userSearch') : state.tab === 'devicesTab' ? $('#deviceSearch') : null;
-  if (search) { e.preventDefault(); search.focus(); }
+  if (state.tab === 'usersTab') { e.preventDefault(); $('#usersView').focusSearch(); }
+  else if (state.tab === 'devicesTab') { e.preventDefault(); $('#deviceSearch').focus(); }
 });
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden) { const task = pollTask(); if (task) task(); }
@@ -1304,7 +1265,7 @@ document.addEventListener('visibilitychange', () => {
 });
 addEventListener('hashchange', applyRoute);
 
-$('#userSearch').addEventListener('input', renderUsers);
+$('#usersView').addEventListener('open-user', e => openUser(e.detail.username));
 $('#deviceSearch').addEventListener('input', renderDeviceDirectory);
 $('#refreshTraffic').onclick = loadTraffic;
 $('#backToUsers').onclick = () => setTab(state.returnTab);
@@ -1320,50 +1281,6 @@ $('#detailCopyPassword').onclick = () => copyText($('#detailPassword').value)
   .then(() => toast('Password copied'), e => toast('Unable to copy password: ' + e.message, 'error'));
 $('#detailDismissPassword').onclick = hideDetailPassword;
 $('#detailDelete').onclick = () => { if (state.user) removeUser(state.user); };
-
-$('#toggleAddUser').onclick = () => {
-  const panel = $('#addUserPanel');
-  panel.hidden = !panel.hidden;
-  if (!panel.hidden) { $('#username').focus(); panel.scrollIntoView({behavior: 'smooth', block: 'start'}); }
-};
-$('#cancelAddUser').onclick = () => {
-  $('#addUserPanel').hidden = true;
-  $('#password').value = '';
-  hideGeneratedCredential();
-};
-let createdUser = null;
-$('#addUserForm').addEventListener('submit', async e => {
-  e.preventDefault();
-  let result;
-  const ok = await mutate($('#add'), async () => {
-    result = await api.createUser({
-      username: $('#username').value.trim(),
-      password: $('#password').value,
-      allow_private_ip: $('#private').checked,
-      legacy_enabled: $('#newLegacy').checked,
-    });
-  });
-  if (!ok) return;
-  createdUser = result.user && result.user.username;
-  resetAddUserForm();
-  if (result.generated_password) {
-    $('#generatedPassword').value = result.generated_password;
-    $('#generatedCredential').hidden = false;
-    toast('User added. Save the generated password.');
-  } else {
-    $('#addUserPanel').hidden = true;
-    toast('User added');
-    if (createdUser) openUser(createdUser);
-  }
-});
-$('#copyGenerated').onclick = () => copyText($('#generatedPassword').value)
-  .then(() => toast('Password copied'), e => toast('Unable to copy password: ' + e.message, 'error'));
-$('#dismissGenerated').onclick = hideGeneratedCredential;
-$('#openCreated').onclick = () => {
-  hideGeneratedCredential();
-  $('#addUserPanel').hidden = true;
-  if (createdUser) openUser(createdUser);
-};
 
 $('#connectionForm').addEventListener('submit', async e => {
   e.preventDefault();
@@ -2018,11 +1935,13 @@ $('#showDsn').onclick = () => {
 };
 
 /* ---------- Boot ---------- */
+// Defines <mita-users>; properties set on #usersView before this resolves are picked up on upgrade.
+import(new URL('assets/users.mjs', BASE_URL).href)
+  .catch(e => { $('#usersTab').textContent = 'Unable to load the Users view: ' + e.message; });
 load()
-  .then(() => { fillSettings(state.settings); resetAddUserForm(); applyRoute(); syncPolling(); })
+  .then(() => { fillSettings(state.settings); applyRoute(); syncPolling(); })
   .catch(e => {
-    $('#emptyUsers').hidden = false;
-    $('#emptyUsers').textContent = 'Unable to load users: ' + e.message;
+    $('#usersView').error = e.message;
     toast(e.message, 'error');
   });
 </script>

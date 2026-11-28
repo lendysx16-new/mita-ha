@@ -12,9 +12,7 @@ test('overview is a compact directory, while account actions are on user detail'
   const detail = /<div id="userDetailTab"[\s\S]*?(?=<div id="devicesTab")/.exec(html)?.[0] || '';
   const deviceDirectory = /<div id="devicesTab"[\s\S]*?(?=<div id="trafficTab")/.exec(html)?.[0] || '';
   const settings = html.slice(html.indexOf('<div id="confTab"'));
-  assert.match(directory, /<table class="user-table">/);
-  assert.match(directory, /id="toggleAddUser"/);
-  assert.match(directory, /id="addUserPanel" hidden/);
+  assert.match(directory, /<mita-users id="usersView"><\/mita-users>/);
   assert.doesNotMatch(directory, /Subscription base URL|id="detailRotate"|id="detailDelete"|id="host"/);
   assert.match(detail, /id="detailSubscription"/);
   assert.match(detail, /id="detailCopy"/);
@@ -130,8 +128,8 @@ test('Notifications loads and saves both channels without resending stored crede
 test('user directory hides tokens; profile and device table link to owner', async () => {
   const {ctx,element,panels,tabs} = setup();
   await ctx.load();
-  assert.match(element('#users').innerHTML, /data-open-user="alice"/);
-  assert.doesNotMatch(element('#users').innerHTML, /SECRET_TOKEN|Rotate token|Delete user|data-copy/);
+  assert.deepEqual(element('#usersView').users.map(u => u.username), ['alice']);
+  assert.equal(element('#usersView').error, '');
   assert.match(element('#deviceUsers').innerHTML, /data-open-user="alice"/);
   assert.match(element('#deviceUsers').innerHTML, /sensitive-hwid/);
 
@@ -150,15 +148,22 @@ test('user directory hides tokens; profile and device table link to owner', asyn
   assert.equal(element('.stat-grid').hidden, false);
 });
 
-test('user creation form stays hidden until requested; device directory opens owner', async () => {
-  const {ctx,element,panels} = setup();
+test('Users view gets services that create a user and reload; device directory opens owner', async () => {
+  const {ctx,element,panels,state} = setup();
   await ctx.load();
-  assert.equal(element('#addUserPanel').hidden, false, 'mock DOM has no markup parser');
-  element('#addUserPanel').hidden = true;
-  element('#toggleAddUser').onclick();
-  assert.equal(element('#addUserPanel').hidden, false);
-  element('#cancelAddUser').onclick();
-  assert.equal(element('#addUserPanel').hidden, true);
+  const view = element('#usersView');
+  assert.equal(view.defaultAllowPrivate, false);
+  const requests = [];
+  const fetch = ctx.fetch;
+  ctx.fetch = async (url, options = {}) => {
+    requests.push([new URL(String(url)).pathname, options.method || 'GET']);
+    if (options.method === 'POST') return {ok: true, json: async () => ({user: {username: 'carol'}, generated_password: 'PW'})};
+    return fetch(url, options);
+  };
+  const result = await view.services.createUser({username: 'carol', password: ''});
+  assert.equal(result.generated_password, 'PW');
+  assert.deepEqual(requests, [['/api/users', 'POST'], ['/api/state', 'GET']]);
+  assert.equal(view.users, state.users, 'the view is refreshed after creating a user');
   ctx.setTab('devicesTab');
   ctx.openUser('alice');
   assert.equal(panels.find(p=>p.id==='userDetailTab').classList.active, true);
@@ -177,8 +182,6 @@ test('rendered markup escapes user-controlled values', async () => {
   assert.doesNotMatch(devices, /<img/);
   assert.match(devices, /&lt;img src=x/);
   assert.match(devices, /hw&quot;id/);
-  assert.match(element('#users').innerHTML, />LAN</);
-  assert.match(element('#users').innerHTML, />HWID only</);
 });
 
 test('routing writes a deep-linkable hash and restores it', async () => {
@@ -269,7 +272,7 @@ test('users on the placeholder password are flagged with a reset shortcut', asyn
   const {ctx,element,state} = setup();
   state.users[0].default_password = true;
   await ctx.load();
-  assert.match(element('#users').innerHTML, /badge-warning">Default password/);
+  assert.equal(element('#usersView').users[0].default_password, true);
   ctx.openUser('alice');
   assert.equal(element('#detailPasswordWarning').hidden, false);
   assert.doesNotMatch(element('#detailAccess').textContent, /Default password/);
