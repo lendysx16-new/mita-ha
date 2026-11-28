@@ -1,5 +1,6 @@
 ## Unreleased
 
+- Device badges in Traffic show a green dot when the device was active in the last two minutes.
 - The daily traffic dialog groups days in the browser's time zone: the backend now returns Mieru and Hysteria history buckets (`mita get users history`, hourly for 8 days, then UTC days) instead of UTC day totals. The dialog keeps one size while loading, fits 30 days without scrolling and closes on a backdrop click.
 - The admin Users, user detail, Traffic, Notifications and Settings views are Preact web components (`<mita-users>`, `<mita-user-detail>`, `<mita-traffic>`, `<mita-notifications>`, `<mita-settings>` in `mita/web/assets/`) rendered into the light DOM with the panel's tokens. Form edits are local drafts that polling reloads no longer overwrite. Clicking a user in Traffic opens account-wide daily traffic (`GET /api/users/<name>/traffic`) with a per-device switcher. Component tests run in Node on a small DOM shim, with no new dependencies.
 - The admin frontend moved to `mita/web/` and Compose bind-mounts it read-only into the backend, so the page and modules come from the checkout. Deployments and CI skip the image build when only `mita/web/`, Node tests or docs changed (`scripts/frontend-only.sh`); the first deployment after this change still rebuilds.

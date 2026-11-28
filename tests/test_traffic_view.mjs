@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {installDom, fire} from './dom_shim.mjs';
 
 const document = installDom();
-const {groupByLocalDay, localDayKey} = await import('../mita/web/assets/traffic.mjs');
+const {groupByLocalDay, localDayKey, isOnline} = await import('../mita/web/assets/traffic.mjs');
 
 const tick = () => new Promise(resolve => setTimeout(resolve, 0));
 const clock = {parseTime: v => (v ? Date.parse(v) : null), displayTime: v => 'abs:' + v, displayRelativeTime: v => 'rel:' + v};
@@ -166,4 +166,25 @@ test('loading, empty and error states keep the chart in place; a backdrop click 
   fire(dialog, 'click');
   await tick();
   assert.equal(dialog.open, false, 'a click on the backdrop closes it');
+});
+
+test('device badges show who is online: activity under two minutes ago', async () => {
+  const now = Date.now();
+  assert.equal(isOnline(new Date(now - 119 * 1000).toISOString(), clock, now), true);
+  assert.equal(isOnline(new Date(now - 121 * 1000).toISOString(), clock, now), false);
+  assert.equal(isOnline('-', {...clock, parseTime: () => null}, now), false);
+
+  const {view} = await mount({readTraffic: async () => ({users: [{username: 'alice', children: [
+    {device_id: '0123456789abcdef', name: 'Phone', last_active: new Date(Date.now() - 30 * 1000).toISOString()},
+    {device_id: '1123456789abcdef', name: 'Laptop', last_active: new Date(Date.now() - 3600 * 1000).toISOString()},
+    {device_id: '2123456789abcdef', name: 'New', last_active: '-'},
+  ]}]})});
+  await view.refresh();
+  await tick();
+  const badges = view.querySelectorAll('button.traffic-device-badge');
+  assert.deepEqual(badges.map(b => (b.getAttribute('class') || '').includes('online')), [true, false, false]);
+  assert.match(badges[0].getAttribute('title'), /^Online · last activity rel:/);
+  assert.match(badges[1].getAttribute('title'), /^Offline · last activity rel:/);
+  assert.equal(badges[2].getAttribute('title'), 'Offline · no activity yet');
+  assert.match(badges[0].textContent, /Phone\s*, online/);
 });

@@ -225,8 +225,10 @@ mita-users { display: block; }
 .traffic-updated { padding: 10px 22px; border-bottom: 1px solid var(--border); }
 /* Daily traffic card: Tabler card, segment and chart styling, scoped to Traffic. */
 .traffic-devices { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px; }
-.traffic-device-badge { max-width: 100%; border: 1px solid var(--border); border-radius: 5px; padding: 2px 7px; background: var(--secondary); color: var(--foreground); cursor: pointer; font: inherit; font-size: 11px; overflow-wrap: anywhere; }
+.traffic-device-badge { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; border: 1px solid var(--border); border-radius: 5px; padding: 2px 7px; background: var(--secondary); color: var(--foreground); cursor: pointer; font: inherit; font-size: 11px; overflow-wrap: anywhere; }
 .traffic-device-badge:hover { border-color: var(--primary); }
+.presence-dot { width: 6px; height: 6px; flex: none; border-radius: 50%; background: var(--border); }
+.traffic-device-badge.online .presence-dot { background: var(--success); box-shadow: 0 0 0 2px color-mix(in srgb, var(--success) 22%, transparent); }
 .traffic-table .traffic-parent-row { cursor: pointer; }
 .traffic-user { font-weight: 650; }
 /* Daily traffic dialog: a fixed size that never scrolls; loading and empty states overlay the chart. */

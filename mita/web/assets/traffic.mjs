@@ -156,7 +156,16 @@ class TrafficHistory extends Component {
   }
 }
 
+export const ONLINE_MS = 2 * 60 * 1000;
+
+/** A device counts as online when its last activity is under two minutes old. */
+export function isOnline(lastActive, clock, now = Date.now()) {
+  const time = clock.parseTime(lastActive);
+  return Number.isFinite(time) && now - time < ONLINE_MS;
+}
+
 function TrafficUser({user, clock, onHistory}) {
+  const now = Date.now();
   const devices = (user.children || []).filter(device => device.device_id);
   const open = (event, deviceId = '') => {
     event.stopPropagation();
@@ -167,9 +176,16 @@ function TrafficUser({user, clock, onHistory}) {
       <button type="button" class="link-button traffic-user" aria-haspopup="dialog" aria-controls="trafficHistoryDialog"
         title="Daily traffic for all devices" onClick=${event => open(event)}>${user.username}</button>
       ${devices.length > 0 && html`<div class="traffic-devices">
-        ${devices.map(device => html`<button type="button" class="traffic-device-badge"
-          key=${device.device_id} aria-haspopup="dialog" aria-controls="trafficHistoryDialog"
-          onClick=${event => open(event, device.device_id)}>${device.name}</button>`)}
+        ${devices.map(device => {
+          const online = isOnline(device.last_active, clock, now);
+          const seen = !Number.isFinite(clock.parseTime(device.last_active)) ? 'no activity yet'
+            : 'last activity ' + clock.displayRelativeTime(device.last_active);
+          return html`<button type="button" class=${'traffic-device-badge' + (online ? ' online' : '')}
+            key=${device.device_id} aria-haspopup="dialog" aria-controls="trafficHistoryDialog"
+            title=${(online ? 'Online' : 'Offline') + ' · ' + seen}
+            onClick=${event => open(event, device.device_id)}><span class="presence-dot" aria-hidden="true"></span>${device.name}
+            <span class="sr-only">${online ? ', online' : ', offline'}</span></button>`;
+        })}
       </div>`}
     </td>
     <${TrafficCells} row=${user} clock=${clock} />
