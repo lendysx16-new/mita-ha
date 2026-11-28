@@ -78,12 +78,11 @@ jobs:
           assert "COPY web/ /app/web/" in docker
           assert "./mita/web:/app/web:ro" in compose
           assert "COPY clients.json /app/clients.json" in docker
-          for tag in ("mita-users", "mita-user-detail", "mita-traffic"):
+          for tag in ("mita-users", "mita-user-detail", "mita-traffic", "mita-settings", "mita-notifications"):
               assert f"<{tag} " in html, tag
               assert f"customElements.define('{tag}'" in "".join(
                   p.read_text(encoding="utf-8") for p in Path("mita/web/assets").glob("*.mjs")), tag
-          required = ("deviceUsers", "contactEmail", "backupStatus", "host", "port", "base",
-                      "logLevel", "postgresDsn", "msg")
+          required = ("deviceUsers", "deviceSearch", "msg", "pageTitle")
           for name in required:
               assert f'id="{name}"' in html, name
           script = re.search(r"<script>(.*?)</script>", html, re.S)
@@ -92,7 +91,7 @@ jobs:
           PY
           node --check /tmp/mita-admin.js
           for module in mita/web/assets/*.mjs; do node --check "$module"; done
-          node --test tests/test_admin.mjs tests/test_users_view.mjs tests/test_user_detail_view.mjs tests/test_traffic_view.mjs
+          node --test tests/test_admin.mjs tests/test_*_view.mjs
       - name: Validate subscription page
         run: |
           python3 - <<'PY'

@@ -1,0 +1,123 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {installDom, fire} from './dom_shim.mjs';
+
+const document = installDom();
+const {hysteriaStatus, logDbStatus, backupStatus} = await import('../mita/web/assets/settings.mjs');
+
+const tick = () => new Promise(resolve => setTimeout(resolve, 0));
+const SETTINGS = {
+  public_mieru_host: 'vpn.example', public_mieru_port: 8443, subscription_base_url: 'https://vpn.example',
+  contact_email: '', hysteria2_enabled: true, hysteria2_host: '', hysteria2_port: 443, hysteria2_sni: '',
+  log_level: 'INFO', postgres_dsn: 'postgresql://u:p@db/x', postgres_outbound: 'gone', outbounds: [{name: 'nl'}],
+};
+const field = (view, name) => view.querySelector(`[name="${name}"]`);
+const forms = view => view.querySelectorAll('form');
+
+async function mount(services = {}) {
+  const calls = [];
+  const toasts = [];
+  const view = document.createElement('mita-settings');
+  view.services = {
+    saveSettings: async body => { calls.push(['save', body]); },
+    readLogDb: async () => ({status: {enabled: true, connected: true, rows_written: 5}}),
+    readBackup: async () => ({status: {enabled: true, connected: false, last_error: 'timeout'}}),
+    displayTime: value => 'abs:' + value,
+    toast: (message, kind) => toasts.push([message, kind]),
+    ...services,
+  };
+  view.hysteria = {enabled: true, running: true, online: 1};
+  view.settings = SETTINGS;
+  document.body.appendChild(view);
+  await tick();
+  return {view, calls, toasts};
+}
+
+test('status texts', () => {
+  assert.equal(hysteriaStatus({enabled: false}), null);
+  assert.deepEqual(hysteriaStatus({enabled: true, running: true, online: 1}),
+    {state: 'ok', text: 'Hysteria 2 is running · 1 client online.'});
+  assert.match(hysteriaStatus({enabled: true, running: false, error: 'Hysteria is not answering'}).text,
+    /include Hysteria 2, but it is not working: Hysteria is not answering/);
+  assert.equal(logDbStatus({enabled: false}, String).state, 'off');
+  assert.match(logDbStatus({enabled: true, connected: true, rows_written: 3, last_write: 'T'}, v => 'abs:' + v).text,
+    /3 rows written · last write abs:T/);
+  assert.match(backupStatus({enabled: true, connected: false, last_error: 'boom'}, String).text,
+    /Backup pending · boom · retrying automatically/);
+});
+
+test('fills both forms; Connect via keeps a saved outbound that no longer exists', async () => {
+  const {view} = await mount();
+  assert.equal(field(view, 'public_mieru_host').value, 'vpn.example');
+  assert.equal(field(view, 'public_mieru_port').value, '8443');
+  assert.equal(field(view, 'hysteria2_enabled').checked, true);
+  assert.match(view.querySelector('.status-line[data-state="ok"]').textContent, /running · 1 client online/);
+  const via = field(view, 'postgres_outbound');
+  assert.deepEqual(via.querySelectorAll('option').map(o => [o.value, o.textContent]), [['', 'Direct'], ['nl', 'nl'], ['gone', 'gone']]);
+  assert.equal(via.value, 'gone');
+  assert.equal(field(view, 'postgres_dsn').getAttribute('type'), 'password');
+});
+
+test('Hysteria status hides when it is off and warns when it does not answer', async () => {
+  const {view} = await mount();
+  view.hysteria = {enabled: true, running: false, error: 'no answer from 127.0.0.1:9090'};
+  await tick();
+  assert.match(view.querySelector('.status-line[data-state="error"]').textContent, /not working: no answer/);
+  view.hysteria = {enabled: false};
+  await tick();
+  assert.equal(view.querySelector('form').querySelector('.status-line'), null);
+});
+
+test('connection draft survives reloads and saves the typed values', async () => {
+  const {view, calls, toasts} = await mount();
+  fire(field(view, 'public_mieru_host'), 'input', {value: ' new.example '});
+  fire(field(view, 'hysteria2_enabled'), 'change', {checked: false});
+  await tick();
+  view.settings = {...SETTINGS};  // a poll
+  await tick();
+  assert.equal(field(view, 'public_mieru_host').value, ' new.example ');
+  fire(forms(view)[0], 'submit', {preventDefault() {}});
+  await tick();
+  await tick();
+  assert.deepEqual(calls[0], ['save', {
+    public_mieru_host: 'new.example', public_mieru_port: 8443, subscription_base_url: 'https://vpn.example',
+    contact_email: '', hysteria2_enabled: false, hysteria2_host: '', hysteria2_port: 443, hysteria2_sni: '',
+  }]);
+  assert.deepEqual(toasts.at(-1), ['Connection settings saved', undefined]);
+  view.settings = {...SETTINGS, public_mieru_host: 'new.example'};
+  await tick();
+  assert.equal(field(view, 'public_mieru_host').value, 'new.example', 'the draft is dropped after saving');
+});
+
+test('server settings: show the DSN, save and refresh the statuses', async () => {
+  let reads = 0;
+  const {view, calls} = await mount({readLogDb: async () => { reads++; return {status: {enabled: false}}; }});
+  await view.refreshStatuses();
+  await tick();
+  assert.match(view.innerHTML, /PostgreSQL logging disabled/);
+  assert.match(view.innerHTML, /Backup pending · timeout/);
+  const show = view.querySelectorAll('button').find(b => b.textContent === 'Show connection');
+  fire(show, 'click');
+  await tick();
+  assert.equal(field(view, 'postgres_dsn').getAttribute('type'), 'text');
+  assert.equal(show.getAttribute('aria-pressed'), 'true');
+  fire(field(view, 'log_level'), 'change', {value: 'DEBUG'});
+  fire(field(view, 'postgres_outbound'), 'change', {value: 'nl'});
+  await tick();
+  fire(forms(view)[1], 'submit', {preventDefault() {}});
+  await tick();
+  await tick();
+  assert.deepEqual(calls[0], ['save', {log_level: 'DEBUG', postgres_dsn: 'postgresql://u:p@db/x', postgres_outbound: 'nl'}]);
+  assert.equal(reads, 2, 'saving server settings refreshes the statuses');
+});
+
+test('a failed save keeps the draft and reports the error', async () => {
+  const {view, toasts} = await mount({saveSettings: async () => { throw new Error('invalid hostname'); }});
+  fire(field(view, 'public_mieru_host'), 'input', {value: 'bad host'});
+  await tick();
+  fire(forms(view)[0], 'submit', {preventDefault() {}});
+  await tick();
+  await tick();
+  assert.deepEqual(toasts.at(-1), ['invalid hostname', 'error']);
+  assert.equal(field(view, 'public_mieru_host').value, 'bad host');
+});

@@ -18,8 +18,8 @@ test('overview is a compact directory, while account actions are on user detail'
   assert.match(detail, /<mita-user-detail id="userDetailView"><\/mita-user-detail>/);
   assert.match(html, /<div id="trafficTab"[^>]*>\s*<mita-traffic id="trafficView"><\/mita-traffic>/);
   assert.match(deviceDirectory, /<table class="device-directory-table">/);
-  assert.match(settings, /id="host"/);
-  assert.match(settings, /id="contactEmail"/);
+  assert.match(settings, /<mita-settings id="settingsView"><\/mita-settings>/);
+  assert.match(html, /<div id="notificationsTab"[^>]*>\s*<mita-notifications id="notificationsView"><\/mita-notifications>/);
   assert.match(html, /@media \(max-width: 700px\)[\s\S]*?\.user-table tr \{ display: grid/);
 });
 
@@ -80,51 +80,44 @@ function setup(overrides = {}) {
     setTimeout() { return 1; }, clearTimeout() {},
     setInterval() { return 1; }, clearInterval() {},
   });
+  element('#settingsView').refreshStatuses = async () => {};
+  element('#notificationsView').load = async () => {};
   element('#trafficView').refresh = async () => { ctx.trafficRefreshes = (ctx.trafficRefreshes || 0) + 1; };
   vm.runInContext(script, ctx, {filename:'admin.html'});
   return { ctx, element, panels, tabs, state };
 }
 
-test('Notifications loads and saves both channels without resending stored credentials', async () => {
-  const {ctx, element, panels} = setup();
+test('Notifications loads when opened and its services hit the notification endpoints', async () => {
+  const {ctx, element, panels, state} = setup();
+  state.settings.outbounds = [{name: 'nl'}];
+  let loads = 0;
+  element('#notificationsView').load = async () => { loads++; };
   await ctx.load();
-  const requests = [];
-  const smtp = {enabled: true, host: 'smtp.example.com', port: 587, security: 'starttls',
-    username: 'mita', has_password: true, sender: 'mita@example.com', recipient: 'admin@example.com'};
-  const fields = Object.fromEntries(['enabled', 'host', 'port', 'security', 'username', 'password', 'sender', 'recipient']
-    .map(name => [name, {value: '', checked: false}]));
-  element('#smtpForm').elements = fields;
-  ctx.fetch = async (url, options) => {
-    requests.push([String(url), options]);
-    return {ok: true, json: async () => String(url).includes('/smtp') ? smtp :
-      {enabled: true, has_bot_token: true, chat_id: '-100123'}};
-  };
-  // Wait for the settings fetch triggered by the route.
+  assert.deepEqual(element('#notificationsView').outbounds, ['nl']);
   ctx.location.hash = '#/notifications';
   ctx.applyRoute();
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(panels.find(p => p.id === 'notificationsTab').classList.active, true);
-  assert.equal(element('#telegramEnabled').checked, true);
-  assert.equal(element('#telegramToken').value, '');
-  assert.equal(element('#telegramChat').value, '-100123');
-  assert.match(element('#telegramTokenHint').textContent, /Token saved/);
-  await element('#telegramForm').listeners.submit({preventDefault() {}});
-  await element('#testTelegram').listeners.click();
-  assert.equal(fields.recipient.value, 'admin@example.com');
-  assert.equal(fields.password.value, '');
-  fields.port.value = '587';
-  await element('#smtpForm').listeners.submit({preventDefault() {}});
-  await element('#testSmtp').listeners.click();
-  assert.deepEqual(requests.map(([url, options]) => [new URL(url).pathname, options.method]), [
-    ['/api/notifications', 'GET'], ['/api/notifications/smtp', 'GET'],
-    ['/api/notifications', 'PUT'], ['/api/notifications/test', 'POST'],
-    ['/api/notifications/smtp', 'PUT'], ['/api/notifications/smtp/test', 'POST'],
-  ]);
-  assert.deepEqual(JSON.parse(requests[2][1].body), {enabled: true, chat_id: '-100123', outbound: ''});
-  const {has_password: _, ...expectedSmtp} = smtp;
-  assert.deepEqual(JSON.parse(requests[4][1].body), expectedSmtp);
-});
+  assert.equal(loads, 1);
 
+  const requests = [];
+  ctx.fetch = async (url, options = {}) => {
+    requests.push([new URL(String(url)).pathname, options.method || 'GET', options.headers?.['Content-Type']]);
+    return {ok: true, json: async () => ({})};
+  };
+  const {api} = element('#notificationsView').services;
+  await api.telegramSettings();
+  await api.saveTelegram({enabled: true});
+  await api.testTelegram();
+  await api.smtpSettings();
+  await api.saveSmtp({enabled: false});
+  await api.testSmtp();
+  assert.deepEqual(requests.map(([path, method]) => [path, method]), [
+    ['/api/notifications', 'GET'], ['/api/notifications', 'PUT'], ['/api/notifications/test', 'POST'],
+    ['/api/notifications/smtp', 'GET'], ['/api/notifications/smtp', 'PUT'], ['/api/notifications/smtp/test', 'POST'],
+  ]);
+  assert.ok(requests.filter(([, method]) => method !== 'GET').every(([, , type]) => type === 'application/json'));
+});
 test('user directory hides tokens; profile and device table link to owner', async () => {
   const {ctx,element,panels,tabs} = setup();
   await ctx.load();
@@ -495,19 +488,29 @@ test('restart bar and Geo sources reflect the server state', async () => {
   assert.match(element('#msg').textContent, /Mita restarted/);
 });
 
-test('PostgreSQL "Connect via" lists Direct and the saved outbounds', async () => {
-  const {ctx, element, state} = setup({outboundEnabled: true});
-  state.settings.outbounds = [{name: 'nl', port: 1081, outbound: {type: 'trojan', server: 't', server_port: 443}}];
-  state.settings.postgres_outbound = 'nl';
+test('Settings gets the state it renders, saves through the API and polls statuses on its tab', async () => {
+  const {ctx, element, state} = setup();
+  state.hysteria2 = {enabled: true, running: false, error: 'Hysteria is not answering'};
+  let refreshes = 0;
+  element('#settingsView').refreshStatuses = async () => { refreshes++; };
   await ctx.load();
-  ctx.fillSettings(state.settings);
-  assert.match(element('#postgresOutbound').innerHTML, /<option value="">Direct<\/option>[\s\S]*<option value="nl" selected>nl<\/option>/);
-  assert.equal(element('#postgresOutbound').value, 'nl');
-  ctx.fillSettings({outbounds: [], postgres_outbound: ''});
-  assert.equal(element('#postgresOutbound').value, '');
-  assert.ok(html.includes("postgres_outbound: $('#postgresOutbound').value"));
-});
+  const view = element('#settingsView');
+  assert.equal(view.settings.public_mieru_host, 'vpn.example');
+  assert.equal(view.hysteria.error, 'Hysteria is not answering');
+  ctx.setTab('confTab');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(refreshes, 1);
 
+  const requests = [];
+  const fetchState = ctx.fetch;
+  ctx.fetch = async (url, options = {}) => {
+    requests.push([new URL(String(url)).pathname, options.method || 'GET', options.body]);
+    return fetchState(url, options);
+  };
+  await view.services.saveSettings({log_level: 'DEBUG'});
+  assert.deepEqual(requests.map(([path, method]) => [path, method]), [['/api/settings', 'PUT'], ['/api/state', 'GET']]);
+  assert.deepEqual(JSON.parse(requests[0][2]), {log_level: 'DEBUG'});
+});
 test('subscription groups filter concrete servers and only the chosen config is loaded', async () => {
   const {ctx, element} = setup();
   const makeServer = (name, group, host) => ({
@@ -579,18 +582,3 @@ test('reopening an outbound restores its subscription and loads servers by outbo
   ]);
 });
 
-test('Hysteria status warns when subscriptions include a server that does not answer', async () => {
-  const {ctx, element, state} = setup({outboundEnabled: true});
-  state.hysteria2 = {enabled: true, running: false, online: 0, error: 'Hysteria is not answering'};
-  await ctx.load();
-  assert.equal(element('#hy2Status').hidden, false);
-  assert.equal(element('#hy2Status').dataset.state, 'error');
-  assert.match(element('#hy2Status').textContent, /include Hysteria 2, but it is not working: Hysteria is not answering/);
-  state.hysteria2 = {enabled: true, running: true, online: 1, error: ''};
-  await ctx.load();
-  assert.equal(element('#hy2Status').dataset.state, 'ok');
-  assert.match(element('#hy2Status').textContent, /running · 1 client online/);
-  state.hysteria2 = {enabled: false};
-  await ctx.load();
-  assert.equal(element('#hy2Status').hidden, true);
-});

@@ -1,6 +1,6 @@
 ## Unreleased
 
-- The admin Users tab, user detail and Traffic tab are Preact web components (`<mita-users>`, `<mita-user-detail>`, `<mita-traffic>` in `mita/web/assets/`) rendered into the light DOM with the panel's tokens. User settings edits are a local draft that polling reloads no longer overwrite. Component tests run in Node on a small DOM shim, with no new dependencies.
+- The admin Users, user detail, Traffic, Notifications and Settings views are Preact web components (`<mita-users>`, `<mita-user-detail>`, `<mita-traffic>`, `<mita-notifications>`, `<mita-settings>` in `mita/web/assets/`) rendered into the light DOM with the panel's tokens. Form edits are local drafts that polling reloads no longer overwrite. Clicking a user in Traffic opens account-wide daily traffic (`GET /api/users/<name>/traffic`) with a per-device switcher. Component tests run in Node on a small DOM shim, with no new dependencies.
 - The admin frontend moved to `mita/web/` and Compose bind-mounts it read-only into the backend, so the page and modules come from the checkout. Deployments and CI skip the image build when only `mita/web/`, Node tests or docs changed (`scripts/frontend-only.sh`); the first deployment after this change still rebuilds.
 - Update the bundled awgm-box from release 42 to 48 for amd64 and arm64, with pinned SHA-256 checksums.
 - Split the Mieru server and Python backend into separate Docker Compose containers using the existing shared data volume and a local Unix control socket. The backend still manages the outbound-only awgm-box process.
