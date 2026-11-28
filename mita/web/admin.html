@@ -229,36 +229,40 @@ mita-users { display: block; }
 .traffic-device-badge:hover { border-color: var(--primary); }
 .traffic-table .traffic-parent-row { cursor: pointer; }
 .traffic-user { font-weight: 650; }
-.traffic-history-devices { margin-bottom: 8px; }
-#trafficHistoryDialog { width: min(820px, calc(100vw - 32px)); }
-.traffic-history { padding: 20px; }
-.traffic-history-header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 12px; }
-.traffic-history-header > div { min-width: 0; overflow-wrap: anywhere; }
+/* Daily traffic dialog: a fixed size that never scrolls; loading and empty states overlay the chart. */
+#trafficHistoryDialog { width: min(820px, calc(100vw - 32px)); max-height: none; overflow: hidden; }
+.traffic-history { padding: 20px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.traffic-history-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+.traffic-history-header > div { min-width: 0; }
+.traffic-history-header h3, .traffic-history-meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .traffic-history-header h3 { margin: 0; font-size: 16px; }
 .traffic-history-meta, .traffic-legend { font-size: 12px; color: var(--muted-foreground); }
-.traffic-history-tools, .traffic-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
-.traffic-history-tools { margin-top: 12px; }
-.traffic-legend { margin: 10px 0 6px; }
+.traffic-history-tools, .traffic-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.traffic-history-bar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px 16px; }
 .traffic-legend span { display: inline-flex; align-items: center; gap: 5px; }
 .traffic-legend i { width: 8px; height: 8px; border-radius: 50%; background: var(--foreground); }
 .traffic-legend .traffic-upload { background: var(--muted-foreground); }
-.traffic-series-scroll { overflow-x: auto; padding-top: 27px; }
-.traffic-chart { display: grid; grid-template-columns: 54px 1fr; gap: 8px; min-width: calc(62px + var(--days) * 39px); }
+.traffic-chart { position: relative; display: grid; grid-template-columns: 54px minmax(0, 1fr); gap: 8px; padding-top: 26px; }
 .traffic-axis { position: relative; height: 148px; }
 .traffic-axis span { position: absolute; right: 0; bottom: var(--level); transform: translateY(50%); font-size: 11px; white-space: nowrap; color: var(--muted-foreground); }
 .traffic-plot { position: relative; display: grid; grid-template-columns: repeat(var(--days), minmax(0, 1fr)); }
 .traffic-gridline { position: absolute; inset-inline: 0; bottom: calc(24px + 148px * var(--fraction)); border-top: 1px dashed var(--border); pointer-events: none; }
 .traffic-day { z-index: 1; min-width: 0; text-align: center; }
-.traffic-day-bars { height: 148px; display: flex; align-items: flex-end; justify-content: center; gap: 3px; padding: 0 3px; }
-.traffic-bar { position: relative; width: clamp(6px, 33%, 13px); height: var(--bar-height); min-height: 2px; border: 0; padding: 0; border-radius: 5px; background: var(--foreground); cursor: help; }
+.traffic-day-bars { height: 148px; display: flex; align-items: flex-end; justify-content: center; gap: 2px; padding: 0 1px; }
+.traffic-bar { position: relative; width: clamp(2px, 32%, 13px); height: var(--bar-height); min-height: 2px; border: 0; padding: 0; border-radius: 4px; background: var(--foreground); cursor: help; }
 .traffic-bar.traffic-upload { background: var(--muted-foreground); }
 .traffic-bar:focus-visible, .traffic-bar:hover { z-index: 2; outline: 2px solid var(--primary); outline-offset: 2px; }
 .traffic-bar:hover::after, .traffic-bar:focus-visible::after { content: attr(data-value); position: absolute; bottom: calc(100% + 5px); left: 50%; transform: translateX(-50%); background: var(--foreground); color: var(--card); padding: 3px 6px; border-radius: 5px; white-space: nowrap; font-size: 11px; }
-.traffic-day:first-of-type .traffic-bar::after { left: 0; transform: none; }
-.traffic-day:last-of-type .traffic-bar::after { left: auto; right: 0; transform: none; }
-.traffic-day-label { display: block; height: 24px; line-height: 24px; font-size: 11px; white-space: nowrap; color: var(--muted-foreground); }
+/* The first days' tooltips can spill over the axis; the last ones align right to stay inside the dialog. */
+.traffic-day:nth-last-child(-n + 2 of .traffic-day) .traffic-bar::after { left: auto; right: 0; transform: none; }
+.traffic-day-label { display: flex; justify-content: center; height: 24px; line-height: 24px; font-size: 11px; white-space: nowrap; color: var(--muted-foreground); }
+/* A label wider than its day overflows both ways when centred; the last one grows leftwards instead. */
+.traffic-day:last-child .traffic-day-label { justify-content: flex-end; }
+.traffic-chart-state { position: absolute; inset: 26px 0 24px 62px; display: flex; align-items: center; justify-content: center; gap: 8px; flex-wrap: wrap; padding: 0 12px; text-align: center; font-size: 12px; color: var(--muted-foreground); }
 @media (max-width: 700px) {
-  .traffic-history { padding: 12px; }
+  .traffic-history { padding: 14px; }
+  .traffic-chart { grid-template-columns: 44px minmax(0, 1fr); gap: 4px; }
+  .traffic-chart-state { left: 48px; }
 }
 
 /* Status lines */
@@ -860,7 +864,7 @@ function renderDeviceDirectory() {
 $('#trafficView').services = {
   clock: {parseTime, displayTime, displayRelativeTime}, displayClock,
   readTraffic: api.traffic,
-  readDaily: (username, deviceId) => deviceId ? api.deviceTraffic(username, deviceId) : api.userTraffic(username),
+  readHistory: (username, deviceId) => deviceId ? api.deviceTraffic(username, deviceId) : api.userTraffic(username),
 };
 const loadTraffic = () => customElements.whenDefined('mita-traffic').then(() => $('#trafficView').refresh());
 

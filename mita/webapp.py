@@ -3670,51 +3670,59 @@ def hy2_traffic_rows():
     return result
 
 
-def get_mita_daily_traffic(account):
+TRAFFIC_HISTORY_DAYS = 32  # 30 calendar days plus room for any browser time zone
+HOUR_MS = 3600 * 1000
+
+
+def get_mita_traffic_history(account):
+    """Mieru buckets for one account: [[start_ms, width_ms, down, up], ...] (hourly, then UTC days)."""
     proc = subprocess.run(
-        ["/usr/bin/mita", "get", "users", "daily", account],
+        ["/usr/bin/mita", "get", "users", "history", account],
         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=10,
     )
     if proc.returncode != 0:
-        raise RuntimeError("Mieru daily traffic is unavailable")
+        raise RuntimeError("Mieru traffic history is unavailable")
     try:
-        days = json.loads(proc.stdout)
-        if not isinstance(days, dict):
+        rows = json.loads(proc.stdout)
+        if not isinstance(rows, list):
             raise ValueError
-    except ValueError as exc:
-        raise RuntimeError("Mieru returned invalid daily traffic") from exc
-    return days
+        return [tuple(int(value) for value in row) for row in rows if isinstance(row, list) and len(row) == 4]
+    except (ValueError, TypeError) as exc:
+        raise RuntimeError("Mieru returned invalid traffic history") from exc
 
 
-def get_device_daily_traffic(account, now=None):
+def get_traffic_history(accounts, now=None):
+    """Traffic buckets of the given Mieru/Hysteria accounts for the last TRAFFIC_HISTORY_DAYS days.
+
+    Returns [{"start": unix_ms, "width": ms, "down": bytes, "up": bytes}] sorted by start. Buckets are
+    hourly where the data allows it (Hysteria always, Mieru for 8 days), so the browser can group
+    them into calendar days in its own time zone.
+    """
     now = now if now is not None else datetime.now(timezone.utc)
-    today = now.astimezone(timezone.utc).date()
-    dates = [(today - timedelta(days=ago)).isoformat() for ago in range(30)]
-    mieru = get_mita_daily_traffic(account)
-    totals = {day: list(mieru.get(day, (0, 0))) for day in dates}
-    hours = hy2_traffic_state()["hours"].get(account)
-    for hour, down, up in hy2_hourly_buckets(hours, int(now.timestamp() // 3600)):
-        date = datetime.fromtimestamp(hour * 3600, tz=timezone.utc).date().isoformat()
-        if date in totals:
-            totals[date][0] += down
-            totals[date][1] += up
-    return [{"date": day, "down": down, "up": up} for day, (down, up) in totals.items()]
+    now_ms = int(now.timestamp() * 1000)
+    since = now_ms - TRAFFIC_HISTORY_DAYS * 24 * HOUR_MS
+    totals = {}
 
+    def add(start, width, down, up):
+        if width <= 0 or start + width <= since or start > now_ms or (down <= 0 and up <= 0):
+            return
+        total = totals.setdefault((start, width), [0, 0])
+        total[0] += max(down, 0)
+        total[1] += max(up, 0)
 
-def get_user_daily_traffic(user, now=None):
-    """Daily totals across the user's legacy account and all of its devices."""
-    now = now if now is not None else datetime.now(timezone.utc)
-    accounts = [user["username"]] + [d["mita_username"] for d in user.get("devices", []) if d.get("mita_username")]
-    totals = None
+    hy2_hours = hy2_traffic_state()["hours"]
     for account in accounts:
-        days = get_device_daily_traffic(account, now)
-        if totals is None:
-            totals = days
-            continue
-        for total, day in zip(totals, days):
-            total["down"] += day["down"]
-            total["up"] += day["up"]
-    return totals
+        for start, width, down, up in get_mita_traffic_history(account):
+            add(start, width, down, up)
+        for hour, down, up in hy2_hourly_buckets(hy2_hours.get(account), now_ms // HOUR_MS):
+            add(hour * HOUR_MS, HOUR_MS, down, up)
+    return [{"start": start, "width": width, "down": down, "up": up}
+            for (start, width), (down, up) in sorted(totals.items())]
+
+
+def user_traffic_accounts(user):
+    """The legacy account and every device account of a user."""
+    return [user["username"]] + [d["mita_username"] for d in user.get("devices", []) if d.get("mita_username")]
 
 
 def merge_protocol_traffic(mita_row, hy2_row):
@@ -4568,7 +4576,7 @@ class AdminHandler(CommonHandler):
     def route_get_user_traffic(self, username):
         user = find_user(get_users(), username)
         try:
-            return HTTPStatus.OK, {"days": get_user_daily_traffic(user)}
+            return HTTPStatus.OK, {"buckets": get_traffic_history(user_traffic_accounts(user))}
         except (RuntimeError, subprocess.SubprocessError, OSError) as exc:
             raise ApiError(HTTPStatus.SERVICE_UNAVAILABLE, "Daily traffic is unavailable. Try again.") from exc
 
@@ -4579,7 +4587,7 @@ class AdminHandler(CommonHandler):
         if not account:
             raise ApiError(HTTPStatus.NOT_FOUND, "device not found")
         try:
-            return HTTPStatus.OK, {"days": get_device_daily_traffic(account)}
+            return HTTPStatus.OK, {"buckets": get_traffic_history([account])}
         except (RuntimeError, subprocess.SubprocessError, OSError) as exc:
             raise ApiError(HTTPStatus.SERVICE_UNAVAILABLE, "Daily traffic is unavailable. Try again.") from exc
 

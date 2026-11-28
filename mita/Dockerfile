@@ -21,13 +21,14 @@ RUN for attempt in 1 2 3 4 5; do \
     done; exit 1
 COPY upstream/per-user-outbound.patch /tmp/per-user-outbound.patch
 COPY upstream/user_outbound.go upstream/user_outbound_test.go pkg/socks5/
-COPY upstream/daily-traffic.patch /tmp/daily-traffic.patch
-COPY upstream/daily_traffic.go pkg/cli/
+COPY upstream/traffic-history.patch /tmp/traffic-history.patch
+COPY upstream/traffic_history.go upstream/traffic_history_test.go pkg/cli/
 RUN patch --batch --fuzz=0 -p1 < /tmp/per-user-outbound.patch \
-    && patch --batch --fuzz=0 -p1 < /tmp/daily-traffic.patch \
+    && patch --batch --fuzz=0 -p1 < /tmp/traffic-history.patch \
     && protoc -I pkg --go_out=pkg/appctl --go_opt=module=github.com/enfein/mieru/v3/pkg/appctl \
          pkg/appctl/proto/base.proto \
     && go test ./pkg/socks5 -run TestPerUserProxyOutbound \
+    && go test ./pkg/cli -run TestWriteUserTrafficHistory \
     && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/mita ./cmd/mita
 
 FROM debian:bookworm-slim AS awgm-box-downloader

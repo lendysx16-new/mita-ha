@@ -105,19 +105,22 @@ class AdminAPITests(unittest.TestCase):
         users[0]["allow_loopback_ip"] = True
         self.assertFalse(app.build_mita_config(users, app.get_settings())["users"][0]["allowLoopbackIP"])
 
-    def test_daily_traffic_combines_protocols_only_for_the_requested_device(self):
+    def test_device_traffic_history_merges_protocol_buckets_for_that_device_only(self):
         users = app.get_users()
         device_id = "0123456789abcdef"
-        account = "first-device"
-        users[0]["devices"] = [{"id": device_id, "mita_username": account}]
+        users[0]["devices"] = [{"id": device_id, "mita_username": "first-device"}]
         app.write_json(app.USERS_PATH, users)
         now = app.datetime(2026, 11, 28, 12, tzinfo=app.timezone.utc)
         hour = int(now.timestamp() // 3600)
-        history = {"hours": {account: {str(hour): [200, 30], str(hour - 24): [0, 4],
-                                      str(hour + 1): [999, 999], "bad": [999, 999]},
+        hour_ms, day_ms = 3600 * 1000, 24 * 3600 * 1000
+        mieru = [[hour * hour_ms, hour_ms, 100, 20],               # same hour as a Hysteria bucket
+                 [(hour - 20 * 24) * hour_ms, day_ms, 7, 1],      # an older UTC day
+                 [(hour - 40 * 24) * hour_ms, day_ms, 999, 999]]  # outside the window
+        history = {"hours": {"first-device": {str(hour): [200, 30], str(hour - 24): [0, 4],
+                                              str(hour + 1): [999, 999], "bad": [999, 999]},
                              "another-device": {str(hour): [900, 900]}}}
         path = f"/api/users/first/devices/{device_id}/traffic"
-        with mock.patch.object(app, "get_mita_daily_traffic", return_value={"2026-11-28": [100, 20]}) as mieru, \
+        with mock.patch.object(app, "get_mita_traffic_history", return_value=[tuple(r) for r in mieru]) as history_call, \
                 mock.patch.object(app, "hy2_traffic_state", return_value=history), \
                 mock.patch.object(app, "datetime", wraps=app.datetime) as clock:
             clock.now.return_value = now
@@ -125,35 +128,44 @@ class AdminAPITests(unittest.TestCase):
             self.assertEqual(self.call("GET", path.replace(device_id, "f" * 16))[0], 404)
             status, body = self.call("GET", path)
             self.assertEqual(status, 200)
-            mieru.assert_called_once_with(account)
-        self.assertEqual(len(body["days"]), 30)
-        self.assertEqual(body["days"][:3], [
-            {"date": "2026-11-28", "down": 300, "up": 50},
-            {"date": "2026-11-27", "down": 0, "up": 4},
-            {"date": "2026-11-26", "down": 0, "up": 0},
+            history_call.assert_called_once_with("first-device")
+        self.assertEqual(body["buckets"], [
+            {"start": (hour - 20 * 24) * hour_ms, "width": day_ms, "down": 7, "up": 1},
+            {"start": (hour - 24) * hour_ms, "width": hour_ms, "down": 0, "up": 4},
+            {"start": hour * hour_ms, "width": hour_ms, "down": 300, "up": 50},
         ])
 
-    def test_user_daily_traffic_sums_the_legacy_account_and_every_device(self):
+    def test_user_traffic_history_sums_the_legacy_account_and_every_device(self):
         users = app.get_users()
         users[0]["devices"] = [{"id": "0123456789abcdef", "mita_username": "dev-a"},
                                {"id": "1123456789abcdef", "mita_username": "dev-b"}]
         app.write_json(app.USERS_PATH, users)
         now = app.datetime(2026, 11, 28, 12, tzinfo=app.timezone.utc)
         hour = int(now.timestamp() // 3600)
-        mieru = {"first": {"2026-11-28": [1, 2]}, "dev-a": {"2026-11-28": [10, 20], "2026-11-27": [5, 0]},
-                 "dev-b": {}}
+        hour_ms = 3600 * 1000
+        mieru = {"first": [(hour * hour_ms, hour_ms, 1, 2)], "dev-a": [(hour * hour_ms, hour_ms, 10, 20)], "dev-b": []}
         history = {"hours": {"dev-b": {str(hour): [100, 200]}, "someone-else": {str(hour): [900, 900]}}}
-        with mock.patch.object(app, "get_mita_daily_traffic", side_effect=lambda account: mieru[account]) as daily, \
+        with mock.patch.object(app, "get_mita_traffic_history", side_effect=lambda account: mieru[account]) as calls, \
                 mock.patch.object(app, "hy2_traffic_state", return_value=history), \
                 mock.patch.object(app, "datetime", wraps=app.datetime) as clock:
             clock.now.return_value = now
             self.assertEqual(self.call("GET", "/api/users/nobody/traffic")[0], 404)
             status, body = self.call("GET", "/api/users/first/traffic")
         self.assertEqual(status, 200)
-        self.assertEqual([c.args[0] for c in daily.call_args_list], ["first", "dev-a", "dev-b"])
-        self.assertEqual(len(body["days"]), 30)
-        self.assertEqual(body["days"][:2], [{"date": "2026-11-28", "down": 111, "up": 222},
-                                            {"date": "2026-11-27", "down": 5, "up": 0}])
+        self.assertEqual([c.args[0] for c in calls.call_args_list], ["first", "dev-a", "dev-b"])
+        self.assertEqual(body["buckets"], [{"start": hour * hour_ms, "width": hour_ms, "down": 111, "up": 222}])
+
+    def test_mieru_history_output_is_parsed_and_validated(self):
+        ok = mock.Mock(returncode=0, stdout='[[3600000, 3600000, 5, 6], "junk", [1, 2]]\n')
+        with mock.patch.object(app.subprocess, "run", return_value=ok) as run:
+            self.assertEqual(app.get_mita_traffic_history("dev"), [(3600000, 3600000, 5, 6)])
+            self.assertEqual(run.call_args.args[0], ["/usr/bin/mita", "get", "users", "history", "dev"])
+        with mock.patch.object(app.subprocess, "run", return_value=mock.Mock(returncode=0, stdout="{}")):
+            with self.assertRaises(RuntimeError):
+                app.get_mita_traffic_history("dev")
+        with mock.patch.object(app.subprocess, "run", return_value=mock.Mock(returncode=1, stdout="")):
+            with self.assertRaises(RuntimeError):
+                app.get_mita_traffic_history("dev")
 
     def test_telegram_settings_and_test_message(self):
         token = "123456:example-token"

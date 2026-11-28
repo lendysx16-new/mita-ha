@@ -66,7 +66,7 @@ class Element extends Node {
     this.hidden = false;
     this.focused = false;
     // Preact lowercases event names only when the matching on* property exists.
-    for (const type of ['click', 'input', 'change', 'submit', 'close']) this['on' + type] = null;
+    for (const type of ['click', 'input', 'change', 'submit', 'close', 'mousedown']) this['on' + type] = null;
   }
   setAttribute(name, value) { this.attributes.set(name, String(value)); }
   getAttribute(name) { return this.attributes.has(name) ? this.attributes.get(name) : null; }

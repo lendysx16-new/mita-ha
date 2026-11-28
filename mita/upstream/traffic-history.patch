@@ -8,7 +8,7 @@
 -			return unexpectedArgsError(s, 3)
 +		[]string{"", "get", "users"},
 +		func(s []string) error {
-+			if len(s) == 5 && s[3] == "daily" {
++			if len(s) == 5 && s[3] == "history" {
 +				return nil
 +			}
 +			return unexpectedArgsError(s, 3)
@@ -24,8 +24,8 @@
 +				help: []string{"Get mita server registered users."},
 +			},
 +			{
-+				cmd:  "get users daily <USER_NAME>",
-+				help: []string{"Get daily UTC download and upload bytes for one user as JSON."},
++				cmd:  "get users history <USER_NAME>",
++				help: []string{"Get one user's download and upload history buckets as JSON."},
 +			},
  			{
  				cmd:  "get quotas",
@@ -49,7 +49,7 @@
 +	}
 +
 +	if len(args) == 5 {
-+		return writeDailyUserTraffic(userWithMetricsList, args[4], time.Now(), os.Stdout)
++		return writeUserTrafficHistory(userWithMetricsList, args[4], time.Now(), os.Stdout)
 +	}
 +
 +	header := []string{
