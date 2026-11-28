@@ -1134,12 +1134,16 @@ function fillTelegramSettings(settings) {
     ? 'Token saved. Leave this field blank to keep it.'
     : 'Create a bot with @BotFather to get its token.';
   $('#telegramChat').value = settings.chat_id;
-  const via = settings.outbound || '';
+  renderTelegramOutbounds(settings.outbound || '');
+  $('#testTelegram').disabled = !settings.has_bot_token || !settings.chat_id;
+}
+
+/** Rebuilt after every state reload so outbounds added later show up without a page refresh. */
+function renderTelegramOutbounds(via = $('#telegramOutbound').value) {
   const choices = ['', ...(state.settings.outbounds || []).map(outbound => outbound.name)];
   if (via && !choices.includes(via)) choices.push(via);
   setHTML($('#telegramOutbound'), choices.map(name => html`<option value="${name}">${name || 'Direct'}</option>`));
   $('#telegramOutbound').value = via;
-  $('#testTelegram').disabled = !settings.has_bot_token || !settings.chat_id;
 }
 
 let telegramLoaded = false;
@@ -1273,6 +1277,7 @@ async function load() {
   renderDeviceDirectory();
   renderRouting();
   renderHysteriaStatus();
+  if (telegramLoaded) renderTelegramOutbounds();
   if (ROUTING_TABS.includes(state.tab) && !state.outbound_enabled) setTab('usersTab');
   if (state.user) {
     if (currentUser()) renderUserDetail();
