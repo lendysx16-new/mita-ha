@@ -1350,6 +1350,8 @@ def parse_share_link(link):
         raise ValueError("paste a vless://, vmess://, trojan://, ss://, hysteria2://, tuic://, socks5:// or http:// link, or sing-box JSON")
     server, port = _link_endpoint(parsed)
     if scheme in ("hysteria2", "hy2"):
+        # uTLS fingerprints describe TCP TLS; Hysteria uses QUIC TLS.
+        query.pop("fp", None)
         outbound = {"type": "hysteria2", "server": server, "server_port": port,
                     "password": f"{user}:{secret}" if secret else user,
                     "tls": _link_tls(dict(query, security="tls"), True)}
@@ -1598,7 +1600,7 @@ def clash_outbound(proxy):
         ) else "none",
         "sni": proxy.get("servername") or proxy.get("sni"),
         "allowInsecure": proxy.get("skip-cert-verify"),
-        "fp": proxy.get("client-fingerprint"),
+        "fp": proxy.get("client-fingerprint") if protocol != "hysteria2" else None,
         "alpn": ",".join(alpn) if isinstance(alpn, list) else alpn,
         "pbk": reality.get("public-key"),
         "sid": reality.get("short-id"),

@@ -1415,6 +1415,56 @@ class PlatformDetectionTests(unittest.TestCase):
         self.assertEqual(app.detect_platform_from_user_agent(ua), "macos")
 
 
+class HysteriaFingerprintTests(unittest.TestCase):
+    def test_share_links_ignore_fingerprint_and_keep_hysteria_options(self):
+        for scheme in ("hysteria2", "hy2"):
+            with self.subTest(scheme=scheme):
+                outbound, name = app.parse_share_link(
+                    f"{scheme}://secret@hy.example:8443?sni=tls.example&alpn=h3&fp=firefox"
+                    "&obfs=salamander&obfs-password=obfs-secret#Hysteria"
+                )
+                self.assertEqual(name, "Hysteria")
+                self.assertEqual(outbound["tls"], {
+                    "enabled": True, "server_name": "tls.example", "alpn": ["h3"],
+                })
+                self.assertEqual(outbound["password"], "secret")
+                self.assertEqual(outbound["obfs"], {"type": "salamander", "password": "obfs-secret"})
+
+    def test_clash_hysteria_ignores_client_fingerprint(self):
+        outbound = app.clash_outbound({
+            "type": "hysteria2", "server": "hy.example", "port": 8443,
+            "password": "secret", "sni": "tls.example", "alpn": ["h3"],
+            "client-fingerprint": "firefox",
+        })
+        self.assertEqual(outbound["tls"], {
+            "enabled": True, "server_name": "tls.example", "alpn": ["h3"],
+        })
+
+    def test_tcp_tls_links_keep_fingerprint(self):
+        outbound, _ = app.parse_share_link(
+            "trojan://secret@tcp.example:443?sni=tls.example&fp=firefox"
+        )
+        self.assertEqual(outbound["tls"]["utls"], {"enabled": True, "fingerprint": "firefox"})
+        outbound = app.clash_outbound({
+            "type": "trojan", "server": "tcp.example", "port": 443,
+            "password": "secret", "client-fingerprint": "firefox",
+        })
+        self.assertEqual(outbound["tls"]["utls"], {"enabled": True, "fingerprint": "firefox"})
+
+    def test_xray_hysteria_ignores_fingerprint(self):
+        outbound, = app.xray_outbounds({
+            "protocol": "hysteria", "settings": {"address": "hy.example", "port": 8443},
+            "streamSettings": {
+                "network": "hysteria", "security": "tls",
+                "tlsSettings": {"serverName": "tls.example", "alpn": ["h3"], "fingerprint": "firefox"},
+                "hysteriaSettings": {"version": 2, "auth": "secret"},
+            },
+        })
+        self.assertEqual(outbound["tls"], {
+            "enabled": True, "server_name": "tls.example", "alpn": ["h3"],
+        })
+
+
 class PureHelpersTests(unittest.TestCase):
     def test_config_builder_only_includes_active_credentials(self):
         users = [{

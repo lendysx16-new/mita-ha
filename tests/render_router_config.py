@@ -26,7 +26,7 @@ REALITY_KEY = base64.urlsafe_b64encode(bytes(range(1, 33))).decode().rstrip("=")
 UUID = str(uuid.UUID(int=0x11111111111141118111111111111111))
 
 SHARE_LINKS = {
-    "hy2": "hysteria2://pass@hy.example:8443/?sni=hy.example&obfs=salamander&obfs-password=ob#hy2",
+    "hy2": "hysteria2://pass@hy.example:8443/?sni=hy.example&fp=firefox&obfs=salamander&obfs-password=ob#hy2",
     "reality": (f"vless://{UUID}@reality.example:443?security=reality&sni=www.example.com"
                 f"&fp=chrome&pbk={REALITY_KEY}&sid=ab12&flow=xtls-rprx-vision&type=tcp#reality"),
     "vless-ws": f"vless://{UUID}@ws.example:443?security=tls&sni=ws.example&type=ws&path=%2Fws&host=cdn.example#ws",
