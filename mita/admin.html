@@ -564,6 +564,8 @@ dialog form { display: grid; gap: 10px; padding: 22px; }
               <span class="field-help" id="telegramTokenHint">Create a bot with @BotFather to get its token.</span></label>
             <label>Chat ID<input id="telegramChat" placeholder="-1001234567890 or @channel" spellcheck="false" disabled>
               <span class="field-help">Start the bot in a private chat or give it permission to post in the target chat.</span></label>
+            <label class="span-2">Connect via<select id="telegramOutbound" disabled></select>
+              <span class="field-help">Choose an outbound that can reach Telegram. If it is down, delivery waits for it to recover.</span></label>
           </div></div>
           <div class="card-actions">
             <button id="testTelegram" class="btn btn-secondary" type="button" disabled>Send test to saved chat</button>
@@ -1130,6 +1132,11 @@ function fillTelegramSettings(settings) {
     ? 'Token saved. Leave this field blank to keep it.'
     : 'Create a bot with @BotFather to get its token.';
   $('#telegramChat').value = settings.chat_id;
+  const via = settings.outbound || '';
+  const choices = ['', ...(state.settings.outbounds || []).map(outbound => outbound.name)];
+  if (via && !choices.includes(via)) choices.push(via);
+  setHTML($('#telegramOutbound'), choices.map(name => html`<option value="${name}">${name || 'Direct'}</option>`));
+  $('#telegramOutbound').value = via;
   $('#testTelegram').disabled = !settings.has_bot_token || !settings.chat_id;
 }
 
@@ -1138,7 +1145,7 @@ async function loadTelegramSettings() {
   if (telegramLoaded) return;
   await run(null, async () => {
     fillTelegramSettings(await api.telegramSettings());
-    for (const id of ['telegramEnabled', 'telegramToken', 'telegramChat', 'saveTelegram']) {
+    for (const id of ['telegramEnabled', 'telegramToken', 'telegramChat', 'telegramOutbound', 'saveTelegram']) {
       $('#' + id).disabled = false;
     }
     telegramLoaded = true;
@@ -1149,7 +1156,8 @@ $('#telegramForm').addEventListener('submit', e => {
   e.preventDefault();
   if (!telegramLoaded) return;
   return run($('#saveTelegram'), async () => {
-    const body = {enabled: $('#telegramEnabled').checked, chat_id: $('#telegramChat').value.trim()};
+    const body = {enabled: $('#telegramEnabled').checked, chat_id: $('#telegramChat').value.trim(),
+      outbound: $('#telegramOutbound').value};
     const token = $('#telegramToken').value.trim();
     if (token) body.bot_token = token;
     fillTelegramSettings(await api.saveTelegram(body));

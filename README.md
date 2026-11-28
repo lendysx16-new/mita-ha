@@ -120,7 +120,8 @@ In **Notifications → Telegram**, enter a bot token from [@BotFather](https://t
 and the destination chat ID (or a public channel's `@username`). Start the bot in a private
 chat or grant it permission to post in the target chat. Enable the alerts, save, then use
 **Send test to saved chat** to verify delivery. The backend needs HTTPS access to
-`api.telegram.org`.
+`api.telegram.org`. If direct access is unavailable, select a saved outbound in
+**Connect via**. Telegram uses that outbound for both alerts and test messages.
 
 In **Notifications → Email (SMTP)**, set the SMTP host, port, TLS mode, sender and
 recipient. Supply a username and password if the server requires authentication.

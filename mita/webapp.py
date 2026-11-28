@@ -2940,33 +2940,40 @@ def _recv_exact(sock, size):
     return data
 
 
+def connect_outbound(entry, host, port, timeout):
+    try:
+        sock = socket.create_connection(("127.0.0.1", entry["port"]), timeout=timeout)
+    except OSError as exc:
+        raise ConnectionError("awgm-box is not listening for this outbound") from exc
+    try:
+        sock.settimeout(timeout)
+        sock.sendall(b"\x05\x01\x02")  # SOCKS5, one method: username/password
+        if _recv_exact(sock, 2) != b"\x05\x02":
+            raise ConnectionError("awgm-box refused the local SOCKS5 login")
+        user, password = b"mita", entry["password"].encode()
+        sock.sendall(b"\x01" + bytes([len(user)]) + user + bytes([len(password)]) + password)
+        if _recv_exact(sock, 2)[1] != 0:
+            raise ConnectionError("awgm-box rejected the local SOCKS5 credentials")
+        name = host.encode("idna")
+        sock.sendall(b"\x05\x01\x00\x03" + bytes([len(name)]) + name + port.to_bytes(2, "big"))
+        reply = _recv_exact(sock, 4)
+        if reply[1] != 0:
+            raise ConnectionError(SOCKS_REPLY_ERRORS.get(reply[1], f"SOCKS5 error {reply[1]}"))
+        address_length = {1: 4, 4: 16}.get(reply[3])
+        _recv_exact(sock, (address_length if address_length else _recv_exact(sock, 1)[0]) + 2)
+        return sock
+    except Exception:
+        sock.close()
+        raise
+
+
 def probe_outbound(entry, timeout=PROBE_TIMEOUT):
     """Fetch the probe URL through one outbound. Returns {ok, latency_ms, error, checked_at}."""
     scheme, host, port, path = probe_target()
     started = time.monotonic()
     result = {"ok": False, "latency_ms": None, "error": "", "checked_at": utc_now()}
     try:
-        try:
-            sock = socket.create_connection(("127.0.0.1", entry["port"]), timeout=timeout)
-        except OSError:
-            result["error"] = "awgm-box is not listening for this outbound"
-            return result
-        with sock:
-            sock.settimeout(timeout)
-            sock.sendall(b"\x05\x01\x02")  # SOCKS5, one method: username/password
-            if _recv_exact(sock, 2) != b"\x05\x02":
-                raise ConnectionError("awgm-box refused the local SOCKS5 login")
-            user, password = b"mita", entry["password"].encode()
-            sock.sendall(b"\x01" + bytes([len(user)]) + user + bytes([len(password)]) + password)
-            if _recv_exact(sock, 2)[1] != 0:
-                raise ConnectionError("awgm-box rejected the local SOCKS5 credentials")
-            name = host.encode("idna")
-            sock.sendall(b"\x05\x01\x00\x03" + bytes([len(name)]) + name + port.to_bytes(2, "big"))
-            reply = _recv_exact(sock, 4)
-            if reply[1] != 0:
-                raise ConnectionError(SOCKS_REPLY_ERRORS.get(reply[1], f"SOCKS5 error {reply[1]}"))
-            address_length = {1: 4, 4: 16}.get(reply[3])
-            _recv_exact(sock, (address_length if address_length else _recv_exact(sock, 1)[0]) + 2)
+        with connect_outbound(entry, host, port, timeout) as sock:
             stream = sock
             if scheme == "https":
                 stream = ssl.create_default_context().wrap_socket(sock, server_hostname=host)
@@ -3052,11 +3059,12 @@ def telegram_settings(settings=None):
         "enabled": settings.get("enabled", os.environ.get("MITA_TELEGRAM_ENABLED", "").lower() == "true"),
         "bot_token": settings.get("bot_token", os.environ.get("MITA_TELEGRAM_BOT_TOKEN", "").strip()),
         "chat_id": settings.get("chat_id", os.environ.get("MITA_TELEGRAM_CHAT_ID", "").strip()),
+        "outbound": settings.get("outbound", ""),
     }
 
 
 def public_telegram_settings(settings):
-    return {"enabled": settings["enabled"], "chat_id": settings["chat_id"],
+    return {"enabled": settings["enabled"], "chat_id": settings["chat_id"], "outbound": settings["outbound"],
             "has_bot_token": bool(settings["bot_token"])}
 
 
@@ -3070,9 +3078,30 @@ def validate_telegram_settings(settings, require_credentials=False):
         raise ValueError("a Telegram bot token and chat ID are required")
 
 
+class OutboundHTTPSConnection(HTTPSConnection):
+    def __init__(self, host, entry, timeout):
+        super().__init__(host, timeout=timeout)
+        self.entry = entry
+
+    def connect(self):
+        raw = connect_outbound(self.entry, self.host, self.port, self.timeout)
+        try:
+            self.sock = self._context.wrap_socket(raw, server_hostname=self.host)
+        except Exception:
+            raw.close()
+            raise
+
+
 def send_telegram_message(settings, message):
     validate_telegram_settings(settings, require_credentials=True)
-    conn = HTTPSConnection("api.telegram.org", timeout=5)
+    via = settings.get("outbound")
+    if via:
+        entry = next((e for e in outbound_entries(get_settings()) if e["name"] == via), None)
+        if entry is None:
+            raise OSError("The Telegram outbound no longer exists. Select another in Notifications.")
+        conn = OutboundHTTPSConnection("api.telegram.org", entry, timeout=10)
+    else:
+        conn = HTTPSConnection("api.telegram.org", timeout=5)
     try:
         conn.request("POST", f"/bot{settings['bot_token']}/sendMessage",
                      json.dumps({"chat_id": settings["chat_id"], "text": message}),
@@ -3081,7 +3110,8 @@ def send_telegram_message(settings, message):
         payload = json.loads(response.read(65536)) if response.status == 200 else None
     except (OSError, HTTPException, ValueError):
         # Avoid logging transport exceptions that could include the request path and token.
-        raise OSError("Telegram delivery failed. Check the bot token, chat ID, bot permissions and server connectivity.") from None
+        route = f"via outbound {via}" if via else "via the direct connection"
+        raise OSError(f"Telegram delivery failed {route}. Check connectivity to api.telegram.org.") from None
     finally:
         conn.close()
     if response.status != 200:
@@ -4460,11 +4490,15 @@ class AdminHandler(CommonHandler):
             saved = notification_settings()
             settings = telegram_settings(saved)
             settings["enabled"] = parse_bool(body, "enabled", settings["enabled"])
-            for key in ("bot_token", "chat_id"):
+            for key in ("bot_token", "chat_id", "outbound"):
                 if key in body:
                     if not isinstance(body[key], str):
                         raise ValueError(f"{key} must be a string")
                     settings[key] = body[key].strip()
+            if "outbound" in body and settings["outbound"] and not any(
+                entry["name"] == settings["outbound"] for entry in outbound_entries(get_settings())
+            ):
+                raise ValueError("select an existing outbound for Telegram")
             validate_telegram_settings(settings)
             write_json(NOTIFICATIONS_PATH, {**saved, **settings})
         return HTTPStatus.OK, public_telegram_settings(settings)

@@ -122,7 +122,7 @@ test('Notifications loads and saves both channels without resending stored crede
     ['/api/notifications', 'PUT'], ['/api/notifications/test', 'POST'],
     ['/api/notifications/smtp', 'PUT'], ['/api/notifications/smtp/test', 'POST'],
   ]);
-  assert.deepEqual(JSON.parse(requests[2][1].body), {enabled: true, chat_id: '-100123'});
+  assert.deepEqual(JSON.parse(requests[2][1].body), {enabled: true, chat_id: '-100123', outbound: ''});
   const {has_password: _, ...expectedSmtp} = smtp;
   assert.deepEqual(JSON.parse(requests[4][1].body), expectedSmtp);
 });

@@ -116,16 +116,33 @@ class AdminAPITests(unittest.TestCase):
             self.assertEqual(self.call("PUT", "/api/notifications", {"enabled": True})[0], 400)
             self.assertEqual(self.call("PUT", "/api/notifications", {
                 "enabled": True, "bot_token": token, "chat_id": "-100123"
-            }), (200, {"enabled": True, "has_bot_token": True, "chat_id": "-100123"}))
+            }), (200, {"enabled": True, "has_bot_token": True, "chat_id": "-100123", "outbound": ""}))
             self.assertEqual(self.call("PUT", "/api/notifications", {"enabled": False})[0], 200)
             self.assertEqual(self.call("GET", "/api/notifications"), (
-                200, {"enabled": False, "has_bot_token": True, "chat_id": "-100123"}
+                200, {"enabled": False, "has_bot_token": True, "chat_id": "-100123", "outbound": ""}
             ))
             self.assertEqual(self.call("POST", "/api/notifications/test", {}), (200, {"sent": True}))
-            send.assert_called_once_with({"enabled": False, "bot_token": token, "chat_id": "-100123"},
+            send.assert_called_once_with({"enabled": False, "bot_token": token, "chat_id": "-100123", "outbound": ""},
                                          "Mita: Telegram test notification.")
             send.side_effect = OSError("Telegram delivery failed")
             self.assertEqual(self.call("POST", "/api/notifications/test", {})[0], 502)
+
+    def test_telegram_uses_selected_outbound_without_direct_fallback(self):
+        settings = {"enabled": True, "bot_token": "123:example-token", "chat_id": "-100123",
+                    "outbound": "nl"}
+        entry = {"name": "nl", "port": 1081, "password": "local"}
+        with mock.patch.object(app, "outbound_entries", return_value=[entry]) as entries, \
+                mock.patch.object(app, "OutboundHTTPSConnection") as proxy, \
+                mock.patch.object(app, "HTTPSConnection") as direct:
+            response = proxy.return_value.getresponse.return_value
+            response.status = 200
+            response.read.return_value = b'{"ok":true}'
+            app.send_telegram_message(settings, "test")
+            proxy.assert_called_once_with("api.telegram.org", entry, timeout=10)
+            entries.return_value = []
+            with self.assertRaisesRegex(OSError, "no longer exists"):
+                app.send_telegram_message(settings, "test")
+            direct.assert_not_called()
 
     def test_outbound_health_bus_publishes_transitions_and_channels_retry_independently(self):
         bus = app.OutboundHealthEventBus()
