@@ -133,6 +133,28 @@ class AdminAPITests(unittest.TestCase):
             {"date": "2026-11-26", "down": 0, "up": 0},
         ])
 
+    def test_user_daily_traffic_sums_the_legacy_account_and_every_device(self):
+        users = app.get_users()
+        users[0]["devices"] = [{"id": "0123456789abcdef", "mita_username": "dev-a"},
+                               {"id": "1123456789abcdef", "mita_username": "dev-b"}]
+        app.write_json(app.USERS_PATH, users)
+        now = app.datetime(2026, 11, 28, 12, tzinfo=app.timezone.utc)
+        hour = int(now.timestamp() // 3600)
+        mieru = {"first": {"2026-11-28": [1, 2]}, "dev-a": {"2026-11-28": [10, 20], "2026-11-27": [5, 0]},
+                 "dev-b": {}}
+        history = {"hours": {"dev-b": {str(hour): [100, 200]}, "someone-else": {str(hour): [900, 900]}}}
+        with mock.patch.object(app, "get_mita_daily_traffic", side_effect=lambda account: mieru[account]) as daily, \
+                mock.patch.object(app, "hy2_traffic_state", return_value=history), \
+                mock.patch.object(app, "datetime", wraps=app.datetime) as clock:
+            clock.now.return_value = now
+            self.assertEqual(self.call("GET", "/api/users/nobody/traffic")[0], 404)
+            status, body = self.call("GET", "/api/users/first/traffic")
+        self.assertEqual(status, 200)
+        self.assertEqual([c.args[0] for c in daily.call_args_list], ["first", "dev-a", "dev-b"])
+        self.assertEqual(len(body["days"]), 30)
+        self.assertEqual(body["days"][:2], [{"date": "2026-11-28", "down": 111, "up": 222},
+                                            {"date": "2026-11-27", "down": 5, "up": 0}])
+
     def test_telegram_settings_and_test_message(self):
         token = "123456:example-token"
         path = Path(self.temp.name) / "notifications.json"

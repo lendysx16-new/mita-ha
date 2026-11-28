@@ -2,7 +2,8 @@
 //
 // Properties:
 //   services  {clock: {parseTime, displayTime, displayRelativeTime}, displayClock() -> string,
-//              readTraffic() -> Promise<{users}>, readDaily(username, deviceId) -> Promise<{days}>}
+//              readTraffic() -> Promise<{users}>,
+//              readDaily(username, deviceId or null for the whole account) -> Promise<{days}>}
 // Methods:
 //   refresh() -> Promise   reload the totals (the panel calls it when the tab opens and while polling)
 import {Component, Fragment, createRef} from './vendor/preact.mjs';
@@ -63,31 +64,52 @@ function TrafficCells({row, clock}) {
 }
 
 class TrafficHistory extends Component {
-  state = {days: null, loading: true, error: '', range: 7};
+  // selected: '' for the whole account, or a device_id.
+  state = {selected: this.props.initial || '', days: null, loading: true, error: '', range: 7};
+  cache = new Map();
 
   componentDidMount() {
     this.load();
   }
 
+  select(selected) {
+    if (selected === this.state.selected) return;
+    this.setState({selected}, () => this.load());
+  }
+
   async load() {
-    this.setState({loading: true, error: ''});
+    const {selected} = this.state;
+    if (this.cache.has(selected)) {
+      this.setState({days: this.cache.get(selected), loading: false, error: ''});
+      return;
+    }
+    this.setState({days: null, loading: true, error: ''});
     try {
-      const {days} = await this.props.readDaily(this.props.username, this.props.device.device_id);
-      this.setState({days});
+      const {days} = await this.props.readDaily(this.props.username, selected || null);
+      this.cache.set(selected, days);
+      if (this.state.selected === selected) this.setState({days});
     } catch (error) {
-      this.setState({error: error.message || 'Unable to load daily traffic.'});
+      if (this.state.selected === selected) this.setState({error: error.message || 'Unable to load daily traffic.'});
     } finally {
-      this.setState({loading: false});
+      if (this.state.selected === selected) this.setState({loading: false});
     }
   }
 
-  render({device, close}, {days, loading, error, range}) {
+  render({username, devices, close}, {selected, days, loading, error, range}) {
+    const device = devices.find(item => item.device_id === selected);
+    const subject = device ? username + ' · ' + device.name : username;
     const visibleDays = days?.slice(0, range).reverse();
     return html`<section class="traffic-history">
       <div class="traffic-history-header">
-        <div><h3 id="trafficHistoryTitle">Daily traffic · ${device.name}</h3><div class="traffic-history-meta">Calendar days (UTC)</div></div>
+        <div><h3 id="trafficHistoryTitle">Daily traffic · ${subject}</h3>
+          <div class="traffic-history-meta">${device ? 'This device' : 'All devices and the legacy credential'} · calendar days (UTC)</div></div>
         <button type="button" class="btn btn-secondary btn-sm" autofocus onClick=${close}>Close</button>
       </div>
+      ${devices.length > 0 && html`<div class="traffic-history-tools traffic-history-devices" role="group" aria-label="Device">
+        ${[{device_id: '', name: 'All devices'}, ...devices].map(item => html`<button key=${item.device_id || 'all'} type="button"
+          class=${'btn btn-sm' + (selected === item.device_id ? '' : ' btn-secondary')}
+          aria-pressed=${String(selected === item.device_id)} onClick=${() => this.select(item.device_id)}>${item.name}</button>`)}
+      </div>`}
       <div class="traffic-history-tools" role="group" aria-label="Date range">
         ${[7, 30].map(value => html`<button key=${value} type="button"
           class=${'btn btn-sm' + (range === value ? '' : ' btn-secondary')}
@@ -97,7 +119,7 @@ class TrafficHistory extends Component {
       ${error && html`<p class="traffic-history-meta" role="status">${error}
         <button type="button" class="btn btn-secondary btn-sm" onClick=${() => this.load()}>Retry</button></p>`}
       ${visibleDays?.some(day => day.down || day.up)
-        ? html`<${DailyTrafficChart} days=${visibleDays} deviceName=${device.name} />`
+        ? html`<${DailyTrafficChart} days=${visibleDays} deviceName=${subject} />`
         : days && html`<p class="traffic-history-meta">No traffic recorded in this period.</p>`}
     </section>`;
   }
@@ -105,13 +127,18 @@ class TrafficHistory extends Component {
 
 function TrafficUser({user, clock, onHistory}) {
   const devices = (user.children || []).filter(device => device.device_id);
-  return html`<tr class="traffic-parent-row">
+  const open = (event, deviceId = '') => {
+    event.stopPropagation();
+    onHistory(event.currentTarget, user, deviceId);
+  };
+  return html`<tr class="traffic-parent-row" onClick=${event => onHistory(event.currentTarget.querySelector('.traffic-user'), user, '')}>
     <td data-label="User">
-      <strong>${user.username}</strong>
+      <button type="button" class="link-button traffic-user" aria-haspopup="dialog" aria-controls="trafficHistoryDialog"
+        title="Daily traffic for all devices" onClick=${event => open(event)}>${user.username}</button>
       ${devices.length > 0 && html`<div class="traffic-devices">
         ${devices.map(device => html`<button type="button" class="traffic-device-badge"
           key=${device.device_id} aria-haspopup="dialog" aria-controls="trafficHistoryDialog"
-          onClick=${event => onHistory(event.currentTarget, user.username, device)}>${device.name}</button>`)}
+          onClick=${event => open(event, device.device_id)}>${device.name}</button>`)}
       </div>`}
     </td>
     <${TrafficCells} row=${user} clock=${clock} />
@@ -137,10 +164,13 @@ class TrafficView extends Component {
     }
   }
 
-  openHistory(trigger, username, device) {
+  openHistory(trigger, user, deviceId) {
     if (this.state.history) return;
     this.trigger = trigger;
-    this.setState({history: {username, device}}, () => this.dialog.current?.showModal());
+    const devices = (user.children || []).filter(device => device.device_id)
+      .map(({device_id, name}) => ({device_id, name}));
+    this.setState({history: {username: user.username, devices, initial: deviceId}},
+      () => this.dialog.current?.showModal());
   }
 
   closed() {
@@ -165,13 +195,13 @@ class TrafficView extends Component {
           <thead><tr><th>User / Device</th><th>Last active</th><th>24 hours</th><th>7 days</th><th>30 days</th></tr></thead>
           <tbody>${users?.length
             ? users.map(user => html`<${TrafficUser} key=${user.username} user=${user} clock=${services.clock}
-                onHistory=${(trigger, username, device) => this.openHistory(trigger, username, device)} />`)
+                onHistory=${(trigger, user, deviceId) => this.openHistory(trigger, user, deviceId)} />`)
             : html`<tr><td colspan="5" class="table-empty">${users ? 'No traffic data yet.' : 'Loading traffic…'}</td></tr>`}</tbody>
         </table></div>
       </section>
       <dialog id="trafficHistoryDialog" ref=${this.dialog} aria-labelledby="trafficHistoryTitle" onClose=${() => this.closed()}>
-        ${history && html`<${TrafficHistory} key=${history.username + '/' + history.device.device_id}
-          username=${history.username} device=${history.device} readDaily=${services.readDaily}
+        ${history && html`<${TrafficHistory} key=${history.username + '/' + history.initial}
+          username=${history.username} devices=${history.devices} initial=${history.initial} readDaily=${services.readDaily}
           close=${() => this.dialog.current?.close()} />`}
       </dialog>`;
   }

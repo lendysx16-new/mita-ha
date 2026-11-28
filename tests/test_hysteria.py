@@ -195,7 +195,7 @@ class HysteriaTests(unittest.TestCase):
                 clock.return_value = base + offset
                 app.poll_hysteria2_traffic()
                 view = app.hy2_traffic_rows()["alice"]
-                stamps.append(app.datetime.fromisoformat(view["last_active"]).timestamp())
+                stamps.append(app.datetime.fromisoformat(view["last_active"].replace("Z", "+00:00")).timestamp())
         self.assertEqual(stamps, [base + 60, base + 60, base + 180])
         self.assertEqual(view["day_down"], "10B")
         self.assertEqual(view["day_up"], "5B")

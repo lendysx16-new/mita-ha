@@ -59,8 +59,8 @@ test('a device badge opens its daily chart in the dialog and focus returns on cl
   await tick();
   const dialog = view.querySelector('dialog');
   assert.equal(dialog.open, true);
-  assert.deepEqual(calls[1], ['daily', '<b>alice</b>', '0123456789abcdef']);
-  assert.match(dialog.textContent, /Daily traffic · Laptop/);
+  assert.deepEqual(calls.slice(1), [['daily', '<b>alice</b>', '0123456789abcdef']], 'the badge does not also open the user');
+  assert.match(dialog.textContent, /Daily traffic · <b>alice<\/b> · Laptop/);
   assert.equal(dialog.querySelectorAll('button.traffic-bar').length, 4, 'two days × download/upload');
   assert.match(dialog.querySelector('button.traffic-bar').getAttribute('aria-label'), /2026-11-27 UTC, Download: 0 B/,
     'oldest day first');
@@ -73,4 +73,33 @@ test('a device badge opens its daily chart in the dialog and focus returns on cl
   assert.equal(dialog.open, false);
   assert.equal(dialog.querySelector('section'), null);
   assert.equal(badge.focused, true);
+});
+
+test('clicking the user card opens the account total and can switch to a device', async () => {
+  const {view, calls} = await mount();
+  await view.refresh();
+  await tick();
+  fire(view.querySelector('tbody').querySelectorAll('tr')[0], 'click');
+  await tick();
+  await tick();
+  const dialog = view.querySelector('dialog');
+  assert.equal(dialog.open, true);
+  assert.deepEqual(calls.slice(1), [['daily', '<b>alice</b>', null]]);
+  assert.match(dialog.textContent, /Daily traffic · <b>alice<\/b>All devices and the legacy credential/);
+  const devices = dialog.querySelector('.traffic-history-devices').querySelectorAll('button');
+  assert.deepEqual(devices.map(b => b.textContent), ['All devices', 'Laptop']);
+  assert.equal(devices[0].getAttribute('aria-pressed'), 'true');
+
+  fire(devices[1], 'click');
+  await tick();
+  await tick();
+  assert.deepEqual(calls.at(-1), ['daily', '<b>alice</b>', '0123456789abcdef']);
+  assert.match(dialog.querySelector('h3').textContent, /· Laptop/);
+  fire(dialog.querySelector('.traffic-history-devices').querySelectorAll('button')[0], 'click');
+  await tick();
+  assert.equal(calls.length, 3, 'switching back reuses the loaded days');
+
+  dialog.close();
+  await tick();
+  assert.equal(view.querySelector('button.traffic-user').focused, true, 'focus returns to the user');
 });

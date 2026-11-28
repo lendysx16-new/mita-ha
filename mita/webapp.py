@@ -3701,6 +3701,22 @@ def get_device_daily_traffic(account, now=None):
     return [{"date": day, "down": down, "up": up} for day, (down, up) in totals.items()]
 
 
+def get_user_daily_traffic(user, now=None):
+    """Daily totals across the user's legacy account and all of its devices."""
+    now = now if now is not None else datetime.now(timezone.utc)
+    accounts = [user["username"]] + [d["mita_username"] for d in user.get("devices", []) if d.get("mita_username")]
+    totals = None
+    for account in accounts:
+        days = get_device_daily_traffic(account, now)
+        if totals is None:
+            totals = days
+            continue
+        for total, day in zip(totals, days):
+            total["down"] += day["down"]
+            total["up"] += day["up"]
+    return totals
+
+
 def merge_protocol_traffic(mita_row, hy2_row):
     if not hy2_row:
         return mita_row
@@ -4401,6 +4417,7 @@ ADMIN_ROUTES = [
     ("GET", r"/assets/(?P<asset>(?:ui|traffic|users|user-detail)\.mjs|vendor/(?:preact|htm)\.mjs)", "asset"),
     ("GET", r"/api/state", "get_state"),
     ("GET", r"/api/traffic", "get_traffic"),
+    ("GET", USER + r"/traffic", "get_user_traffic"),
     ("GET", USER + r"/devices/(?P<device_id>[A-Fa-f0-9]{16})/traffic", "get_device_traffic"),
     ("GET", r"/api/log-db-status", "get_log_db"),
     ("GET", r"/api/backup-status", "get_backup"),
@@ -4547,6 +4564,13 @@ class AdminHandler(CommonHandler):
             return HTTPStatus.OK, {"users": get_traffic_view()}
         except (RuntimeError, subprocess.SubprocessError, OSError) as exc:
             raise ApiError(HTTPStatus.SERVICE_UNAVAILABLE, str(exc)) from exc
+
+    def route_get_user_traffic(self, username):
+        user = find_user(get_users(), username)
+        try:
+            return HTTPStatus.OK, {"days": get_user_daily_traffic(user)}
+        except (RuntimeError, subprocess.SubprocessError, OSError) as exc:
+            raise ApiError(HTTPStatus.SERVICE_UNAVAILABLE, "Daily traffic is unavailable. Try again.") from exc
 
     def route_get_device_traffic(self, username, device_id):
         user = find_user(get_users(), username)

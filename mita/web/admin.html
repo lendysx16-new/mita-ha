@@ -227,6 +227,9 @@ mita-users { display: block; }
 .traffic-devices { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px; }
 .traffic-device-badge { max-width: 100%; border: 1px solid var(--border); border-radius: 5px; padding: 2px 7px; background: var(--secondary); color: var(--foreground); cursor: pointer; font: inherit; font-size: 11px; overflow-wrap: anywhere; }
 .traffic-device-badge:hover { border-color: var(--primary); }
+.traffic-table .traffic-parent-row { cursor: pointer; }
+.traffic-user { font-weight: 650; }
+.traffic-history-devices { margin-bottom: 8px; }
 #trafficHistoryDialog { width: min(820px, calc(100vw - 32px)); }
 .traffic-history { padding: 20px; }
 .traffic-history-header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 12px; }
@@ -653,6 +656,7 @@ const api = {
   state: () => request('api/state'),
   traffic: () => request('api/traffic'),
   deviceTraffic: (username, id) => request(userPath(username, 'devices', id, 'traffic')),
+  userTraffic: username => request(userPath(username, 'traffic')),
   logDbStatus: () => request('api/log-db-status'),
   backupStatus: () => request('api/backup-status'),
   createUser: body => request('api/users', {method: 'POST', body}),
@@ -922,7 +926,8 @@ function renderDeviceDirectory() {
 /** The Traffic tab is the <mita-traffic> custom element from assets/traffic.mjs. */
 $('#trafficView').services = {
   clock: {parseTime, displayTime, displayRelativeTime}, displayClock,
-  readTraffic: api.traffic, readDaily: api.deviceTraffic,
+  readTraffic: api.traffic,
+  readDaily: (username, deviceId) => deviceId ? api.deviceTraffic(username, deviceId) : api.userTraffic(username),
 };
 const loadTraffic = () => customElements.whenDefined('mita-traffic').then(() => $('#trafficView').refresh());
 
