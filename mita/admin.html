@@ -204,25 +204,20 @@ td.num { font-variant-numeric: tabular-nums; }
 .traffic-pair { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .traffic-pair span { display: block; line-height: 1.6; }
 .traffic-pair span:last-child { color: var(--muted-foreground); }
-.traffic-toggle { display: inline-flex; align-items: center; gap: 7px; padding: 0; border: 0; background: transparent; font-weight: 650; text-align: left; }
-.traffic-toggle:disabled { cursor: default; }
-.traffic-toggle:disabled .chevron { visibility: hidden; }
-.traffic-toggle .chevron { display: inline-block; width: 14px; font-size: 18px; line-height: 1; transition: transform .15s; }
-.traffic-toggle.open .chevron { transform: rotate(90deg); }
-.traffic-count { color: var(--muted-foreground); background: var(--secondary); border-radius: 5px; font-size: 10px; padding: 2px 6px; font-weight: 500; }
 .traffic-table td:first-child { min-width: 145px; }
-.traffic-table .child-row td { background: color-mix(in srgb, var(--muted) 35%, var(--card)); }
-.traffic-table .child-row td:first-child { padding-left: 36px; }
 #trafficUpdated { padding: 10px 22px; border-bottom: 1px solid var(--border); }
 /* Daily traffic card: Tabler card, segment and chart styling, scoped to Traffic. */
-.traffic-device-name { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.traffic-table .traffic-history-row[hidden], .traffic-table .child-row[hidden] { display: none; }
-.traffic-table .traffic-history-row > td { padding: 12px 18px 18px; background: var(--card); }
-.traffic-history { border: 1px solid var(--border); border-radius: 8px; padding: 16px; }
+.traffic-devices { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px; }
+.traffic-device-badge { max-width: 100%; border: 1px solid var(--border); border-radius: 5px; padding: 2px 7px; background: var(--secondary); color: var(--foreground); cursor: pointer; font: inherit; font-size: 11px; overflow-wrap: anywhere; }
+.traffic-device-badge:hover { border-color: var(--primary); }
+#trafficHistoryDialog { width: min(820px, calc(100vw - 32px)); }
+.traffic-history { padding: 20px; }
 .traffic-history-header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 12px; }
+.traffic-history-header > div { min-width: 0; overflow-wrap: anywhere; }
 .traffic-history-header h3 { margin: 0; font-size: 16px; }
 .traffic-history-meta, .traffic-legend { font-size: 12px; color: var(--muted-foreground); }
 .traffic-history-tools, .traffic-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.traffic-history-tools { margin-top: 12px; }
 .traffic-legend { margin: 10px 0 6px; }
 .traffic-legend span { display: inline-flex; align-items: center; gap: 5px; }
 .traffic-legend i { width: 8px; height: 8px; border-radius: 50%; background: var(--foreground); }
@@ -243,7 +238,6 @@ td.num { font-variant-numeric: tabular-nums; }
 .traffic-day:last-of-type .traffic-bar::after { left: auto; right: 0; transform: none; }
 .traffic-day-label { display: block; height: 24px; line-height: 24px; font-size: 11px; white-space: nowrap; color: var(--muted-foreground); }
 @media (max-width: 700px) {
-  .traffic-table .traffic-history-row > td { grid-column: 1 / -1; }
   .traffic-history { padding: 12px; }
 }
 
@@ -324,9 +318,6 @@ dialog form { display: grid; gap: 10px; padding: 22px; }
   .traffic-table td { display: block; min-width: 0 !important; padding: 0; border: 0 !important; overflow-wrap: anywhere; }
   .traffic-table td::before { content: attr(data-label); display: block; font-size: 10px; color: var(--muted-foreground); font-weight: 530; margin-bottom: 3px; }
   .traffic-table td:nth-child(1), .traffic-table td:nth-child(2) { grid-column: 1 / -1; }
-  .traffic-table .child-row { margin-left: 26px; background: var(--card); }
-  .traffic-table .child-row td { background: transparent; }
-  .traffic-table .child-row td:first-child { padding: 0; }
   .traffic-table .table-empty { grid-column: 1 / -1; }
   .traffic-table .table-empty::before { display: none; }
 }
@@ -661,6 +652,7 @@ dialog form { display: grid; gap: 10px; padding: 22px; }
     </div>
   </main>
 </div>
+<dialog id="trafficHistoryDialog" aria-labelledby="trafficHistoryTitle"></dialog>
 <dialog id="confirmDialog" aria-labelledby="confirmTitle" aria-describedby="confirmText">
   <form method="dialog">
     <h2 id="confirmTitle">Are you sure?</h2>
@@ -1090,7 +1082,8 @@ async function loadTraffic() {
       import(new URL('assets/traffic.mjs', BASE_URL).href),
       api.traffic(),
     ]);
-    renderTrafficRows($('#traffic'), data.users || [], {parseTime, displayTime, displayRelativeTime}, api.deviceTraffic);
+    renderTrafficRows($('#traffic'), data.users || [], {parseTime, displayTime, displayRelativeTime},
+      api.deviceTraffic, $('#trafficHistoryDialog'));
     $('#trafficUpdated').textContent = 'Updated ' + displayClock() + '. Rolling counters from mita.';
   } catch (e) {
     $('#trafficUpdated').textContent = 'Unable to load traffic: ' + e.message;

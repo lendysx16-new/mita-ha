@@ -68,11 +68,14 @@ function TrafficCells({row, clock}) {
   <//>`;
 }
 
-class TrafficDevice extends Component {
-  state = {open: false, days: null, loading: false, error: '', range: 7};
+class TrafficHistory extends Component {
+  state = {days: null, loading: true, error: '', range: 7};
+
+  componentDidMount() {
+    this.load();
+  }
 
   async load() {
-    if (this.state.loading) return;
     this.setState({loading: true, error: ''});
     try {
       const {days} = await this.props.readDaily(this.props.username, this.props.device.device_id);
@@ -84,73 +87,61 @@ class TrafficDevice extends Component {
     }
   }
 
-  toggle() {
-    const open = !this.state.open;
-    this.setState({open});
-    if (open) this.load();
-  }
-
-  render({username, device, clock, visible}, {open, days, loading, error, range}) {
-    const historyId = 'daily-traffic-' + username + '-' + device.device_id;
+  render({device, close}, {days, loading, error, range}) {
     const visibleDays = days?.slice(0, range).reverse();
-    return html`<${Fragment}>
-      <tr class="child-row" hidden=${!visible}>
-        <td data-label="Device"><div class="traffic-device-name">
-          <span>${device.name}${device.kind === 'legacy' && html` <span class="muted">(legacy)</span>`}</span>
-          ${device.device_id && html`<button type="button" class="btn btn-secondary btn-sm"
-            aria-expanded=${String(open)} aria-controls=${historyId}
-            aria-label=${'Daily traffic for ' + device.name} onClick=${() => this.toggle()}>By day</button>`}
-        </div></td>
-        <${TrafficCells} row=${device} clock=${clock} />
-      </tr>
-      ${device.device_id && html`<tr class="traffic-history-row" id=${historyId} hidden=${!visible || !open}>
-        <td colSpan="5">
-          ${open && html`<section class="traffic-history" aria-label=${'Daily traffic for ' + device.name}>
-            <div class="traffic-history-header">
-              <div><h3>Daily traffic · ${device.name}</h3><div class="traffic-history-meta">Calendar days (UTC)</div></div>
-              <div class="traffic-history-tools" role="group" aria-label="Date range">
-                ${[7, 30].map(value => html`<button key=${value} type="button"
-                  class=${'btn btn-sm' + (range === value ? '' : ' btn-secondary')}
-                  aria-pressed=${String(range === value)} onClick=${() => this.setState({range: value})}>${value} days</button>`)}
-              </div>
-            </div>
-            ${loading && html`<p class="traffic-history-meta" role="status">Loading daily traffic…</p>`}
-            ${error && html`<p class="traffic-history-meta" role="status">${error}
-              <button type="button" class="btn btn-secondary btn-sm" onClick=${() => this.load()}>Retry</button></p>`}
-            ${visibleDays?.some(day => day.down || day.up)
-              ? html`<${DailyTrafficChart} days=${visibleDays} deviceName=${device.name} />`
-              : days && html`<p class="traffic-history-meta">No traffic recorded in this period.</p>`}
-          </section>`}
-        </td>
-      </tr>`}
-    <//>`;
+    return html`<section class="traffic-history">
+      <div class="traffic-history-header">
+        <div><h3 id="trafficHistoryTitle">Daily traffic · ${device.name}</h3><div class="traffic-history-meta">Calendar days (UTC)</div></div>
+        <button type="button" class="btn btn-secondary btn-sm" autofocus onClick=${close}>Close</button>
+      </div>
+      <div class="traffic-history-tools" role="group" aria-label="Date range">
+        ${[7, 30].map(value => html`<button key=${value} type="button"
+          class=${'btn btn-sm' + (range === value ? '' : ' btn-secondary')}
+          aria-pressed=${String(range === value)} onClick=${() => this.setState({range: value})}>${value} days</button>`)}
+      </div>
+      ${loading && html`<p class="traffic-history-meta" role="status">Loading daily traffic…</p>`}
+      ${error && html`<p class="traffic-history-meta" role="status">${error}
+        <button type="button" class="btn btn-secondary btn-sm" onClick=${() => this.load()}>Retry</button></p>`}
+      ${visibleDays?.some(day => day.down || day.up)
+        ? html`<${DailyTrafficChart} days=${visibleDays} deviceName=${device.name} />`
+        : days && html`<p class="traffic-history-meta">No traffic recorded in this period.</p>`}
+    </section>`;
   }
 }
 
-class TrafficUser extends Component {
-  state = {open: false};
-
-  render({user, clock, readDaily}, {open}) {
-    const children = user.children || [];
-    return html`<${Fragment}>
-      <tr class="traffic-parent-row">
-        <td data-label="User">
-          <button type="button" class=${'traffic-toggle' + (open ? ' open' : '')}
-            aria-expanded=${String(open)} disabled=${!children.length}
-            onClick=${() => this.setState(state => ({open: !state.open}))}>
-            <span class="chevron" aria-hidden="true">›</span><span>${user.username}</span><span class="traffic-count">${children.length}</span>
-          </button>
-        </td>
-        <${TrafficCells} row=${user} clock=${clock} />
-      </tr>
-      ${children.map(device => html`<${TrafficDevice} key=${device.device_id || device.username || device.name}
-        username=${user.username} device=${device} clock=${clock} visible=${open} readDaily=${readDaily} />`)}
-    <//>`;
-  }
+function openTrafficHistory(dialog, trigger, username, device, readDaily) {
+  const finish = () => {
+    if (dialog.open) return;
+    dialog.onclose = null;
+    render(null, dialog);
+    if (trigger.isConnected) trigger.focus();
+  };
+  const close = () => {
+    dialog.close();
+    finish();
+  };
+  render(html`<${TrafficHistory} username=${username} device=${device} readDaily=${readDaily} close=${close} />`, dialog);
+  dialog.onclose = finish;
+  dialog.showModal();
 }
 
-export function renderTrafficRows(tableBody, users, clock, readDaily) {
+function TrafficUser({user, clock, readDaily, dialog}) {
+  const devices = (user.children || []).filter(device => device.device_id);
+  return html`<tr class="traffic-parent-row">
+    <td data-label="User">
+      <strong>${user.username}</strong>
+      ${devices.length > 0 && html`<div class="traffic-devices">
+        ${devices.map(device => html`<button type="button" class="traffic-device-badge"
+          key=${device.device_id} aria-haspopup="dialog" aria-controls="trafficHistoryDialog"
+          onClick=${event => openTrafficHistory(dialog, event.currentTarget, user.username, device, readDaily)}>${device.name}</button>`)}
+      </div>`}
+    </td>
+    <${TrafficCells} row=${user} clock=${clock} />
+  </tr>`;
+}
+
+export function renderTrafficRows(tableBody, users, clock, readDaily, dialog) {
   render(users.length
-    ? users.map(user => html`<${TrafficUser} key=${user.username} user=${user} clock=${clock} readDaily=${readDaily} />`)
+    ? users.map(user => html`<${TrafficUser} key=${user.username} user=${user} clock=${clock} readDaily=${readDaily} dialog=${dialog} />`)
     : html`<tr><td colspan="5" class="table-empty">No traffic data yet.</td></tr>`, tableBody);
 }
