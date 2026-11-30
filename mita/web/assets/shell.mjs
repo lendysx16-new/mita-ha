@@ -46,10 +46,13 @@ export class MitaSidebar extends PreactElement {
 
   async signOut() {
     try {
-      await fetch('/api/logout', {method: 'POST', headers: {'Content-Type': 'application/json'},
+      const base = location.pathname.replace(/\/?$/, '/');
+      const response = await fetch(base + 'api/logout', {method: 'POST', headers: {'Content-Type': 'application/json'},
         body: '{}', credentials: 'same-origin'});
-    } finally {
-      location.assign('/');
+      if (!response.ok) throw new Error('Logout failed (' + response.status + ')');
+      location.assign(base);
+    } catch (error) {
+      globalThis.alert?.('Could not sign out: ' + error.message);
     }
   }
 
