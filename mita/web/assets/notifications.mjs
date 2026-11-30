@@ -14,6 +14,11 @@ import {Button, Form, Input} from './components.mjs';
 
 const SMTP_FIELDS = ['host', 'port', 'security', 'username', 'sender', 'recipient'];
 
+function chatCount(saved) {
+  const count = (saved.chat_ids || (saved.chat_id ? [saved.chat_id] : [])).length;
+  return count + (count === 1 ? ' chat' : ' chats');
+}
+
 function telegramForm(saved) {
   return {enabled: !!saved.enabled, token: '', chat_ids: (saved.chat_ids || (saved.chat_id ? [saved.chat_id] : [])).join('\n'),
     outbound: saved.outbound || ''};
@@ -172,7 +177,7 @@ class NotificationsView extends Component {
     return html`
       <${Channel} kind="telegram" saved=${telegram} toForm=${telegramForm} toast=${services.toast}
         title="Telegram" subtitle="Get alerts when an outbound goes down or recovers."
-        summary=${(telegram.chat_ids || (telegram.chat_id ? [telegram.chat_id] : [])).length + ' chats · via ' + (telegram.outbound || 'Direct')}
+        summary=${chatCount(telegram) + ' · via ' + (telegram.outbound || 'Direct')}
         fields=${telegramFields(outbounds, telegram)} onSave=${values => this.saveTelegram(values)}
         canTest=${telegram.has_bot_token && !!(telegram.chat_ids?.length || telegram.chat_id)} onTest=${api.testTelegram}
         testLabel="Send test to saved chats" saveLabel="Save Telegram settings"

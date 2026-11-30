@@ -119,7 +119,7 @@ All in the admin panel; changes apply without restarting the server unless the p
 In **Notifications → Telegram**, enter a bot token from [@BotFather](https://t.me/BotFather)
 and one or more chat IDs (one per line, including public channels' `@username`). Start the bot in each private
 chat or grant it permission to post in the target chat. Enable the alerts, save, then use
-**Send test to saved chat** to verify delivery. The backend needs HTTPS access to
+**Send test to saved chats** to verify delivery. The backend needs HTTPS access to
 `api.telegram.org`. If direct access is unavailable, select a saved outbound in
 **Connect via**. Telegram uses that outbound for both alerts and test messages.
 

@@ -143,3 +143,8 @@ test('Cancel dismisses channel editor without saving secrets or drafts', async (
   assert.equal(reopened.querySelector('[name="token"]').value, '');
   assert.doesNotMatch(cards(view)[0].textContent, /UNSAVED-TOKEN/);
 });
+
+test('the Telegram summary counts chats, including a legacy single chat_id', async () => {
+  const {view} = await mount({telegramSettings: async () => ({enabled: true, has_bot_token: true, chat_id: '-100123', outbound: ''})});
+  assert.match(view.textContent, /1 chat · via Direct/);
+});
