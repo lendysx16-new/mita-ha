@@ -4561,7 +4561,8 @@ class AdminHandler(CommonHandler):
             return
         if not self.is_admin_authenticated(password):
             if path == "/" and method == "GET":
-                self.redirect_to("/login")
+                self.send_bytes(HTTPStatus.OK, "text/html; charset=utf-8",
+                                (WEB_DIR / "login.html").read_bytes(), headers=ADMIN_PAGE_HEADERS)
             else:
                 self.send_json(HTTPStatus.UNAUTHORIZED, {"error": "admin credentials required"})
             return

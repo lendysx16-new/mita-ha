@@ -49,7 +49,7 @@ export class MitaSidebar extends PreactElement {
       await fetch('/api/logout', {method: 'POST', headers: {'Content-Type': 'application/json'},
         body: '{}', credentials: 'same-origin'});
     } finally {
-      location.assign('/login');
+      location.assign('/');
     }
   }
 
