@@ -5,6 +5,7 @@
 import {Component, createRef} from './vendor/preact.mjs';
 import {FALLBACK_CLOCK, PreactElement, TimeToggle, html} from './ui.mjs';
 import {avatarTone} from './users.mjs';
+import {Button, Input} from './components.mjs';
 
 const RECENT_MS = 2 * 60 * 1000;
 
@@ -54,7 +55,7 @@ function DeviceRow({username, device, clock, now, onOpen}) {
     <td data-label="Last refresh"><span class="activity"><span class=${'activity-dot' + (recent ? ' active' : '')} aria-hidden="true"></span>
       <${TimeToggle} key=${username + ':' + device.id} value=${device.last_seen} clock=${clock}/>
     </span></td>
-    <td class="row-actions"><button type="button" class="btn btn-secondary btn-sm" onClick=${() => onOpen(username)}>View user →</button></td>
+    <td class="row-actions"><${Button} variant="secondary" size="sm" onClick=${() => onOpen(username)}>View user →<//></td>
   </tr>`;
 }
 
@@ -79,7 +80,7 @@ class DevicesView extends Component {
         <div><h2>Registered devices</h2>
           <p class="card-subtitle">${count} · most recent first. Open a user to edit limits or remove devices.</p></div>
         <div class="list-tools"><label class="search-box"><span class="sr-only">Search devices</span>
-          <input ref=${this.searchInput} type="search" placeholder="Name, owner, HWID…" aria-keyshortcuts="/"
+          <${Input} inputRef=${this.searchInput} type="search" placeholder="Name, owner, HWID…" aria-keyshortcuts="/"
             autocomplete="off" value=${query} onInput=${event => this.setState({query: event.currentTarget.value})}/>
         </label></div>
       </div>

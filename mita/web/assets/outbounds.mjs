@@ -3,6 +3,7 @@
 import {Component, createRef} from './vendor/preact.mjs';
 import {FALLBACK_CLOCK, PreactElement, html} from './ui.mjs';
 import {Modal} from './modal.mjs';
+import {Button, Form, Input} from './components.mjs';
 import {avatarTone} from './users.mjs';
 
 const PROTOCOL_LABELS = {vless: 'VLESS', vmess: 'VMess', trojan: 'Trojan', shadowsocks: 'Shadowsocks',
@@ -216,7 +217,7 @@ class OutboundsView extends Component {
     return html`<section class="card">
       <div class="card-header">
         <div><h2>Outbounds</h2><p class="card-subtitle">Provider servers running through awgm-box. Assign them in Routing.</p></div>
-        <button type="button" class="btn" disabled=${!available} onClick=${() => this.open()}>+ Add outbound</button>
+        <${Button} disabled=${!available} onClick=${() => this.open()}>+ Add outbound<//>
       </div>
       <div class="table-scroll"><table class="routing-table outbound-table">
         <thead><tr><th>Name</th><th>Protocol</th><th>Server</th><th>Status</th><th>Used by</th><th><span class="sr-only">Actions</span></th></tr></thead>
@@ -239,22 +240,22 @@ class OutboundsView extends Component {
             </td>
             <td data-label="Used by">${usageLabel(usage)}</td>
             <td class="row-actions">
-              <button type="button" class="btn btn-secondary btn-sm" disabled=${!available || !!testingName}
-                onClick=${() => this.test(name)}>${testingName === name ? 'Testing…' : 'Test'}</button>
-              <button type="button" class="btn btn-secondary btn-sm" onClick=${() => this.open(name)}>Edit</button>
-              <button type="button" class="btn btn-danger btn-sm" disabled=${!!used}
+              <${Button} variant="secondary" size="sm" disabled=${!available || !!testingName}
+                onClick=${() => this.test(name)}>${testingName === name ? 'Testing…' : 'Test'}<//>
+              <${Button} variant="secondary" size="sm" onClick=${() => this.open(name)}>Edit<//>
+              <${Button} variant="danger" size="sm" disabled=${!!used}
                 title=${used ? 'Move its policies and accounts to another outbound first' : 'Delete outbound'}
-                onClick=${() => this.remove(name)}>Delete</button>
+                onClick=${() => this.remove(name)}>Delete<//>
             </td>
           </tr>`;
         }) : html`<tr><td colspan="6" class="table-empty">No outbounds yet. Add a server from your provider.</td></tr>`}</tbody>
       </table></div>
       <${Modal} ref=${this.modal} id="outboundModal" className="outbound-modal"
         labelledby="outboundModalTitle" onClose=${() => this.closed()}>
-        ${e && html`<form class="outbound-modal-form" autocomplete="off" onSubmit=${event => this.save(event)}>
+        ${e && html`<${Form} className="outbound-modal-form" autocomplete="off" onSubmit=${event => this.save(event)}>
           <div class="modal-header"><div><h2 id="outboundModalTitle">${e.editing ? 'Edit outbound' : 'Add outbound'}</h2>
             <p class="card-subtitle">${e.editing || 'Import from a subscription or paste a server config.'}</p></div>
-            <button type="button" class="btn btn-secondary btn-sm" onClick=${() => this.modal.current?.close()}>Close</button>
+            <${Button} variant="secondary" size="sm" onClick=${() => this.modal.current?.close()}>Close<//>
           </div>
           <div class="modal-content">
             <details open=${e.subscriptionOpen} onToggle=${event => {
@@ -262,40 +263,40 @@ class OutboundsView extends Component {
             }}>
               <summary>Import from subscription URL</summary>
               <div class="form-grid">
-                <label class="span-2">HTTPS subscription URL<input type="password" name="url" maxLength="4096"
+                <label class="span-2">HTTPS subscription URL<${Input} type="password" name="url" maxLength="4096"
                   autocomplete="off" value=${e.url} onInput=${event => edit('url', event.currentTarget.value)} /></label>
-                <label class="span-2">Request headers (optional)<textarea name="headers" rows="3" maxLength="4096"
-                  spellcheck="false" value=${e.headers} onInput=${event => edit('headers', event.currentTarget.value)}></textarea></label>
-                <div class="span-2"><button type="button" class="btn btn-secondary" disabled=${e.loading}
-                  onClick=${() => this.loadServers()}>${e.loading ? 'Loading…' : 'Load servers'}</button></div>
-                ${groups.length > 0 && html`<label>Group<select value=${e.group} onChange=${event => edit('group', event.currentTarget.value)}>
+                <label class="span-2">Request headers (optional)<${Input} as="textarea" name="headers" rows="3" maxLength="4096"
+                  spellcheck="false" value=${e.headers} onInput=${event => edit('headers', event.currentTarget.value)} /></label>
+                <div class="span-2"><${Button} variant="secondary" busy=${e.loading}
+                  onClick=${() => this.loadServers()}>${e.loading ? 'Loading…' : 'Load servers'}<//></div>
+                ${groups.length > 0 && html`<label>Group<${Input} as="select" value=${e.group} onChange=${event => edit('group', event.currentTarget.value)}>
                   <option value="">All servers</option>${groups.map(index => html`<option value=${index}>${e.groups[index]}</option>`)}
-                </select></label>`}
-                ${e.loadedSource && html`<label>Server<select name="server" value=${e.serverIndex}
+                <//></label>`}
+                ${e.loadedSource && html`<label>Server<${Input} as="select" name="server" value=${e.serverIndex}
                   onChange=${event => this.chooseServer(event.currentTarget.value)}>
                   <option value="">Choose a server</option>
                   ${servers.map(({server, index}) => html`<option value=${index}>${server.name} · ${protocolLabel(server.config)} · ${outboundEndpoint(server.config)}</option>`)}
-                </select></label>`}
-                ${e.loadedSource && html`<div class="span-2"><button type="button" class="btn btn-secondary btn-sm"
-                  disabled=${e.serverIndex === '' || testingServer} onClick=${() => this.testSelectedServer()}>Test selected server</button>
+                <//></label>`}
+                ${e.loadedSource && html`<div class="span-2"><${Button} variant="secondary" size="sm"
+                  disabled=${e.serverIndex === '' || testingServer} onClick=${() => this.testSelectedServer()}>Test selected server<//>
                   <span class="field-help" role="status"> ${e.testStatus}</span></div>`}
                 <p class="field-help span-2" role="status">${e.status}</p>
               </div>
             </details>
             <div class="form-grid">
-              <label>Name<input ref=${this.nameInput} name="name" maxLength="128" readOnly=${!!e.editing}
+              <label>Name<${Input} inputRef=${this.nameInput} name="name" maxLength="128" readOnly=${!!e.editing}
                 value=${e.name} onInput=${event => edit('name', event.currentTarget.value)}/>
                 <span class="field-help">Up to 64 characters. Used in Routing and alerts. Cannot be renamed later.</span></label>
-              <label class="span-2">Share link or sing-box JSON<textarea ref=${this.configInput} name="config"
+              <label class="span-2">Share link or sing-box JSON<${Input} as="textarea" inputRef=${this.configInput} name="config"
                 rows="6" required spellcheck="false" value=${e.config}
-                onInput=${event => edit('config', event.currentTarget.value)}></textarea></label>
+                onInput=${event => edit('config', event.currentTarget.value)} /></label>
             </div>
-            ${e.refreshVisible && html`<label class="check"><input type="checkbox" name="refresh" checked=${e.refresh}
+            ${e.refreshVisible && html`<label class="check"><${Input} type="checkbox" name="refresh" checked=${e.refresh}
               onChange=${event => edit('refresh', event.currentTarget.checked)}/>Refresh the selected server daily</label>`}
           </div>
-          <div class="modal-footer"><button type="button" class="btn btn-secondary" onClick=${() => this.modal.current?.close()}>Cancel</button>
-            <button type="submit" class="btn" disabled=${busy} aria-busy=${String(busy)}>Save outbound</button></div>
-        </form>`}
+          <div class="modal-footer"><${Button} variant="secondary" onClick=${() => this.modal.current?.close()}>Cancel<//>
+            <${Button} type="submit" busy=${busy}>Save outbound<//></div>
+        <//>`}
       <//>
     </section>`;
   }

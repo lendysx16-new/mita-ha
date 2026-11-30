@@ -11,6 +11,8 @@
 // Edits are kept as drafts per form, so state reloads while polling never overwrite them.
 import {Component, createRef} from './vendor/preact.mjs';
 import {PreactElement, html} from './ui.mjs';
+import {Modal} from './modal.mjs';
+import {Button, Form, Input} from './components.mjs';
 
 const LOG_LEVELS = ['FATAL', 'ERROR', 'WARN', 'INFO', 'DEBUG', 'TRACE'];
 
@@ -63,8 +65,18 @@ function StatusLine({status, className = ''}) {
 }
 
 class SettingsView extends Component {
-  state = {connection: null, server: null, busy: '', showDsn: false,
+  state = {connection: null, server: null, editing: '', busy: '', showDsn: false,
     logDb: {state: '', text: 'Checking database logging…'}, backup: {state: '', text: 'Checking PostgreSQL backups…'}};
+  connectionModal = createRef();
+  serverModal = createRef();
+
+  open(form) {
+    const values = (form === 'connection' ? connectionForm : serverForm)(this.props.settings);
+    this.setState({[form]: values, editing: form, showDsn: false}, () =>
+      (form === 'connection' ? this.connectionModal : this.serverModal).current?.showModal());
+  }
+
+  closed(form) { this.setState({[form]: null, editing: '', showDsn: false}); }
 
   async refreshStatuses() {
     const {readLogDb, readBackup, displayTime} = this.props.services;
@@ -108,61 +120,90 @@ class SettingsView extends Component {
     this.setState({[form]: null});
     services.toast(form === 'connection' ? 'Connection settings saved' : 'Server settings saved');
     if (form === 'server') this.refreshStatuses();
+    (form === 'connection' ? this.connectionModal : this.serverModal).current?.close();
   }
 
-  render({settings, hysteria}, {connection, server, busy, showDsn, logDb, backup}) {
+  render({settings, hysteria}, {connection, server, editing, busy, showDsn, logDb, backup}) {
     const c = connection || connectionForm(settings);
     const s = server || serverForm(settings);
-    const input = (form, values, name, attrs = {}) => html`<input name=${name} spellcheck="false" ...${attrs}
+    const input = (form, values, name, attrs = {}) => html`<${Input} name=${name} spellcheck="false" ...${attrs}
       value=${values[name]} onInput=${e => this.edit(form, name, e.currentTarget.value)} />`;
     const dbChoices = ['', ...(settings.outbounds || []).map(o => o.name)];
     if (s.postgres_outbound && !dbChoices.includes(s.postgres_outbound)) dbChoices.push(s.postgres_outbound);
     return html`
-      <form class="card" onSubmit=${e => this.save(e, 'connection')}>
-        <div class="card-header"><div><h2>Public connection</h2><p class="card-subtitle">Host and subscription URL shared with clients.</p></div></div>
-        <div class="card-body"><div class="form-grid">
-          <label>Hostname${input('connection', c, 'public_mieru_host', {required: true, placeholder: 'vpn.example.com',
-            pattern: '[^\\s\\/]+', title: 'Hostname without scheme, path or spaces'})}</label>
-          <label>TCP port${input('connection', c, 'public_mieru_port', {type: 'number', required: true, min: 1, max: 65535, inputmode: 'numeric'})}</label>
-          <label class="span-2">Subscription base URL${input('connection', c, 'subscription_base_url', {type: 'url', placeholder: 'https://vpn.example.com'})}</label>
-          <label class="span-2">Contact email (optional)${input('connection', c, 'contact_email', {type: 'email', maxLength: 254,
-            placeholder: 'support@example.com', autocomplete: 'email'})}
-            <span class="field-help">Shown on the public subscription page only when set. Leave blank to hide it.</span></label>
-          <label class="check span-2"><input name="hysteria2_enabled" type="checkbox" checked=${c.hysteria2_enabled}
-            onChange=${e => this.edit('connection', 'hysteria2_enabled', e.currentTarget.checked)} /> Add Hysteria 2 to subscriptions</label>
-          <${StatusLine} status=${hysteriaStatus(hysteria)} className="span-2" />
-          <label>Hysteria 2 hostname${input('connection', c, 'hysteria2_host', {placeholder: 'vpn.example.com'})}
-            <span class="field-help">Leave blank to reuse the Mieru hostname.</span></label>
-          <label>Hysteria 2 UDP port${input('connection', c, 'hysteria2_port', {type: 'number', required: true, min: 1, max: 65535, inputmode: 'numeric'})}</label>
-          <label class="span-2">Hysteria 2 TLS SNI (optional)${input('connection', c, 'hysteria2_sni', {placeholder: 'vpn.example.com'})}
-            <span class="field-help">Must match the TLS certificate. The certificate files and the hysteria2 Compose profile are set up on the server (see README).</span></label>
-        </div></div>
-        <div class="card-actions"><button class="btn" type="submit" disabled=${!!busy} aria-busy=${String(busy === 'connection')}>Save connection</button></div>
-      </form>
-      <form class="card" onSubmit=${e => this.save(e, 'server')}>
-        <div class="card-header"><div><h2>Server settings</h2><p class="card-subtitle">Log verbosity, PostgreSQL log forwarding and backups.</p></div></div>
-        <div class="card-body">
-          <div class="form-grid">
-            <label>Log level<select name="log_level" value=${s.log_level} onChange=${e => this.edit('server', 'log_level', e.currentTarget.value)}>
-              ${LOG_LEVELS.map(level => html`<option key=${level} value=${level}>${level}</option>`)}</select></label>
-            <label class="span-2">PostgreSQL connection${input('server', s, 'postgres_dsn', {type: showDsn ? 'text' : 'password',
-              autocomplete: 'off', maxLength: 4096, placeholder: 'postgresql://user:password@host:5432/database'})}
-              <span class="field-help">Leave empty to disable database logging. Logs are buffered in /data/mita.log until a connection is configured.</span></label>
-            <label>Connect via<select name="postgres_outbound" value=${s.postgres_outbound}
-                onChange=${e => this.edit('server', 'postgres_outbound', e.currentTarget.value)}>
-              ${dbChoices.map(name => html`<option key=${name} value=${name}>${name || 'Direct'}</option>`)}</select>
-              <span class="field-help">Send backups and logs through one of your outbounds, e.g. when the direct path to the database drops large packets. TLS to the database still checks its real host name.</span></label>
-          </div>
+      <section class="card">
+        <div class="card-header"><div><h2>Public connection</h2><p class="card-subtitle">Host and subscription URL shared with clients.</p></div>
+          <${Button} variant="secondary" disabled=${!!busy} onClick=${() => this.open('connection')}>Edit connection<//></div>
+        <div class="card-body"><div class="settings-summary">
+          <div><span class="field-help">Hostname</span><strong>${settings.public_mieru_host || '—'}</strong></div>
+          <div><span class="field-help">TCP port</span><strong>${settings.public_mieru_port || 8443}</strong></div>
+          <div><span class="field-help">Subscription base URL</span><strong>${settings.subscription_base_url || '—'}</strong></div>
+          <div><span class="field-help">Hysteria 2</span><strong>${settings.hysteria2_enabled ? 'Enabled' : 'Disabled'}</strong></div>
+        </div><${StatusLine} status=${hysteriaStatus(hysteria)} /></div>
+      </section>
+      <section class="card">
+        <div class="card-header"><div><h2>Server settings</h2><p class="card-subtitle">Log verbosity, PostgreSQL log forwarding and backups.</p></div>
+          <${Button} variant="secondary" disabled=${!!busy} onClick=${() => this.open('server')}>Edit server<//></div>
+        <div class="card-body"><div class="settings-summary">
+          <div><span class="field-help">Log level</span><strong>${settings.log_level || 'INFO'}</strong></div>
+          <div><span class="field-help">PostgreSQL</span><strong>${settings.postgres_dsn ? 'Configured' : 'Disabled'}</strong></div>
+          <div><span class="field-help">Connect via</span><strong>${settings.postgres_outbound || 'Direct'}</strong></div>
+        </div>
           <${StatusLine} status=${logDb} className="muted" />
-          <p class="field-help">When PostgreSQL is configured, Mita saves up to 30 compressed backups: on startup and every 24 hours. Backups contain user passwords and subscription tokens; protect database access.</p>
+          <p class="field-help">When PostgreSQL is configured, Mita saves up to 30 compressed backups. Backups contain user passwords and tokens; protect database access.</p>
           <${StatusLine} status=${backup} className="muted" />
         </div>
-        <div class="card-actions">
-          <button class="btn btn-secondary" type="button" aria-pressed=${String(showDsn)}
-            onClick=${() => this.setState({showDsn: !showDsn})}>${showDsn ? 'Hide connection' : 'Show connection'}</button>
-          <button class="btn" type="submit" disabled=${!!busy} aria-busy=${String(busy === 'server')}>Save server settings</button>
-        </div>
-      </form>`;
+      </section>
+      <${Modal} ref=${this.connectionModal} id="connectionModal" className="settings-modal"
+        labelledby="connectionModalTitle" onClose=${() => this.closed('connection')}>
+        ${editing === 'connection' && html`<${Form} className="modal-form" onSubmit=${e => this.save(e, 'connection')}>
+          <div class="modal-header"><div><h2 id="connectionModalTitle">Edit public connection</h2>
+            <p class="card-subtitle">Host and subscription URL shared with clients.</p></div>
+            <${Button} variant="secondary" size="sm" onClick=${() => this.connectionModal.current?.close()}>Close<//></div>
+          <div class="modal-content"><div class="form-grid">
+            <label>Hostname${input('connection', c, 'public_mieru_host', {required: true, placeholder: 'vpn.example.com',
+              pattern: '[^\\s\\/]+', title: 'Hostname without scheme, path or spaces'})}</label>
+            <label>TCP port${input('connection', c, 'public_mieru_port', {type: 'number', required: true, min: 1, max: 65535, inputmode: 'numeric'})}</label>
+            <label class="span-2">Subscription base URL${input('connection', c, 'subscription_base_url', {type: 'url', placeholder: 'https://vpn.example.com'})}</label>
+            <label class="span-2">Contact email (optional)${input('connection', c, 'contact_email', {type: 'email', maxLength: 254,
+              placeholder: 'support@example.com', autocomplete: 'email'})}
+              <span class="field-help">Shown on the public subscription page only when set. Leave blank to hide it.</span></label>
+            <label class="check span-2"><${Input} name="hysteria2_enabled" type="checkbox" checked=${c.hysteria2_enabled}
+              onChange=${e => this.edit('connection', 'hysteria2_enabled', e.currentTarget.checked)} /> Add Hysteria 2 to subscriptions</label>
+            <label>Hysteria 2 hostname${input('connection', c, 'hysteria2_host', {placeholder: 'vpn.example.com'})}
+              <span class="field-help">Leave blank to reuse the Mieru hostname.</span></label>
+            <label>Hysteria 2 UDP port${input('connection', c, 'hysteria2_port', {type: 'number', required: true, min: 1, max: 65535, inputmode: 'numeric'})}</label>
+            <label class="span-2">Hysteria 2 TLS SNI (optional)${input('connection', c, 'hysteria2_sni', {placeholder: 'vpn.example.com'})}
+              <span class="field-help">Must match the TLS certificate. Certificate files and the Hysteria 2 Compose profile are configured on the server.</span></label>
+          </div></div>
+          <div class="modal-footer"><${Button} variant="secondary" onClick=${() => this.connectionModal.current?.close()}>Cancel<//>
+            <${Button} type="submit" busy=${busy === 'connection'} disabled=${!!busy}>Save connection<//></div>
+        <//>`}
+      <//>
+      <${Modal} ref=${this.serverModal} id="serverSettingsModal" className="settings-modal"
+        labelledby="serverSettingsModalTitle" onClose=${() => this.closed('server')}>
+        ${editing === 'server' && html`<${Form} className="modal-form" onSubmit=${e => this.save(e, 'server')}>
+          <div class="modal-header"><div><h2 id="serverSettingsModalTitle">Edit server settings</h2>
+            <p class="card-subtitle">Log verbosity and PostgreSQL backups.</p></div>
+            <${Button} variant="secondary" size="sm" onClick=${() => this.serverModal.current?.close()}>Close<//></div>
+          <div class="modal-content"><div class="form-grid">
+            <label>Log level<${Input} as="select" name="log_level" value=${s.log_level}
+                onChange=${e => this.edit('server', 'log_level', e.currentTarget.value)}>
+              ${LOG_LEVELS.map(level => html`<option key=${level} value=${level}>${level}</option>`)}<//></label>
+            <label class="span-2">PostgreSQL connection${input('server', s, 'postgres_dsn', {type: showDsn ? 'text' : 'password',
+              autocomplete: 'off', maxLength: 4096, placeholder: 'postgresql://user:password@host:5432/database'})}
+              <span class="field-help">Leave empty to disable database logging. Logs are buffered in /data/mita.log until configured.</span></label>
+            <label>Connect via<${Input} as="select" name="postgres_outbound" value=${s.postgres_outbound}
+                onChange=${e => this.edit('server', 'postgres_outbound', e.currentTarget.value)}>
+              ${dbChoices.map(name => html`<option key=${name} value=${name}>${name || 'Direct'}</option>`)}<//>
+              <span class="field-help">Send backups and logs through a saved outbound. TLS to the database still checks its hostname.</span></label>
+          </div><div class="actions"><${Button} variant="secondary" aria-pressed=${String(showDsn)}
+            onClick=${() => this.setState({showDsn: !showDsn})}>${showDsn ? 'Hide connection' : 'Show connection'}<//></div>
+          </div>
+          <div class="modal-footer"><${Button} variant="secondary" onClick=${() => this.serverModal.current?.close()}>Cancel<//>
+            <${Button} type="submit" busy=${busy === 'server'} disabled=${!!busy}>Save server settings<//></div>
+        <//>`}
+      <//>`;
   }
 }
 

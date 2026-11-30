@@ -42,6 +42,9 @@ async function mount(overrides = {}) {
 }
 
 const button = (root, label) => root.querySelectorAll('button').find(item => item.textContent.trim() === label);
+const policyDialog = view => view.querySelectorAll('dialog')[2];
+const geoDialog = view => view.querySelectorAll('dialog')[1];
+const finalDialog = view => view.querySelectorAll('dialog')[0];
 
 test('policy helpers preserve names, labels, deduplication and no-proxy policies', () => {
   assert.equal(geoLabel(geoUrl), 'geosite:youtube');
@@ -71,7 +74,8 @@ test('Tabler routing list escapes policy names and renders generated route, stat
   assert.match(view.textContent, /Block/);
   assert.match(view.textContent, /needs a restart/);
   assert.match(view.textContent, /"outbound": "out-0"/);
-  assert.equal(view.querySelector('select[name="target"]').value, '🇳🇱 Нидерланды');
+  assert.match(view.textContent, /Everything else[\s\S]*🇳🇱 Нидерланды/);
+  assert.equal(view.querySelector('select[name="target"]'), null, 'fallback editing stays in a modal');
   assert.equal(view.querySelectorAll('button[aria-label="Move up"]')[0].disabled, true);
   assert.equal(view.querySelectorAll('button[aria-label="Move down"]')[1].disabled, true);
 });
@@ -80,7 +84,7 @@ test('adding a policy uses the common modal and submits deduplicated form values
   const {view, calls} = await mount();
   fire(button(view, '+ Add policy'), 'click');
   await tick();
-  const dialog = view.querySelector('dialog');
+  const dialog = policyDialog(view);
   assert.equal(dialog.open, true);
   assert.equal(dialog.getAttribute('aria-labelledby'), 'routingModalTitle');
   fire(dialog.querySelector('input[name="name"]'), 'input', {value: ' Работа '});
@@ -102,7 +106,7 @@ test('editing a policy restores category labels and saves in place', async () =>
   const {view, calls} = await mount();
   fire(button(view, 'Edit'), 'click');
   await tick();
-  const dialog = view.querySelector('dialog');
+  const dialog = policyDialog(view);
   assert.equal(dialog.querySelector('input[name="name"]').value, 'Видео <b>');
   assert.equal(dialog.querySelector('textarea[name="geoUrls"]').value, 'geosite:youtube');
   assert.equal(dialog.querySelector('select[name="target"]').value, 'proxy:🇳🇱 Нидерланды');
@@ -118,7 +122,7 @@ test('Geo import deduplicates compatible rules and reports skipped selectors', a
   const {view, calls} = await mount();
   fire(button(view, '+ Add policy'), 'click');
   await tick();
-  const dialog = view.querySelector('dialog');
+  const dialog = policyDialog(view);
   const input = dialog.querySelector('input[name="geoFiles"]');
   fire(input, 'change', {files: [{size: 100, text: async () => JSON.stringify({version: 3,
     rules: [{domain_suffix: ['a.example', 'a.example']}]})}]});
@@ -158,6 +162,10 @@ test('Geo source drafts survive polling and save trimmed URLs with current statu
   }});
   assert.match(view.textContent, /Downloaded just now · 3\.0 MiB/);
   assert.match(view.textContent, /Using MetaCubeX geoip categories/);
+  assert.equal(view.querySelector('input[name="geosite"]'), null);
+  fire(button(view, 'Edit Geo sources'), 'click');
+  await tick();
+  assert.equal(geoDialog(view).open, true);
   const geo = view.querySelector('input[name="geosite"]');
   fire(geo, 'input', {value: ' https://github.com/new/r/releases/latest/download/geosite.dat '});
   await tick();
@@ -170,22 +178,28 @@ test('Geo source drafts survive polling and save trimmed URLs with current statu
   assert.deepEqual(calls.find(call => call[0] === 'geo')[1], {
     geosite: 'https://github.com/new/r/releases/latest/download/geosite.dat', geoip: '',
   });
+  assert.equal(geoDialog(view).open, false);
 });
 
 test('final target, restart, and backdrop close use injected services', async () => {
   const {view, calls} = await mount();
+  assert.equal(view.querySelector('select[name="target"]'), null);
+  fire(button(view, 'Edit fallback'), 'click');
+  await tick();
+  assert.equal(finalDialog(view).open, true);
   const form = view.querySelectorAll('form').find(form => form.querySelector('select[name="target"]'));
   fire(form.querySelector('select[name="target"]'), 'change', {value: 'block'});
   await tick();
   fire(form, 'submit');
   await tick();
   assert.deepEqual(calls.find(call => call[0] === 'final'), ['final', 'block']);
+  assert.equal(finalDialog(view).open, false);
   fire(button(view, 'Restart Mita'), 'click');
   await tick();
   assert.ok(calls.some(call => call[0] === 'restart'));
   fire(button(view, '+ Add policy'), 'click');
   await tick();
-  const dialog = view.querySelector('dialog');
+  const dialog = policyDialog(view);
   fire(dialog, 'mousedown');
   fire(dialog, 'click');
   await tick();

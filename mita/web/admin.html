@@ -296,6 +296,13 @@ dialog form { display: grid; gap: 10px; padding: 22px; }
 .confirm-content { display: grid; gap: 10px; }
 .outbound-modal { width: min(780px, calc(100vw - 32px)); max-height: 90dvh; overflow: auto; }
 dialog form.outbound-modal-form { display: block; padding: 0; }
+.settings-modal, .user-modal { width: min(700px, calc(100vw - 32px)); max-height: 90dvh; overflow: auto; }
+dialog form.modal-form, dialog form.user-modal-form { display: block; padding: 0; }
+.settings-summary, .access-summary { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.settings-summary > div, .access-summary > div { display: grid; gap: 4px; min-width: 0; overflow-wrap: anywhere; }
+.settings-summary strong, .access-summary strong { font-size: 13px; font-weight: 560; }
+.final-row > div { display: grid; gap: 4px; }
+.final-row > .btn { margin-left: auto; }
 .modal-header, .modal-footer { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 17px 22px; }
 .modal-header { border-bottom: 1px solid var(--border); }
 .modal-footer { border-top: 1px solid var(--border); justify-content: flex-end; }
@@ -306,7 +313,11 @@ dialog form.outbound-modal-form { display: block; padding: 0; }
 .outbound-modal textarea { resize: vertical; font: 12px/1.5 var(--mono); }
 .outbound-cell { gap: 12px; max-width: 100%; }
 .outbound-table .device-meta { display: block; font-size: 11px; font-weight: 450; }
-@media (max-width: 700px) { .modal-header, .modal-footer, .outbound-modal .modal-content { padding: 15px; } }
+@media (max-width: 700px) {
+  .modal-header, .modal-footer, .outbound-modal .modal-content, .routing-modal .modal-content,
+  .settings-modal .modal-content, .user-modal .modal-content { padding: 15px; }
+  .settings-summary, .access-summary { grid-template-columns: 1fr; }
+}
 
 /* ---------- Responsive ---------- */
 @media (max-width: 860px) {

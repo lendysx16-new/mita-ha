@@ -1,6 +1,7 @@
 // Hash router + RouterView for the Preact admin panel. All views remain mounted
 // while only the active panel is displayed, preserving searches, drafts and modals.
 import {html, PreactElement} from './ui.mjs';
+import {Button} from './components.mjs';
 
 const ROUTES = {usersTab: 'users', userDetailTab: 'users', devicesTab: 'devices',
   trafficTab: 'traffic', outboundsTab: 'outbounds', routingTab: 'routing',
@@ -30,7 +31,7 @@ export function RouterView({activeTab, onBack}) {
     aria-label=${label}>${content}</div>`;
   return html`${panel('usersTab', 'Users', html`<mita-users id="usersView"></mita-users>`)}
     ${panel('userDetailTab', 'User details', html`<div class="detail-navigation">
-      <button id="backToUsers" class="btn btn-secondary" type="button" onClick=${onBack}>← Back</button></div>
+      <${Button} id="backToUsers" variant="secondary" onClick=${onBack}>← Back<//></div>
       <mita-user-detail id="userDetailView"></mita-user-detail>`)}
     ${panel('devicesTab', 'Devices', html`<mita-devices id="devicesView"></mita-devices>`)}
     ${panel('trafficTab', 'Traffic', html`<mita-traffic id="trafficView"></mita-traffic>`)}

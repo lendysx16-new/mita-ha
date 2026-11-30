@@ -108,6 +108,9 @@ test('add user: sends the form, shows a generated password once, then opens the 
   assert.equal(view.querySelector('form'), null, 'the form stays hidden until requested');
   fire(view.querySelector('button.btn[aria-expanded="false"]'), 'click');
   await tick();
+  const modal = view.querySelector('dialog');
+  assert.equal(modal.open, true);
+  assert.equal(modal.getAttribute('aria-labelledby'), 'addUserModalTitle');
   const form = view.querySelector('form');
   assert.equal(form.querySelector('input[name="username"]').focused, true);
   assert.equal(form.querySelector('input[name="allowPrivate"]').checked, true, 'uses the server default');
@@ -130,6 +133,7 @@ test('add user: sends the form, shows a generated password once, then opens the 
   fire(buttons()[1], 'click');
   await tick();
   assert.deepEqual(opened, ['carol']);
+  assert.equal(modal.open, false);
   assert.equal(view.querySelector('form'), null, 'opening the user closes the form');
   assert.doesNotMatch(view.innerHTML, /GEN-PW/);
 });
@@ -150,4 +154,21 @@ test('add user: a server error keeps the form and its values', async () => {
   assert.deepEqual(toasts, [['username already exists', 'error']]);
   assert.equal(view.querySelector('input[name="username"]').value, 'alice');
   assert.equal(view.querySelector('button[type="submit"]').disabled, false);
+});
+
+test('canceling Add user discards the draft without a mutation', async () => {
+  const calls = [];
+  const view = await mount({createUser: async body => { calls.push(body); return {}; }});
+  fire(view.querySelector('button.btn[aria-expanded="false"]'), 'click');
+  await tick();
+  fire(view.querySelector('input[name="username"]'), 'input', {value: 'unfinished'});
+  await tick();
+  fire(view.querySelectorAll('button').find(button => button.textContent === 'Cancel'), 'click');
+  await tick();
+  assert.equal(view.querySelector('dialog').open, false);
+  assert.equal(view.querySelector('form'), null);
+  assert.deepEqual(calls, []);
+  fire(view.querySelector('button.btn[aria-expanded="false"]'), 'click');
+  await tick();
+  assert.equal(view.querySelector('input[name="username"]').value, '');
 });

@@ -1,4 +1,4 @@
-// <mita-users>: the Users tab (directory, search and the add-user form) as a custom element.
+// <mita-users>: the Users directory and its shared-modal account creation form.
 // It renders Preact into its own light DOM so the page's design tokens and dark mode apply.
 //
 // Properties (set by admin.html after every state reload):
@@ -14,6 +14,8 @@
 //   focusSearch()
 import {Component, createRef} from './vendor/preact.mjs';
 import {FALLBACK_CLOCK, PreactElement, html} from './ui.mjs';
+import {Modal} from './modal.mjs';
+import {Button, Form, Input} from './components.mjs';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const AVATAR_TONES = 6;
@@ -91,9 +93,10 @@ class AddUserForm extends Component {
   }
 
   componentDidMount() {
-    this.usernameInput.current?.focus();
-    this.base?.scrollIntoView?.({behavior: 'smooth', block: 'start'});
+    this.focus();
   }
+
+  focus() { this.usernameInput.current?.focus(); }
 
   async submit(event) {
     event.preventDefault();
@@ -131,41 +134,51 @@ class AddUserForm extends Component {
   render({onClose, onOpen}, {username, password, allowPrivate, legacy, busy, generated, created, formKey}) {
     const field = key => event => this.setState({[key]: event.currentTarget.value});
     const check = key => event => this.setState({[key]: event.currentTarget.checked});
-    return html`<form key=${formKey} class="card add-user-card" autocomplete="off" onSubmit=${e => this.submit(e)}>
-      <div class="card-header">
-        <div><h2>Add user</h2><p class="card-subtitle">Create credentials for a new client.</p></div>
-        <button type="button" class="btn btn-secondary" onClick=${onClose}>Cancel</button>
+    return html`<${Form} key=${formKey} className="user-modal-form" autocomplete="off" onSubmit=${e => this.submit(e)}>
+      <div class="modal-header">
+        <div><h2 id="addUserModalTitle">Add user</h2><p class="card-subtitle">Create credentials for a new client.</p></div>
+        <${Button} variant="secondary" size="sm" onClick=${onClose}>Close<//>
       </div>
-      <div class="card-body"><div class="form-grid">
-        <label>Username<input ref=${this.usernameInput} name="username" required maxLength="64" pattern="[A-Za-z0-9_.\\-]+"
+      <div class="modal-content"><div class="form-grid">
+        <label>Username<${Input} inputRef=${this.usernameInput} name="username" required maxLength="64" pattern="[A-Za-z0-9_.\\-]+"
           title="Letters, digits, _ . or -" placeholder="e.g. mobile-user" value=${username} onInput=${field('username')} /></label>
-        <label>Password<input name="password" type="password" autocomplete="new-password"
+        <label>Password<${Input} name="password" type="password" autocomplete="new-password"
           placeholder="Generated automatically if empty" value=${password} onInput=${field('password')} /></label>
         <div class="span-2 check-stack">
-          <label class="check"><input name="allowPrivate" type="checkbox" checked=${allowPrivate} onChange=${check('allowPrivate')} />Allow private / LAN IPs</label>
-          <label class="check"><input name="legacy" type="checkbox" checked=${legacy} onChange=${check('legacy')} />Enable legacy credential</label>
+          <label class="check"><${Input} name="allowPrivate" type="checkbox" checked=${allowPrivate} onChange=${check('allowPrivate')} />Allow private / LAN IPs</label>
+          <label class="check"><${Input} name="legacy" type="checkbox" checked=${legacy} onChange=${check('legacy')} />Enable legacy credential</label>
         </div>
       </div></div>
-      <div class="card-actions"><button class="btn" type="submit" disabled=${busy} aria-busy=${String(busy)}>Add user</button></div>
+      <div class="modal-footer"><${Button} variant="secondary" onClick=${onClose}>Cancel<//>
+        <${Button} type="submit" busy=${busy}>Add user<//></div>
       ${generated && html`<div class="generated-credential" role="status">
         <div><strong>Save the generated password</strong><p class="field-help">This password is only shown once. Copy it before dismissing.</p></div>
-        <label>Generated password<input name="generated" type="text" readOnly spellcheck="false" value=${generated} /></label>
+        <label>Generated password<${Input} name="generated" readOnly spellcheck="false" value=${generated} /></label>
         <div class="actions">
-          <button type="button" class="btn btn-secondary" onClick=${() => this.copy()}>Copy password</button>
-          <button type="button" class="btn btn-secondary" onClick=${() => { onClose(); if (created) onOpen(created); }}>Open user →</button>
-          <button type="button" class="btn btn-secondary" onClick=${() => this.setState({generated: '', created: ''})}>Dismiss</button>
+          <${Button} variant="secondary" onClick=${() => this.copy()}>Copy password<//>
+          <${Button} variant="secondary" onClick=${() => { onClose(); if (created) onOpen(created); }}>Open user →<//>
+          <${Button} variant="secondary" onClick=${() => this.setState({generated: '', created: ''})}>Dismiss<//>
         </div>
       </div>`}
-    </form>`;
+    <//>`;
   }
 }
 
 class UsersView extends Component {
   state = {query: '', adding: false};
   searchInput = createRef();
+  addModal = createRef();
+  addForm = createRef();
 
   focusSearch() {
     this.searchInput.current?.focus();
+  }
+
+  openAdd() {
+    this.setState({adding: true}, () => {
+      this.addModal.current?.showModal();
+      this.addForm.current?.focus();
+    });
   }
 
   render({users, error, defaultAllowPrivate, services, onOpen}, {query, adding}) {
@@ -182,10 +195,10 @@ class UsersView extends Component {
           <div><h2>Accounts</h2><p class="card-subtitle">Select a user to manage subscriptions, devices and access.</p></div>
           <div class="list-tools">
             <label class="search-box"><span class="sr-only">Search users</span>
-              <input ref=${this.searchInput} type="search" placeholder="Filter by username…" aria-keyshortcuts="/"
+              <${Input} inputRef=${this.searchInput} type="search" placeholder="Filter by username…" aria-keyshortcuts="/"
                 autocomplete="off" value=${query} onInput=${e => this.setState({query: e.currentTarget.value})} /></label>
-            <button class="btn" type="button" aria-expanded=${String(adding)}
-              onClick=${() => this.setState({adding: !adding})}>+ Add user</button>
+            <${Button} aria-haspopup="dialog" aria-expanded=${String(adding)}
+              onClick=${() => this.openAdd()}>+ Add user<//>
           </div>
         </div>
         <div class="table-scroll"><table class="user-table">
@@ -194,8 +207,11 @@ class UsersView extends Component {
         </table></div>
         ${empty && html`<p class="table-empty users-empty" role="status">${empty}</p>`}
       </section>
-      ${adding && html`<${AddUserForm} defaultAllowPrivate=${defaultAllowPrivate} services=${services}
-        onClose=${() => this.setState({adding: false})} onOpen=${onOpen} />`}`;
+      <${Modal} ref=${this.addModal} id="addUserModal" className="user-modal" labelledby="addUserModalTitle"
+        onClose=${() => this.setState({adding: false})}>
+        ${adding && html`<${AddUserForm} ref=${this.addForm} defaultAllowPrivate=${defaultAllowPrivate}
+          services=${services} onClose=${() => this.addModal.current?.close()} onOpen=${onOpen} />`}
+      <//>`;
   }
 }
 

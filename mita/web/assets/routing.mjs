@@ -3,6 +3,7 @@
 import {Component, createRef} from './vendor/preact.mjs';
 import {PreactElement, html} from './ui.mjs';
 import {Modal} from './modal.mjs';
+import {Button, Form, Input} from './components.mjs';
 import {avatarTone} from './users.mjs';
 
 const GEO_CATEGORY_PREFIX = 'https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/';
@@ -59,8 +60,11 @@ export function policySummary(rule, snapshots = {}) {
 }
 
 class RoutingView extends Component {
-  state = {editor: null, geoDraft: null, finalDraft: null, importStatus: '', busy: false, importing: false};
+  state = {editor: null, geoDraft: null, finalDraft: null, editingFinal: false, editingGeo: false,
+    importStatus: '', busy: false, importing: false};
   modal = createRef();
+  finalModal = createRef();
+  geoModal = createRef();
   nameInput = createRef();
   editorVersion = 0;
 
@@ -84,6 +88,14 @@ class RoutingView extends Component {
   closed() {
     ++this.editorVersion;
     this.setState({editor: null, importStatus: '', importing: false});
+  }
+
+  openFinal() {
+    this.setState({finalDraft: this.props.finalTarget, editingFinal: true}, () => this.finalModal.current?.showModal());
+  }
+
+  openGeo() {
+    this.setState({geoDraft: {...this.props.geoSources}, editingGeo: true}, () => this.geoModal.current?.showModal());
   }
 
   targets() {
@@ -158,7 +170,7 @@ class RoutingView extends Component {
     event.preventDefault();
     if (this.state.busy) return;
     const target = this.state.finalDraft ?? this.props.finalTarget;
-    if (await this.perform(() => this.props.services.saveFinal(target))) this.setState({finalDraft: null});
+    if (await this.perform(() => this.props.services.saveFinal(target))) this.finalModal.current?.close();
   }
 
   async saveGeoSources(event) {
@@ -166,7 +178,7 @@ class RoutingView extends Component {
     if (this.state.busy) return;
     const geo = {geosite: '', geoip: '', ...this.props.geoSources, ...this.state.geoDraft};
     const done = await this.perform(() => this.props.services.saveGeoSources({geosite: geo.geosite.trim(), geoip: geo.geoip.trim()}));
-    if (done) this.setState({geoDraft: null});
+    if (done) this.geoModal.current?.close();
   }
 
   sourceStatus(kind) {
@@ -179,7 +191,7 @@ class RoutingView extends Component {
         : 'Not downloaded yet.';
   }
 
-  render(props, {editor, geoDraft, finalDraft, importStatus, busy, importing}) {
+  render(props, {editor, geoDraft, finalDraft, editingFinal, editingGeo, importStatus, busy, importing}) {
     const {egress, outbounds, snapshots, finalTarget, geoSources, route, restartPending} = props;
     const rules = egress.rules || [];
     const finalTargets = [{value: 'direct', label: 'Direct (no proxy)'}, {value: 'block', label: 'Block'},
@@ -191,13 +203,13 @@ class RoutingView extends Component {
     const edit = (field, value) => this.patchEditor({[field]: value});
     return html`<div class="settings-stack">
       <div class="status-line restart-bar" role="status" data-state=${restartPending ? 'warn' : 'ok'}>
-        <span>${restartText}</span><button type="button" class=${'btn btn-sm ' + (restartPending ? '' : 'btn-secondary')}
-          disabled=${busy} onClick=${() => this.perform(() => props.services.restart())}>Restart Mita</button>
+        <span>${restartText}</span><${Button} size="sm" variant=${restartPending ? 'primary' : 'secondary'}
+          disabled=${busy} onClick=${() => this.perform(() => props.services.restart())}>Restart Mita<//>
       </div>
       <section class="card">
         <div class="card-header"><div><h2>Routing policies</h2>
           <p class="card-subtitle">awgm-box routes all traffic: each policy sends its domains, networks and GeoSite / GeoIP categories to one saved outbound, directly, or blocks them. Policies are checked top to bottom; the first match wins. Saving applies instantly, without restarting Mita.</p></div>
-          <button type="button" class="btn" disabled=${busy} onClick=${() => this.openEditor()}>+ Add policy</button>
+          <${Button} disabled=${busy} onClick=${() => this.openEditor()}>+ Add policy<//>
         </div>
         <div class="table-scroll"><table class="routing-table">
           <thead><tr><th>#</th><th>Policy</th><th>Destinations</th><th>Outbound</th><th><span class="sr-only">Actions</span></th></tr></thead>
@@ -212,79 +224,100 @@ class RoutingView extends Component {
               <td data-label="Destinations">${counts}<span class="list-preview" title=${preview}>${preview}</span></td>
               <td data-label="Outbound"><span class=${'badge ' + (rule.action === 'REJECT' ? 'badge-warning' : 'badge-subtle') + ' target-badge'}>${ruleTargetLabel(rule)}</span></td>
               <td class="row-actions">
-                <button type="button" class="btn btn-secondary btn-sm" disabled=${busy || index === 0}
-                  aria-label="Move up" title="Move up" onClick=${() => this.movePolicy(index, -1)}>↑</button>
-                <button type="button" class="btn btn-secondary btn-sm" disabled=${busy || index === rules.length - 1}
-                  aria-label="Move down" title="Move down" onClick=${() => this.movePolicy(index, 1)}>↓</button>
-                <button type="button" class="btn btn-secondary btn-sm" disabled=${busy}
-                  onClick=${() => this.openEditor(index)}>Edit</button>
-                <button type="button" class="btn btn-danger btn-sm" disabled=${busy}
-                  onClick=${() => this.deletePolicy(index)}>Delete</button>
+                <${Button} variant="secondary" size="sm" disabled=${busy || index === 0}
+                  aria-label="Move up" title="Move up" onClick=${() => this.movePolicy(index, -1)}>↑<//>
+                <${Button} variant="secondary" size="sm" disabled=${busy || index === rules.length - 1}
+                  aria-label="Move down" title="Move down" onClick=${() => this.movePolicy(index, 1)}>↓<//>
+                <${Button} variant="secondary" size="sm" disabled=${busy}
+                  onClick=${() => this.openEditor(index)}>Edit<//>
+                <${Button} variant="danger" size="sm" disabled=${busy}
+                  onClick=${() => this.deletePolicy(index)}>Delete<//>
               </td></tr>`;
           }) : html`<tr><td colspan="5" class="table-empty">No policies yet. All traffic connects directly.</td></tr>`}</tbody>
         </table></div>
-        <form class="card-actions final-row" onSubmit=${event => this.saveFinal(event)}>
-          <label>Everything else<select name="target" value=${finalDraft ?? finalTarget} disabled=${busy}
-            onChange=${event => this.setState({finalDraft: event.currentTarget.value})}>
-            ${finalTargets.map(target => html`<option key=${target.value} value=${target.value}>${target.label}</option>`)}</select></label>
-          <span class="field-help">Traffic no policy matched.</span>
-          <button class="btn btn-secondary" type="submit" disabled=${busy}>Save</button>
-        </form>
+        <div class="card-actions final-row">
+          <div><span class="field-help">Everything else</span><strong>${finalTargets.find(target => target.value === finalTarget)?.label || finalTarget}</strong>
+            <span class="field-help">Traffic no policy matched.</span></div>
+          <${Button} variant="secondary" disabled=${busy} onClick=${() => this.openFinal()}>Edit fallback<//>
+        </div>
       </section>
-      <form class="card" autocomplete="off" onSubmit=${event => this.saveGeoSources(event)}>
+      <section class="card">
         <div class="card-header"><div><h2>Geo sources</h2>
-          <p class="card-subtitle">Where <code>geosite:</code> and <code>geoip:</code> categories come from. Leave a field empty to use MetaCubeX categories; set a v2ray <code>.dat</code> link to read categories from it instead, for example Runet Freedom's <code>geosite:ru-blocked</code>.</p></div></div>
-        <div class="card-body"><div class="form-grid">
-          ${['geosite', 'geoip'].map(kind => html`<label key=${kind} class="span-2">${kind}.dat URL (optional)
-            <input type="url" name=${kind} value=${geo[kind] || ''} disabled=${busy} spellcheck="false"
-              placeholder=${kind === 'geosite' ? 'https://github.com/runetfreedom/russia-v2ray-rules-dat/releases/latest/download/geosite.dat' : 'https://github.com/runetfreedom/russia-v2ray-rules-dat/releases/latest/download/geoip.dat'}
-              onInput=${event => this.setState({geoDraft: {...geo, [kind]: event.currentTarget.value}})} />
-            <span class="field-help">${this.sourceStatus(kind)}</span></label>`)}
-        </div>
-          <p class="field-help">Links must point to GitHub (including release downloads) or jsDelivr. Files are downloaded on save, cached, and refreshed daily together with the categories. Category names are those inside the file, e.g. <code>geosite:ru-blocked</code>, <code>geoip:ru-blocked</code>; <code>geosite:google@cn</code> keeps only entries with that attribute.</p>
-        </div>
-        <div class="card-actions"><button type="submit" class="btn" disabled=${busy}>Save Geo sources</button></div>
-      </form>
+          <p class="card-subtitle">Where <code>geosite:</code> and <code>geoip:</code> categories come from. Leave a field empty to use MetaCubeX categories; set a v2ray <code>.dat</code> link to read categories from it instead.</p></div>
+          <${Button} variant="secondary" disabled=${busy} onClick=${() => this.openGeo()}>Edit Geo sources<//></div>
+        <div class="card-body"><div class="settings-summary">
+          ${['geosite', 'geoip'].map(kind => html`<div key=${kind}><span class="field-help">${kind}.dat</span><strong>${geoSources[kind] || 'MetaCubeX categories'}</strong><span class="field-help">${this.sourceStatus(kind)}</span></div>`)}
+        </div></div>
+      </section>
       <section class="card"><details class="routing-preview">
         <summary class="card-header"><div><h2>Generated awgm-box route</h2><p class="card-subtitle">Read-only: the routing rules awgm-box runs, built from the policies above.</p></div></summary>
         <div class="card-body"><pre class="route-preview">${route ? JSON.stringify(route, null, 2)
           : 'Routing is off until you add an outbound or a policy.'}</pre></div>
       </details></section>
+      <${Modal} ref=${this.finalModal} id="routingFinalModal" className="settings-modal"
+        labelledby="routingFinalModalTitle" onClose=${() => this.setState({finalDraft: null, editingFinal: false})}>
+        ${editingFinal && html`<${Form} className="modal-form" onSubmit=${event => this.saveFinal(event)}>
+          <div class="modal-header"><h2 id="routingFinalModalTitle">Edit fallback route</h2>
+            <${Button} variant="secondary" size="sm" onClick=${() => this.finalModal.current?.close()}>Close<//></div>
+          <div class="modal-content"><label>Everything else<${Input} as="select" name="target" value=${finalDraft ?? finalTarget}
+            disabled=${busy} onChange=${event => this.setState({finalDraft: event.currentTarget.value})}>
+              ${finalTargets.map(target => html`<option key=${target.value} value=${target.value}>${target.label}</option>`)}<//></label>
+            <p class="field-help">Traffic no policy matched.</p></div>
+          <div class="modal-footer"><${Button} variant="secondary" onClick=${() => this.finalModal.current?.close()}>Cancel<//>
+            <${Button} type="submit" busy=${busy}>Save fallback<//></div>
+        <//>`}
+      <//>
+      <${Modal} ref=${this.geoModal} id="routingGeoModal" className="settings-modal"
+        labelledby="routingGeoModalTitle" onClose=${() => this.setState({geoDraft: null, editingGeo: false})}>
+        ${editingGeo && html`<${Form} className="modal-form" autocomplete="off" onSubmit=${event => this.saveGeoSources(event)}>
+          <div class="modal-header"><h2 id="routingGeoModalTitle">Edit Geo sources</h2>
+            <${Button} variant="secondary" size="sm" onClick=${() => this.geoModal.current?.close()}>Close<//></div>
+          <div class="modal-content"><div class="form-grid">
+            ${['geosite', 'geoip'].map(kind => html`<label key=${kind} class="span-2">${kind}.dat URL (optional)
+              <${Input} type="url" name=${kind} value=${geo[kind] || ''} disabled=${busy} spellcheck="false"
+                placeholder=${kind === 'geosite' ? 'https://github.com/runetfreedom/russia-v2ray-rules-dat/releases/latest/download/geosite.dat' : 'https://github.com/runetfreedom/russia-v2ray-rules-dat/releases/latest/download/geoip.dat'}
+                onInput=${event => this.setState({geoDraft: {...geo, [kind]: event.currentTarget.value}})} />
+              <span class="field-help">${this.sourceStatus(kind)}</span></label>`)}
+          </div><p class="field-help">Links must point to GitHub or jsDelivr. Files are cached and refreshed daily. Category names are those inside the file, e.g. <code>geosite:ru-blocked</code> or <code>geoip:ru-blocked</code>.</p></div>
+          <div class="modal-footer"><${Button} variant="secondary" onClick=${() => this.geoModal.current?.close()}>Cancel<//>
+            <${Button} type="submit" busy=${busy}>Save Geo sources<//></div>
+        <//>`}
+      <//>
       <${Modal} ref=${this.modal} id="routingModal" className="routing-modal"
         labelledby="routingModalTitle" onClose=${() => this.closed()}>
-        ${editor && html`<form autocomplete="off" onSubmit=${event => this.savePolicy(event)}>
+        ${editor && html`<${Form} className="modal-form" autocomplete="off" onSubmit=${event => this.savePolicy(event)}>
           <div class="modal-header"><div><h2 id="routingModalTitle">${editor.index < 0 ? 'Add policy' : 'Edit policy'}</h2>
             <p class="card-subtitle">First matching policy wins.</p></div>
-            <button type="button" class="btn btn-secondary btn-sm" onClick=${() => this.modal.current?.close()}>Close</button></div>
+            <${Button} variant="secondary" size="sm" onClick=${() => this.modal.current?.close()}>Close<//></div>
           <div class="modal-content"><div class="form-grid">
-            <label>Name<input ref=${this.nameInput} name="name" required maxlength="64" value=${editor.name}
+            <label>Name<${Input} inputRef=${this.nameInput} name="name" required maxlength="64" value=${editor.name}
               placeholder="e.g. Streaming" spellcheck="false" onInput=${event => edit('name', event.currentTarget.value)} /></label>
-            <label>Outbound<select name="target" required value=${editor.target}
+            <label>Outbound<${Input} as="select" name="target" required value=${editor.target}
               onChange=${event => edit('target', event.currentTarget.value)}>
-              ${this.targets().map(target => html`<option key=${target.value} value=${target.value}>${target.label}</option>`)}</select>
+              ${this.targets().map(target => html`<option key=${target.value} value=${target.value}>${target.label}</option>`)}<//>
               <span class="field-help">Pick a saved outbound. Add or change outbounds in the <a href="#/outbounds">Outbounds</a> tab.</span></label>
-            <label class="span-2">Domains (one per line)<textarea name="domains" rows="6" spellcheck="false"
+            <label class="span-2">Domains (one per line)<${Input} as="textarea" name="domains" rows="6" spellcheck="false"
               autocapitalize="off" placeholder="ru\nexample.com" value=${editor.domains}
-              onInput=${event => edit('domains', event.currentTarget.value)}></textarea>
+              onInput=${event => edit('domains', event.currentTarget.value)} />
               <span class="field-help">A domain also matches its subdomains: <code>ru</code> covers the whole .ru zone, <code>example.com</code> covers <code>www.example.com</code>. <code>*.ru</code> and <code>.ru</code> are accepted and mean the same.</span></label>
-            <label class="span-2">IP networks (one CIDR per line)<textarea name="ipRanges" rows="3" spellcheck="false"
+            <label class="span-2">IP networks (one CIDR per line)<${Input} as="textarea" name="ipRanges" rows="3" spellcheck="false"
               autocapitalize="off" placeholder="198.51.100.0/24" value=${editor.ipRanges}
-              onInput=${event => edit('ipRanges', event.currentTarget.value)}></textarea></label>
+              onInput=${event => edit('ipRanges', event.currentTarget.value)} /></label>
             <label class="span-2">GeoSite / GeoIP categories (optional, one per line)
-              <textarea name="geoUrls" rows="3" spellcheck="false" autocapitalize="off"
+              <${Input} as="textarea" name="geoUrls" rows="3" spellcheck="false" autocapitalize="off"
                 placeholder="geosite:youtube\ngeosite:telegram\ngeoip:telegram" value=${editor.geoUrls}
-                onInput=${event => edit('geoUrls', event.currentTarget.value)}></textarea>
+                onInput=${event => edit('geoUrls', event.currentTarget.value)} />
               <span class="field-help">Write <code>geosite:&lt;name&gt;</code> for domains or <code>geoip:&lt;name&gt;</code> for IP networks, using categories from <a href="https://github.com/MetaCubeX/meta-rules-dat/tree/sing/geo" target="_blank" rel="noopener noreferrer">MetaCubeX/meta-rules-dat</a>. A GitHub link to a sing-box source .json works too. Up to 8; downloaded on save and refreshed daily.</span></label>
-            <label class="span-2">Import GeoSite / GeoIP file<input name="geoFiles" type="file"
+            <label class="span-2">Import GeoSite / GeoIP file<${Input} name="geoFiles" type="file"
               accept=".json,application/json" multiple disabled=${importing || busy}
               onChange=${event => this.importFiles(event)} />
               <span class="field-help" role="status">${importStatus}</span>
               <span class="field-help">sing-box source rule sets. Domain suffixes and CIDRs are added to the fields above; other selectors are skipped.</span></label>
           </div></div>
-          <div class="modal-footer"><button type="button" class="btn btn-secondary" disabled=${busy}
-            onClick=${() => this.modal.current?.close()}>Cancel</button>
-            <button type="submit" class="btn" disabled=${busy || importing}>${busy ? 'Saving…' : 'Save policy'}</button></div>
-        </form>`}
+          <div class="modal-footer"><${Button} variant="secondary" disabled=${busy}
+            onClick=${() => this.modal.current?.close()}>Cancel<//>
+            <${Button} type="submit" busy=${busy} disabled=${busy || importing}>Save policy<//></div>
+        <//>`}
       <//>
     </div>`;
   }

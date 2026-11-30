@@ -9,6 +9,7 @@
 import {Component, Fragment, createRef} from './vendor/preact.mjs';
 import {FALLBACK_CLOCK, PreactElement, TimeToggle, html} from './ui.mjs';
 import {Modal} from './modal.mjs';
+import {Button} from './components.mjs';
 
 const periods = [['24 hours', 'day'], ['7 days', 'week'], ['30 days', 'month']];
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -129,16 +130,16 @@ class TrafficHistory extends Component {
     const device = devices.find(item => item.device_id === selected);
     const subject = device ? username + ' · ' + device.name : username;
     const days = groupByLocalDay(buckets || [], range).reverse();
-    const empty = error ? html`<span>${error}</span> <button type="button" class="btn btn-secondary btn-sm"
-        onClick=${() => this.load()}>Retry</button>`
+    const empty = error ? html`<span>${error}</span> <${Button} variant="secondary" size="sm"
+        onClick=${() => this.load()}>Retry<//>`
       : loading ? 'Loading…' : days.some(day => day.down || day.up) ? '' : 'No traffic in this period';
-    const segment = (active, label, onClick, key) => html`<button key=${key} type="button"
-      class=${'btn btn-sm' + (active ? '' : ' btn-secondary')} aria-pressed=${String(active)} onClick=${onClick}>${label}</button>`;
+    const segment = (active, label, onClick, key) => html`<${Button} key=${key} size="sm"
+      variant=${active ? 'primary' : 'secondary'} aria-pressed=${String(active)} onClick=${onClick}>${label}<//>`;
     return html`<section class="traffic-history">
       <div class="traffic-history-header">
         <div><h3 id="trafficHistoryTitle">Daily traffic · ${subject}</h3>
           <div class="traffic-history-meta">${device ? 'This device' : 'All devices and the legacy credential'} · calendar days in ${timeZone}</div></div>
-        <button type="button" class="btn btn-secondary btn-sm" autofocus onClick=${close}>Close</button>
+        <${Button} variant="secondary" size="sm" autofocus onClick=${close}>Close<//>
       </div>
       ${devices.length > 0 && html`<div class="traffic-history-tools traffic-history-devices" role="group" aria-label="Device">
         ${[{device_id: '', name: 'All devices'}, ...devices].map(item => segment(selected === item.device_id, item.name,
@@ -235,8 +236,8 @@ class TrafficView extends Component {
     return html`<section class="card">
         <div class="card-header">
           <div><h2>Traffic</h2><p class="card-subtitle">Per-user transfer totals and last activity. Refreshes every 30 seconds.</p></div>
-          <button class="btn btn-secondary" type="button" disabled=${loading} aria-busy=${String(loading)}
-            onClick=${() => this.refresh()}>Refresh</button>
+          <${Button} variant="secondary" busy=${loading}
+            onClick=${() => this.refresh()}>Refresh<//>
         </div>
         <div class="muted traffic-updated" aria-live="polite">${status}</div>
         <div class="table-scroll"><table class="traffic-table">

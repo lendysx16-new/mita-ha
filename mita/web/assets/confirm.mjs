@@ -2,6 +2,7 @@
 import {Component, createRef} from './vendor/preact.mjs';
 import {PreactElement, html} from './ui.mjs';
 import {Modal} from './modal.mjs';
+import {Button} from './components.mjs';
 
 class ConfirmView extends Component {
   state = {title: '', description: '', action: 'Confirm'};
@@ -33,8 +34,8 @@ class ConfirmView extends Component {
         <h2 id="confirmTitle">${title || 'Are you sure?'}</h2>
         <p id="confirmText" class="muted">${description}</p>
         <div class="dialog-actions">
-          <button type="button" class="btn btn-secondary" autofocus onClick=${() => this.close('cancel')}>Cancel</button>
-          <button type="button" class="btn btn-danger" onClick=${() => this.close('ok')}>${action}</button>
+          <${Button} variant="secondary" autofocus onClick=${() => this.close('cancel')}>Cancel<//>
+          <${Button} variant="danger" onClick=${() => this.close('ok')}>${action}<//>
         </div>
       </div>
     <//>`;

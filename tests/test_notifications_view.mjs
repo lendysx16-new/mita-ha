@@ -32,20 +32,32 @@ async function mount(overrides = {}) {
   await tick();
   return {view, calls, toasts};
 }
-const cards = view => view.querySelectorAll('form');
+const cards = view => view.querySelectorAll('section.card');
 const button = (form, text) => form.querySelectorAll('button').find(b => b.textContent === text);
+const edit = async (view, index) => {
+  fire(button(cards(view)[index], 'Edit settings'), 'click');
+  await tick();
+  const modal = view.querySelectorAll('dialog')[index];
+  assert.equal(modal.open, true);
+  return modal.querySelector('form');
+};
 
 test('loads once and fills both channels without showing stored secrets', async () => {
   const {view, calls} = await mount();
   await view.load();
   assert.deepEqual(calls, [['telegramSettings'], ['smtpSettings']]);
-  const [telegram, smtp] = cards(view);
+  assert.equal(view.querySelector('form'), null, 'notification settings are read-only outside modals');
+  assert.match(view.textContent, /2 chats · via gone/);
+  const telegram = await edit(view, 0);
   assert.equal(telegram.querySelector('[name="token"]').value, '');
   assert.match(telegram.textContent, /Token saved/);
   assert.equal(telegram.querySelector('[name="chat_ids"]').value, '-100123\n@alerts');
   const via = telegram.querySelector('select');
   assert.deepEqual(via.querySelectorAll('option').map(o => o.value), ['', 'nl', 'gone']);
   assert.equal(via.value, 'gone');
+  fire(button(telegram, 'Cancel'), 'click');
+  await tick();
+  const smtp = await edit(view, 1);
   assert.equal(smtp.querySelector('[name="password"]').value, '');
   assert.equal(smtp.querySelector('[name="port"]').value, '587');
   assert.match(smtp.textContent, /Password saved/);
@@ -53,44 +65,48 @@ test('loads once and fills both channels without showing stored secrets', async 
 
 test('saving Telegram omits a blank token; testing uses the saved settings', async () => {
   const {view, calls, toasts} = await mount();
-  const telegram = cards(view)[0];
+  const telegram = await edit(view, 0);
   fire(telegram.querySelector('select'), 'change', {value: 'nl'});
   await tick();
-  assert.equal(button(telegram, 'Send test to saved chats').disabled, true, 'save first');
+  assert.equal(button(cards(view)[0], 'Send test to saved chats').disabled, true, 'save first');
   fire(telegram, 'submit', {preventDefault() {}});
   await tick();
   await tick();
   assert.deepEqual(calls[2], ['saveTelegram', {enabled: true, chat_ids: ['-100123', '@alerts'], outbound: 'nl'}]);
   assert.deepEqual(toasts.at(-1), ['Telegram settings saved', 'success']);
+  assert.equal(view.querySelectorAll('dialog')[0].open, false);
   fire(button(cards(view)[0], 'Send test to saved chats'), 'click');
   await tick();
   assert.deepEqual(calls[3], ['testTelegram']);
-  fire(cards(view)[0].querySelector('[name="token"]'), 'input', {value: ' 123:abc '});
+  const second = await edit(view, 0);
+  fire(second.querySelector('[name="token"]'), 'input', {value: ' 123:abc '});
   await tick();
-  fire(cards(view)[0], 'submit', {preventDefault() {}});
+  fire(second, 'submit', {preventDefault() {}});
   await tick();
   assert.equal(calls[4][1].bot_token, '123:abc');
 });
 
 test('Telegram splits multiple chat IDs, trims them and removes duplicates', async () => {
   const {view, calls} = await mount();
-  fire(cards(view)[0].querySelector('[name="chat_ids"]'), 'input', {value: '  -100123\n@alerts, -100123\n 12345 '});
+  const telegram = await edit(view, 0);
+  fire(telegram.querySelector('[name="chat_ids"]'), 'input', {value: '  -100123\n@alerts, -100123\n 12345 '});
   await tick();
-  fire(cards(view)[0], 'submit', {preventDefault() {}});
+  fire(telegram, 'submit', {preventDefault() {}});
   await tick();
   assert.deepEqual(calls[2][1].chat_ids, ['-100123', '@alerts', '12345']);
 });
 
 test('saving SMTP keeps the stored password unless a new one is typed', async () => {
   const {view, calls} = await mount();
-  const smtp = cards(view)[1];
+  const smtp = await edit(view, 1);
   fire(smtp, 'submit', {preventDefault() {}});
   await tick();
   const {has_password: _, ...expected} = SMTP;
   assert.deepEqual(calls[2], ['saveSmtp', expected]);
-  fire(cards(view)[1].querySelector('[name="password"]'), 'input', {value: 'n3w'});
+  const second = await edit(view, 1);
+  fire(second.querySelector('[name="password"]'), 'input', {value: 'n3w'});
   await tick();
-  fire(cards(view)[1], 'submit', {preventDefault() {}});
+  fire(second, 'submit', {preventDefault() {}});
   await tick();
   assert.equal(calls[3][1].password, 'n3w');
   fire(button(cards(view)[1], 'Send test email'), 'click');
@@ -112,4 +128,18 @@ test('load errors offer a retry; delivery errors are reported', async () => {
   fire(button(cards(failing.view)[0], 'Send test to saved chats'), 'click');
   await tick();
   assert.deepEqual(failing.toasts.at(-1), ['Telegram rejected the message', 'error']);
+});
+
+test('Cancel dismisses channel editor without saving secrets or drafts', async () => {
+  const {view, calls} = await mount();
+  const telegram = await edit(view, 0);
+  fire(telegram.querySelector('[name="token"]'), 'input', {value: 'UNSAVED-TOKEN'});
+  await tick();
+  fire(button(telegram, 'Cancel'), 'click');
+  await tick();
+  assert.equal(view.querySelectorAll('dialog')[0].open, false);
+  assert.equal(calls.some(call => call[0] === 'saveTelegram'), false);
+  const reopened = await edit(view, 0);
+  assert.equal(reopened.querySelector('[name="token"]').value, '');
+  assert.doesNotMatch(cards(view)[0].textContent, /UNSAVED-TOKEN/);
 });
