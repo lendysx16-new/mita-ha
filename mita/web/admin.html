@@ -121,6 +121,7 @@ mita-router-view { display: block; }
 .card-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px; padding: 14px 22px; border-top: 1px solid var(--border); background: color-mix(in srgb, var(--muted) 35%, var(--card)); }
 .card-actions .field-help { margin-right: auto; }
 .settings-stack { max-width: 880px; }
+#outboundsTab.settings-stack, #routingTab.settings-stack { max-width: none; }
 
 /* ---------- Forms ---------- */
 .form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
@@ -312,6 +313,16 @@ dialog form.modal-form, dialog form.user-modal-form { display: block; padding: 0
 .outbound-modal details .form-grid { margin-top: 14px; }
 .outbound-modal textarea { resize: vertical; font: 12px/1.5 var(--mono); }
 .outbound-cell { gap: 12px; max-width: 100%; }
+.outbound-table { table-layout: fixed; }
+.outbound-table th:nth-child(1) { width: 28%; }
+.outbound-table th:nth-child(2) { width: 10%; }
+.outbound-table th:nth-child(3) { width: 18%; }
+.outbound-table th:nth-child(4) { width: 14%; }
+.outbound-table th:nth-child(5) { width: 10%; }
+.outbound-table th:nth-child(6) { width: 20%; }
+.outbound-table td { min-width: 0; overflow-wrap: anywhere; }
+.routing-table.outbound-table td:first-child, .routing-table.outbound-table .row-actions { white-space: normal; }
+.outbound-table td code { max-width: 100%; }
 .outbound-table .device-meta { display: block; font-size: 11px; font-weight: 450; }
 @media (max-width: 700px) {
   .modal-header, .modal-footer, .outbound-modal .modal-content, .routing-modal .modal-content,

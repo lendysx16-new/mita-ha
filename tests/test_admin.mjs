@@ -29,6 +29,13 @@ test('overview is a compact directory, while account actions are on user detail'
   assert.match(html, /@media \(max-width: 700px\)[\s\S]*?\.user-table tr \{ display: grid/);
 });
 
+test('Outbounds and Routing use available desktop width without clipping table actions', () => {
+  assert.match(html, /#outboundsTab\.settings-stack, #routingTab\.settings-stack \{ max-width: none; \}/);
+  assert.match(html, /\.outbound-table \{ table-layout: fixed; \}/);
+  assert.match(html, /\.routing-table\.outbound-table td:first-child, \.routing-table\.outbound-table \.row-actions \{ white-space: normal; \}/);
+  assert.match(html, /\.outbound-table td code \{ max-width: 100%; \}/);
+});
+
 function setup(overrides = {}) {
   const values = new Map();
   function element(key) {
