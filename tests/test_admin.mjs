@@ -38,8 +38,9 @@ test('Outbounds and Routing use available desktop width without clipping table a
 
 test('Routing policy names wrap instead of being truncated in a narrow column', () => {
   assert.match(html, /\.routing-table:not\(\.outbound-table\) \{ table-layout: fixed; \}/);
-  assert.match(html, /\.routing-table:not\(\.outbound-table\) th:nth-child\(2\) \{ width: 25%; \}/);
-  assert.match(html, /\.routing-table:not\(\.outbound-table\) \.user-cell-name \{ white-space: normal; overflow: visible; overflow-wrap: anywhere; \}/);
+  assert.match(html, /\.routing-table:not\(\.outbound-table\) th:nth-child\(4\) \{ width: 22%; \}/);
+  assert.match(html, /\.routing-table:not\(\.outbound-table\) \.user-cell-name \{[^}]*-webkit-line-clamp: 2;/);
+  assert.match(html, /\.routing-table:not\(\.outbound-table\) \.target-badge \{[^}]*white-space: normal;/);
 });
 
 function setup(overrides = {}) {
@@ -366,14 +367,12 @@ test('outbounds and routing policies receive state and mutations through their P
              geoUrls: ['https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/youtube.json', 'https://raw.githubusercontent.com/o/r/main/g.json']},
       {domainNames: ['ads.example'], ipRanges: [], action: 'REJECT', proxyNames: []}],
   };
-  state.users[0].proxy_outbound = 'nl';
   await ctx.load();
   assert.equal(element('#sidebarView').outboundEnabled, true);
   assert.match(element('#singBoxStatus').textContent, /Routing is off|routes all traffic/);
   const outbounds = element('#outboundsView');
   assert.equal(outbounds.outbounds.length, 2);
   assert.equal(outbounds.outbounds[0].name, 'nl');
-  assert.equal(outbounds.users[0].proxy_outbound, 'nl');
   assert.equal(outbounds.rules.length, 2);
   assert.equal(outbounds.available, true);
   const routing = element('#routingView');

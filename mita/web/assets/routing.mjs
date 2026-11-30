@@ -198,7 +198,7 @@ class RoutingView extends Component {
       ...outbounds.map(name => ({value: name, label: name}))];
     const geo = {geosite: '', geoip: '', ...geoSources, ...geoDraft};
     const restartText = restartPending
-      ? 'Mita needs a restart to pick up new or removed outbounds (for per-account outbounds). Active connections drop for a few seconds.'
+      ? 'Mita needs a restart to enable or disable routing through awgm-box. Active connections drop for a few seconds.'
       : 'Mita is up to date. Policy changes apply instantly through awgm-box.';
     const edit = (field, value) => this.patchEditor({[field]: value});
     return html`<div class="settings-stack">

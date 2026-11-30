@@ -415,11 +415,12 @@ dialog form.modal-form, dialog form.user-modal-form { display: block; padding: 0
 .routing-table .row-actions .btn + .btn { margin-left: 4px; }
 .routing-table:not(.outbound-table) { table-layout: fixed; }
 .routing-table:not(.outbound-table) th:nth-child(1) { width: 4%; }
-.routing-table:not(.outbound-table) th:nth-child(2) { width: 25%; }
-.routing-table:not(.outbound-table) th:nth-child(3) { width: 32%; }
-.routing-table:not(.outbound-table) th:nth-child(4) { width: 15%; }
+.routing-table:not(.outbound-table) th:nth-child(2) { width: 24%; }
+.routing-table:not(.outbound-table) th:nth-child(3) { width: 26%; }
+.routing-table:not(.outbound-table) th:nth-child(4) { width: 22%; }
 .routing-table:not(.outbound-table) th:nth-child(5) { width: 24%; }
-.routing-table:not(.outbound-table) .user-cell-name { white-space: normal; overflow: visible; overflow-wrap: anywhere; }
+.routing-table:not(.outbound-table) .user-cell-name { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow: hidden; overflow-wrap: anywhere; }
+.routing-table:not(.outbound-table) .target-badge { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; max-width: 100%; white-space: normal; overflow: hidden; overflow-wrap: anywhere; line-height: 1.4; }
 .routing-table:not(.outbound-table) .row-actions { white-space: normal; }
 .list-preview { display: block; max-width: 360px; margin-top: 2px; color: var(--muted-foreground); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .target-badge { font-family: var(--mono); font-weight: 560; }
@@ -618,8 +619,7 @@ function toggleTime(button) {
 }
 
 /* ---------- State & routing ---------- */
-const state = {users: [], settings: {}, tab: 'usersTab', user: null, returnTab: 'usersTab',
-  proxy_outbounds: [], pending_proxy_outbounds: []};
+const state = {users: [], settings: {}, tab: 'usersTab', user: null, returnTab: 'usersTab'};
 const VIEWS = {
   usersTab: {title: 'Users', description: 'Manage access, credentials and subscriptions.'},
   userDetailTab: {title: 'User details', description: 'Subscription link, devices and access for this account.'},
@@ -759,8 +759,6 @@ async function load() {
   state.users = data.users || [];
   state.settings = data.settings || {};
   state.outbound_enabled = data.outbound_enabled === true;
-  state.proxy_outbounds = data.proxy_outbounds || [];
-  state.pending_proxy_outbounds = data.pending_proxy_outbounds || [];
   state.sing_box_available = data.sing_box_available === true;
   state.sing_box_running = data.sing_box_running === true;
   state.outbound_health = data.outbound_health || {};
@@ -903,7 +901,6 @@ function renderOutbounds() {
   view.outbounds = savedOutbounds();
   view.health = state.outbound_health || {};
   view.rules = currentEgress().rules;
-  view.users = state.users;
   view.available = !!state.sing_box_available;
   view.services = {
     clock: {parseTime, displayTime, displayRelativeTime}, toast, confirm: confirmAction,
@@ -948,7 +945,7 @@ function renderSingBoxStatus() {
 
 function renderRestartBars() {
   const text = state.restart_pending
-    ? 'Mita needs a restart to pick up new or removed outbounds (for per-account outbounds). Active connections drop for a few seconds.'
+    ? 'Mita needs a restart to enable or disable routing through awgm-box. Active connections drop for a few seconds.'
     : 'Mita is up to date. Policy changes apply instantly through awgm-box.';
   const bar = $('#restartBarOutbounds');
   bar.dataset.state = state.restart_pending ? 'warn' : 'ok';

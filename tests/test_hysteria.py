@@ -44,7 +44,7 @@ class HysteriaTests(unittest.TestCase):
 
         app.write_json(app.USERS_PATH, [{
             "username": "alice", "password": "secret:with:colon", "token": "x" * 32,
-            "legacy_enabled": True, "allow_private_ip": False, "proxy_outbound": "",
+            "legacy_enabled": True, "allow_private_ip": False,
             "devices": [{"id": "a" * 16, "mita_username": "dev_abc", "password": "secret-dev",
                          "hwid": "myphone123456", "model": "Phone"}],
         }])
@@ -119,7 +119,6 @@ class HysteriaTests(unittest.TestCase):
     def test_acl_uses_same_router_and_private_ip_permissions(self):
         users = app.get_users()
         settings = app.get_settings()
-        users[0]["proxy_outbound"] = "nl"
         users[0]["allow_private_ip"] = True
         settings["outbounds"] = [{"name": "nl", "port": 1081, "password": "socks-secret",
                                   "outbound": {"type": "socks", "server": "provider.example", "server_port": 1080}}]
@@ -127,10 +126,8 @@ class HysteriaTests(unittest.TestCase):
         config = app.hysteria2_config(settings, users)
         self.assertEqual(config["listen"], ":443")
         self.assertEqual(config["outbounds"][0]["socks5"]["addr"], "127.0.0.1:1180")
-        self.assertEqual(config["outbounds"][1]["socks5"]["addr"], "127.0.0.1:2081")
-        self.assertEqual(config["acl"]["rules"][-2]["outbound"], "via-0")
-        self.assertIn('"dev_abc"', config["acl"]["rules"][-2]["match"])
-        self.assertIn('"alice"', config["acl"]["rules"][-2]["match"])
+        self.assertEqual(len(config["outbounds"]), 1)
+        self.assertEqual(len(config["acl"]["rules"]), 3)
         self.assertIn('auth.id in [', config["acl"]["rules"][1]["match"])
         self.assertIn('cidr("127.0.0.0/8")', config["acl"]["rules"][0]["match"])
         self.assertIn('cidr("10.0.0.0/8")', config["acl"]["rules"][1]["match"])

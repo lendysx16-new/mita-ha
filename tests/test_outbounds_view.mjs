@@ -29,7 +29,6 @@ async function mount(options = {}) {
   view.outbounds = options.outbounds ?? [saved];
   view.health = options.health ?? {[saved.name]: health};
   view.rules = options.rules ?? [{action: 'PROXY', proxyNames: [saved.name]}];
-  view.users = options.users ?? [{username: 'alice', proxy_outbound: saved.name}];
   view.available = options.available ?? true;
   document.body.appendChild(view);
   await tick();
@@ -40,14 +39,13 @@ const button = (root, name) => root.querySelectorAll('button').find(item => item
 
 test('Tabler-style outbound cells render health and usage without leaking credentials', async () => {
   const {view} = await mount();
-  assert.equal(outboundUsage(saved.name, [{action: 'PROXY', proxyNames: [saved.name]}],
-    [{proxy_outbound: saved.name}]).policies, 1);
+  assert.equal(outboundUsage(saved.name, [{action: 'PROXY', proxyNames: [saved.name]}]).policies, 1);
   assert.equal(protocolLabel({type: 'vless', tls: {reality: {enabled: true}}}), 'VLESS REALITY');
   assert.equal(outboundEndpoint({type: 'awg', peers: [{address: 'vpn.example', port: 443}]}), 'vpn.example:443');
   assert.match(view.innerHTML, /<table class="routing-table outbound-table">/);
   assert.match(view.innerHTML, /avatar-tone-/);
   assert.match(view.innerHTML, /nl\.example:443/);
-  assert.match(view.innerHTML, /1 policy · 1 account/);
+  assert.match(view.innerHTML, /1 policy/);
   assert.match(view.innerHTML, /OK · 21 ms/);
   assert.doesNotMatch(view.innerHTML, /secret/);
   assert.equal(button(view, 'Delete').disabled, true);
