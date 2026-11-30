@@ -19,6 +19,9 @@ test('overview is a compact directory, while account actions are on user detail'
   assert.match(html, /<div id="trafficTab"[^>]*>\s*<mita-traffic id="trafficView"><\/mita-traffic>/);
   assert.match(deviceDirectory, /<mita-devices id="devicesView"><\/mita-devices>/);
   assert.match(html, /<mita-routing id="routingView"><\/mita-routing>/);
+  assert.match(html, /<mita-sidebar class="sidebar" id="sidebarView"><\/mita-sidebar>/);
+  assert.match(html, /<mita-topbar class="topbar" id="topbarView" role="banner"><\/mita-topbar>/);
+  assert.match(html, /<mita-overview id="overviewView"><\/mita-overview>/);
   assert.match(settings, /<mita-settings id="settingsView"><\/mita-settings>/);
   assert.match(html, /<div id="notificationsTab"[^>]*>\s*<mita-notifications id="notificationsView"><\/mita-notifications>/);
   assert.match(html, /@media \(max-width: 700px\)[\s\S]*?\.user-table tr \{ display: grid/);
@@ -42,10 +45,6 @@ function setup(overrides = {}) {
   }
   const panels = ['usersTab','userDetailTab','devicesTab','trafficTab','notificationsTab','confTab']
     .map((id, index) => ({ id, classList: { active: index === 0, toggle(name, value) { if(name === 'active') this.active=value; } } }));
-  const tabs = ['usersTab','devicesTab','trafficTab','notificationsTab','confTab'].map(tab=>({
-    dataset: {tab}, classList: { active: false, toggle(name,value) { if(name==='active')this.active=value; } },
-    setAttribute() {},
-  }));
   const state = { outbound_enabled: overrides.outboundEnabled, users: [{
     username: 'alice', allow_private_ip: false, allow_loopback_ip: false,
     legacy_enabled: true, device_limit: 2, subscription_url: 'https://vpn.example/sub/SECRET_TOKEN',
@@ -64,7 +63,6 @@ function setup(overrides = {}) {
       return element(selector);
     },
     querySelectorAll(selector) {
-      if (selector === '[data-tab]' || selector === '.tab') return tabs;
       if (selector === '.tab-panel') return panels;
       return [];
     },
@@ -85,7 +83,7 @@ function setup(overrides = {}) {
   element('#notificationsView').load = async () => {};
   element('#trafficView').refresh = async () => { ctx.trafficRefreshes = (ctx.trafficRefreshes || 0) + 1; };
   vm.runInContext(script, ctx, {filename:'admin.html'});
-  return { ctx, element, panels, tabs, state };
+  return { ctx, element, panels, state };
 }
 
 test('Notifications loads when opened and its services hit the notification endpoints', async () => {
@@ -120,7 +118,7 @@ test('Notifications loads when opened and its services hit the notification endp
   assert.ok(requests.filter(([, method]) => method !== 'GET').every(([, , type]) => type === 'application/json'));
 });
 test('user directory hides tokens; profile and device table link to owner', async () => {
-  const {ctx,element,panels,tabs} = setup();
+  const {ctx,element,panels} = setup();
   await ctx.load();
   assert.deepEqual(element('#usersView').users.map(u => u.username), ['alice']);
   assert.equal(element('#usersView').error, '');
@@ -129,8 +127,8 @@ test('user directory hides tokens; profile and device table link to owner', asyn
 
   ctx.openUser('alice');
   assert.equal(panels.find(p=>p.id==='userDetailTab').classList.active, true);
-  assert.equal(tabs.find(t=>t.dataset.tab==='usersTab').classList.active, true);
-  assert.equal(element('.stat-grid').hidden, true);
+  assert.equal(element('#sidebarView').activeTab, 'userDetailTab');
+  assert.equal(element('#overviewView').activeTab, 'userDetailTab');
   const view = element('#userDetailView');
   assert.equal(view.user.username, 'alice');
   assert.equal(view.canDelete, false, 'the last remaining user cannot be deleted');
@@ -138,7 +136,7 @@ test('user directory hides tokens; profile and device table link to owner', asyn
   assert.equal(ctx.copied, 'https://vpn.example/sub/SECRET_TOKEN');
   element('#backToUsers').onclick();
   assert.equal(panels.find(p=>p.id==='usersTab').classList.active, true);
-  assert.equal(element('.stat-grid').hidden, false);
+  assert.equal(element('#overviewView').activeTab, 'usersTab');
 });
 
 test('Users view gets services that create a user and reload; device directory opens owner', async () => {
@@ -173,6 +171,20 @@ test('device directory receives clock and users from the admin state', async () 
   assert.equal(view.services.clock.displayTime(''), '—');
 });
 
+test('Preact shell receives user counts and navigation keeps deep-linkable tab state', async () => {
+  const {ctx, element, state} = setup();
+  await ctx.load();
+  assert.equal(element('#sidebarView').activeTab, 'usersTab');
+  assert.equal(element('#sidebarView').outboundEnabled, false);
+  assert.equal(element('#overviewView').users, state.users);
+  assert.equal(element('#overviewView').description, 'Manage access, credentials and subscriptions.');
+  assert.equal(element('#topbarView').title, 'Users');
+  element('#sidebarView').listeners.navigate({detail: {tab: 'devicesTab'}});
+  assert.equal(ctx.location.hash, '#/devices');
+  assert.equal(element('#sidebarView').activeTab, 'devicesTab');
+  assert.equal(element('#overviewView').activeTab, 'devicesTab');
+});
+
 test('routing writes a deep-linkable hash and restores it', async () => {
   const {ctx,element,panels} = setup();
   await ctx.load();
@@ -191,7 +203,8 @@ test('routing writes a deep-linkable hash and restores it', async () => {
   ctx.location.hash = '#/settings';
   ctx.applyRoute();
   assert.equal(panels.find(p=>p.id==='confTab').classList.active, true);
-  assert.equal(element('#pageTitle').textContent, 'Settings');
+  assert.equal(element('#overviewView').title, 'Settings');
+  assert.equal(element('#topbarView').title, 'Settings');
 });
 
 test('user detail gets the outbound state it renders', async () => {
@@ -214,7 +227,7 @@ test('user detail gets the outbound state it renders', async () => {
   await ctx.load();
   assert.deepEqual([...view.pendingProxyOutbounds], []);
   assert.equal(view.user, null, 'the detail view is cleared');
-  assert.equal(element('#pageTitle').textContent, 'Users', 'a deleted user returns to the directory');
+  assert.equal(element('#overviewView').title, 'Users', 'a deleted user returns to the directory');
 });
 test('device directory receives refreshed data without re-creating the view', async () => {
   const {ctx,element} = setup({extraUsers: [{
@@ -335,8 +348,7 @@ test('outbounds and routing policies receive state and mutations through their P
   };
   state.users[0].proxy_outbound = 'nl';
   await ctx.load();
-  assert.equal(element('.tab[data-tab="outboundsTab"]').hidden, false);
-  assert.equal(element('.tab[data-tab="routingTab"]').hidden, false);
+  assert.equal(element('#sidebarView').outboundEnabled, true);
   assert.match(element('#singBoxStatus').textContent, /Routing is off|routes all traffic/);
   const outbounds = element('#outboundsView');
   assert.equal(outbounds.outbounds.length, 2);

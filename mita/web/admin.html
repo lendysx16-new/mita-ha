@@ -92,6 +92,7 @@ code { font: 11px/1.5 var(--mono); overflow-wrap: anywhere; }
 .status-dot { width: 7px; height: 7px; flex-shrink: 0; border-radius: 50%; background: var(--success); }
 .sidebar-footer .muted { display: block; margin-top: 5px; }
 .workspace { flex: 1; min-width: 0; }
+mita-overview { display: block; }
 .topbar { height: 62px; border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center; padding: 0 clamp(18px, 4vw, 40px); background: var(--card); }
 .crumb { color: var(--muted-foreground); font-size: 12px; }
 .crumb strong { font-weight: 550; color: var(--foreground); }
@@ -417,29 +418,11 @@ dialog form.outbound-modal-form { display: block; padding: 0; }
 </head>
 <body>
 <div class="app-shell">
-  <aside class="sidebar">
-    <div class="brand"><span class="brand-mark">M</span><div>Mita<small>Server management</small></div></div>
-    <p class="nav-label">Workspace</p>
-    <nav class="tabs" aria-label="Sections">
-      <a class="tab active" href="#/users" data-tab="usersTab" aria-current="page"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg>Users</a>
-      <a class="tab" href="#/devices" data-tab="devicesTab"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8m-4-4v4"/></svg>Devices</a>
-      <a class="tab" href="#/traffic" data-tab="trafficTab"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3v18h18"/><path d="m7 16 4-5 4 3 5-7"/></svg>Traffic</a>
-      <a class="tab" href="#/outbounds" data-tab="outboundsTab" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="6" rx="1.5"/><rect x="3" y="14" width="18" height="6" rx="1.5"/><path d="M7 7h.01M7 17h.01"/></svg>Outbounds</a>
-      <a class="tab" href="#/routing" data-tab="routingTab" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="6" r="2"/><circle cx="6" cy="18" r="2"/><circle cx="18" cy="12" r="2"/><path d="M8 6h3a3 3 0 0 1 3 3v0a3 3 0 0 0 3 3M8 18h3a3 3 0 0 0 3-3v0a3 3 0 0 1 3-3"/></svg>Routing</a>
-      <a class="tab" href="#/notifications" data-tab="notificationsTab"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9m-8 12a2 2 0 0 0 4 0"/></svg>Notifications</a>
-      <a class="tab" href="#/settings" data-tab="confTab"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="2" fill="var(--card)"/><circle cx="15" cy="17" r="2" fill="var(--card)"/></svg>Settings</a>
-    </nav>
-    <div class="sidebar-footer"><div class="connection"><span class="status-dot"></span>Local admin panel</div><small class="muted">Signed in as admin</small></div>
-  </aside>
+  <mita-sidebar class="sidebar" id="sidebarView"></mita-sidebar>
   <main class="workspace">
-    <header class="topbar"><div class="crumb">Mita<span class="crumb-sep">/</span><strong id="breadcrumb">Users</strong></div><div class="topbar-right"><span class="status-dot"></span>Local admin panel</div></header>
+    <mita-topbar class="topbar" id="topbarView" role="banner"></mita-topbar>
     <div class="content">
-      <div class="page-heading"><p class="eyebrow">Server administration</p><h1 id="pageTitle">Users</h1><p class="heading-subtitle muted" id="pageDescription">Manage access, credentials and subscriptions.</p></div>
-      <div class="stat-grid" aria-label="Server overview">
-        <div class="stat-card"><div class="stat-label">Users</div><div class="stat-number" id="statUsers">—</div></div>
-        <div class="stat-card"><div class="stat-label">Registered devices</div><div class="stat-number" id="statDevices">—</div></div>
-        <div class="stat-card"><div class="stat-label">Legacy enabled</div><div class="stat-number" id="statLegacy">—</div></div>
-      </div>
+      <mita-overview id="overviewView"></mita-overview>
 
       <div id="usersTab" class="tab-panel active" aria-label="Users">
         <mita-users id="usersView"></mita-users>
@@ -654,24 +637,27 @@ const currentUser = () => state.users.find(u => u.username === state.user) || nu
 function hashFor(id) {
   return id === 'userDetailTab' && state.user ? '#/users/' + encodeURIComponent(state.user) : '#/' + VIEWS[id].slug;
 }
+function renderShell() {
+  const view = VIEWS[state.tab];
+  const title = state.tab === 'userDetailTab' ? state.user || view.title : view.title;
+  const sidebar = $('#sidebarView');
+  sidebar.activeTab = state.tab;
+  sidebar.outboundEnabled = state.outbound_enabled === true;
+  $('#topbarView').title = title;
+  const overview = $('#overviewView');
+  overview.title = title;
+  overview.description = view.description;
+  overview.activeTab = state.tab;
+  overview.users = state.users;
+}
 function setTab(id) {
   if (!VIEWS[id] || (id === 'userDetailTab' && !currentUser()) || (ROUTING_TABS.includes(id) && !state.outbound_enabled)) id = 'usersTab';
   if (id !== 'userDetailTab') state.user = null;
   state.tab = id;
-  const view = VIEWS[id];
-  const title = id === 'userDetailTab' ? state.user : view.title;
-  $('#pageTitle').textContent = title;
-  $('#pageDescription').textContent = view.description;
-  $('#breadcrumb').textContent = title;
+  const title = id === 'userDetailTab' ? state.user : VIEWS[id].title;
+  renderShell();
   document.title = 'Mita · ' + title;
-  const navId = id === 'userDetailTab' ? 'usersTab' : id;
-  $$('.tab').forEach(link => {
-    const active = link.dataset.tab === navId;
-    link.classList.toggle('active', active);
-    link.setAttribute('aria-current', active ? 'page' : 'false');
-  });
   $$('.tab-panel').forEach(panel => panel.classList.toggle('active', panel.id === id));
-  $('.stat-grid').hidden = id !== 'usersTab';
   const hash = hashFor(id);
   if (location.hash !== hash) location.hash = hash;
   if (id === 'trafficTab') loadTraffic();
@@ -734,12 +720,6 @@ function renderUsers() {
   view.error = '';
   view.users = state.users;
 }
-function renderStats() {
-  $('#statUsers').textContent = String(state.users.length);
-  $('#statDevices').textContent = String(state.users.reduce((sum, u) => sum + u.devices.length, 0));
-  $('#statLegacy').textContent = String(state.users.filter(u => u.legacy_enabled).length);
-}
-
 /* ---------- User detail ---------- */
 /** The detail view is the <mita-user-detail> custom element from assets/user-detail.mjs. */
 function renderUserDetail() {
@@ -815,7 +795,6 @@ async function load() {
   state.routing_active = data.routing_active === true;
   state.hysteria2 = data.hysteria2 || {enabled: false};
   state.sing_box_route = data.sing_box_route || null;
-  renderStats();
   renderUsers();
   renderDeviceDirectory();
   renderRouting();
@@ -826,6 +805,7 @@ async function load() {
     else state.user = null;
   }
   renderUserDetail();
+  renderShell();
 }
 
 /* ---------- Event wiring ---------- */
@@ -849,6 +829,7 @@ addEventListener('hashchange', applyRoute);
 
 $('#usersView').addEventListener('open-user', e => openUser(e.detail.username));
 $('#devicesView').addEventListener('open-user', e => openUser(e.detail.username));
+$('#sidebarView').addEventListener('navigate', e => setTab(e.detail.tab));
 $('#backToUsers').onclick = () => setTab(state.returnTab);
 
 const GEO_DESTINATION_LIMIT = 16384;
@@ -1005,7 +986,6 @@ function renderRestartBars() {
 
 function renderRouting() {
   const enabled = state.outbound_enabled === true;
-  for (const id of ROUTING_TABS) $('.tab[data-tab="' + id + '"]').hidden = !enabled;
   if (!enabled) return;
   renderRestartBars();
   renderSingBoxStatus();
@@ -1049,7 +1029,7 @@ $('#outboundsTab').addEventListener('click', onRoutingClick);
 // Each module defines a <mita-*> element; properties set before it loads are picked up on upgrade.
 for (const [module, panel] of [['users', 'usersTab'], ['user-detail', 'userDetailTab'], ['devices', 'devicesTab'],
   ['outbounds', 'outboundsTab'], ['traffic', 'trafficTab'], ['confirm', 'confirmDialog'],
-  ['routing', 'routingView'], ['notifications', 'notificationsTab'], ['settings', 'confTab']]) {
+  ['routing', 'routingView'], ['shell', 'sidebarView'], ['notifications', 'notificationsTab'], ['settings', 'confTab']]) {
   import(new URL('assets/' + module + '.mjs', BASE_URL).href)
     .catch(e => { $('#' + panel).textContent = 'Unable to load this view: ' + e.message; });
 }
