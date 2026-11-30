@@ -247,6 +247,23 @@ class AdminAPITests(unittest.TestCase):
         self.assertEqual([call.args[1] for call in telegram.call_args_list], [
             "Mita: outbound 🇳🇱 Нидерланды (nl.example:443) is down."] * 3)
 
+    def test_subscription_server_name_is_in_outage_and_recovery_alerts(self):
+        app.write_json(app.SETTINGS_PATH, {**app.get_settings(), "outbounds": [{
+            "name": "Primary", "outbound": {"type": "trojan", "server": "nl.example", "server_port": 443},
+            "subscription": {"server_name": "🇳🇱 Нидерланды — Премиум"},
+        }]})
+        send = mock.Mock()
+        channel = app.OutboundAlertChannel(send)
+        channel.configure({"enabled": True}, {"Primary": {"ok": True}})
+        channel.on_health("Primary", True)
+        channel.deliver()
+        channel.on_health("Primary", False)
+        channel.deliver()
+        self.assertEqual([call.args[1] for call in send.call_args_list], [
+            "Mita: outbound Primary → 🇳🇱 Нидерланды — Премиум (nl.example:443) is down.",
+            "Mita: outbound Primary → 🇳🇱 Нидерланды — Премиум (nl.example:443) has recovered.",
+        ])
+
     def test_outbound_health_bus_publishes_transitions_and_channels_retry_independently(self):
         bus = app.OutboundHealthEventBus()
         telegram = mock.Mock(side_effect=[OSError(), None, None])
@@ -349,11 +366,13 @@ proxy-groups:
         health = {"ok": True, "latency_ms": 21}
         status, result = self.call("POST", "/api/outbounds", {
             "name": "imported", "config": first["config"], "subscription": {
-                "url": url, "headers": "X-Test: private-header", "selector": first["selector"], "refresh": False,
+                "url": url, "headers": "X-Test: private-header", "selector": first["selector"],
+                "server_name": first["name"], "refresh": False,
             },
         })
         self.assertEqual(status, 201)
         self.assertFalse(result["outbound"]["subscription"]["refresh"])
+        self.assertEqual(result["outbound"]["subscription"]["server_name"], "first")
         previous = app.get_settings()["outbounds"][0]
         self.assertFalse(app.subscription_refresh_due(previous["subscription"], app.datetime.max))
         self.assertEqual(self.call("POST", name + "/subscription/source", {}, auth=False)[0], 401)
@@ -373,7 +392,8 @@ proxy-groups:
             self.assertEqual(app.get_settings()["outbounds"][0], previous)
         status, result = self.call("PUT", name, {
             "config": second["config"], "subscription": {
-                "stored": True, "selector": second["selector"], "refresh": False,
+                "stored": True, "selector": second["selector"],
+                "server_name": second["name"], "refresh": False,
             },
         })
         self.assertEqual(status, 200)
@@ -381,7 +401,12 @@ proxy-groups:
         current = app.get_settings()["outbounds"][0]
         self.assertEqual(current["subscription"]["url"], url)
         self.assertEqual(current["subscription"]["selector"], second["selector"])
+        self.assertEqual(current["subscription"]["server_name"], "second")
         self.assertFalse(current["subscription"]["refresh"])
+        self.assertEqual(self.call("PUT", name, {"config": second["config"], "subscription": {
+            "stored": True, "server_name": "bad\nname",
+        }})[0], 400)
+        self.assertEqual(app.get_settings()["outbounds"][0]["subscription"]["server_name"], "second")
         self.assertEqual((current["port"], current["password"]), (previous["port"], previous["password"]))
 
     def test_cyrillic_subscription_name_is_saved_and_addressable(self):
@@ -520,6 +545,9 @@ proxy-groups:
         self.assertEqual(status, 201)
         self.assertIn("subscription", result["outbound"])
         self.assertNotIn("private", json.dumps(result))
+        self.assertTrue(app.subscription_refresh_due(
+            app.get_settings()["outbounds"][0]["subscription"], app.datetime.now(app.timezone.utc)),
+            "legacy bindings without a server name should refresh to populate it")
 
         def make_due():
             settings = app.get_settings()
@@ -537,6 +565,7 @@ proxy-groups:
         restart.assert_called_once()
         saved = app.get_settings()["outbounds"][0]
         self.assertEqual(saved["outbound"]["server"], "new.example")
+        self.assertEqual(saved["subscription"]["server_name"], "selected")
         self.assertEqual(saved["port"], previous["port"])
         self.assertEqual(saved["password"], previous["password"])
 

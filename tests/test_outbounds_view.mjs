@@ -118,7 +118,35 @@ test('subscription import keeps Cyrillic names, filters groups and saves the sel
   const savedCall = calls.find(call => call[0] === 'saveOutbound');
   assert.equal(savedCall[2], '🇳🇱 Нидерланды');
   assert.deepEqual(savedCall[3].subscription, {url: 'https://provider.example/sub',
-    headers: 'User-Agent: Test', selector: 'b', refresh: true});
+    headers: 'User-Agent: Test', selector: 'b', server_name: '🇳🇱 Нидерланды', refresh: true});
+});
+
+test('subscription server name is displayed separately from the outbound alias', async () => {
+  const {view} = await mount({outbounds: [{...saved, name: 'Primary', subscription: {
+    refresh: true, server_name: '🇳🇱 Нидерланды',
+  }}]});
+  assert.match(view.textContent, /Primary/);
+  assert.match(view.textContent, /🇳🇱 Нидерланды · Trojan/);
+});
+
+test('reloading a saved subscription sends its original server name', async () => {
+  const nodes = [{name: '🇩🇪 Германия', selector: 'hash', groups: [], config: trojan}];
+  const {view, calls} = await mount({services: {
+    savedSubscription: async name => { calls.push(['savedSubscription', name]); return {
+      servers: nodes, groups: [], active_index: 0,
+    }; },
+  }});
+  view.open(saved.name);
+  await tick();
+  await tick();
+  const dialog = view.querySelector('dialog');
+  fire(button(dialog, 'Load servers'), 'click');
+  await tick();
+  await tick();
+  fire(dialog.querySelector('form'), 'submit', {preventDefault() {}});
+  await tick();
+  assert.deepEqual(calls.find(call => call[0] === 'saveOutbound')[3].subscription,
+    {stored: true, server_name: '🇩🇪 Германия', refresh: false});
 });
 
 test('reopening a saved subscription loads its source and respects disabled auto-refresh', async () => {
