@@ -13,7 +13,8 @@ import {PreactElement, html} from './ui.mjs';
 const SMTP_FIELDS = ['host', 'port', 'security', 'username', 'sender', 'recipient'];
 
 function telegramForm(saved) {
-  return {enabled: !!saved.enabled, token: '', chat_id: saved.chat_id || '', outbound: saved.outbound || ''};
+  return {enabled: !!saved.enabled, token: '', chat_ids: (saved.chat_ids || (saved.chat_id ? [saved.chat_id] : [])).join('\n'),
+    outbound: saved.outbound || ''};
 }
 
 function smtpForm(saved) {
@@ -73,9 +74,9 @@ function telegramFields(outbounds, saved) {
           onInput=${e => edit('token', e.currentTarget.value)} />
         <span class="field-help">${saved.has_bot_token ? 'Token saved. Leave this field blank to keep it.'
           : 'Create a bot with @BotFather to get its token.'}</span></label>
-      <label>Chat ID<input name="chat_id" placeholder="-1001234567890 or @channel" spellcheck="false" value=${values.chat_id}
-          onInput=${e => edit('chat_id', e.currentTarget.value)} />
-        <span class="field-help">Start the bot in a private chat or give it permission to post in the target chat.</span></label>
+      <label>Chat IDs<textarea name="chat_ids" rows="3" placeholder="-1001234567890\n@channel" spellcheck="false"
+          value=${values.chat_ids} onInput=${e => edit('chat_ids', e.currentTarget.value)}></textarea>
+        <span class="field-help">One chat ID per line. Start the bot in each private chat or grant it posting permission.</span></label>
       <label class="span-2">Connect via<select name="outbound" value=${values.outbound} onChange=${e => edit('outbound', e.currentTarget.value)}>
           ${choices.map(name => html`<option key=${name} value=${name}>${name || 'Direct'}</option>`)}
         </select>
@@ -126,7 +127,8 @@ class NotificationsView extends Component {
   }
 
   async saveTelegram(values) {
-    const body = {enabled: values.enabled, chat_id: values.chat_id.trim(), outbound: values.outbound};
+    const body = {enabled: values.enabled,
+      chat_ids: [...new Set(values.chat_ids.split(/[\n,]+/).map(id => id.trim()).filter(Boolean))], outbound: values.outbound};
     if (values.token.trim()) body.bot_token = values.token.trim();
     this.setState({telegram: await this.props.services.api.saveTelegram(body)});
   }
@@ -151,8 +153,8 @@ class NotificationsView extends Component {
       <${Channel} saved=${telegram} toForm=${telegramForm} toast=${services.toast}
         title="Telegram" subtitle="Get alerts when an outbound goes down or recovers."
         fields=${telegramFields(outbounds, telegram)} onSave=${values => this.saveTelegram(values)}
-        canTest=${telegram.has_bot_token && !!telegram.chat_id} onTest=${api.testTelegram}
-        testLabel="Send test to saved chat" saveLabel="Save Telegram settings"
+        canTest=${telegram.has_bot_token && !!(telegram.chat_ids?.length || telegram.chat_id)} onTest=${api.testTelegram}
+        testLabel="Send test to saved chats" saveLabel="Save Telegram settings"
         savedMessage="Telegram settings saved" testedMessage="Test message sent to Telegram" />
       <${Channel} saved=${smtp} toForm=${smtpForm} toast=${services.toast}
         title="Email (SMTP)" subtitle="Get alerts when an outbound goes down or recovers."

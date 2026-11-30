@@ -544,7 +544,7 @@ test('subscription groups filter concrete servers and only the chosen config is 
   options.value = '1';
   options.onchange();
   const fields = element('#outboundEditor').elements;
-  assert.equal(fields.name.value, 'server-2');
+  assert.equal(fields.name.value, '🇳🇱 Нидерланды');
   assert.equal(JSON.parse(fields.config.value).server, 'b.example');
   assert.equal(element('#outboundSubscriptionRefresh').checked, true);
   await element('#testOutboundSubscriptionServer').onclick();

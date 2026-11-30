@@ -14,6 +14,7 @@ from concurrent.futures import ThreadPoolExecutor
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
+from urllib.parse import quote
 from unittest import mock
 
 
@@ -178,19 +179,39 @@ class AdminAPITests(unittest.TestCase):
             self.assertEqual(self.call("PUT", "/api/notifications", {"enabled": True})[0], 400)
             self.assertEqual(self.call("PUT", "/api/notifications", {
                 "enabled": True, "bot_token": token, "chat_id": "-100123"
-            }), (200, {"enabled": True, "has_bot_token": True, "chat_id": "-100123", "outbound": ""}))
+            }), (200, {"enabled": True, "has_bot_token": True, "chat_ids": ["-100123"], "outbound": ""}))
             self.assertEqual(self.call("PUT", "/api/notifications", {"enabled": False})[0], 200)
             self.assertEqual(self.call("GET", "/api/notifications"), (
-                200, {"enabled": False, "has_bot_token": True, "chat_id": "-100123", "outbound": ""}
+                200, {"enabled": False, "has_bot_token": True, "chat_ids": ["-100123"], "outbound": ""}
             ))
             self.assertEqual(self.call("POST", "/api/notifications/test", {}), (200, {"sent": True}))
-            send.assert_called_once_with({"enabled": False, "bot_token": token, "chat_id": "-100123", "outbound": ""},
+            send.assert_called_once_with({"enabled": False, "bot_token": token, "chat_ids": ["-100123"], "outbound": ""},
                                          "Mita: Telegram test notification.")
             send.side_effect = OSError("Telegram delivery failed")
             self.assertEqual(self.call("POST", "/api/notifications/test", {})[0], 502)
 
+    def test_telegram_multiple_chats_and_legacy_settings(self):
+        path = Path(self.temp.name) / "notifications.json"
+        token = "123:example-token"
+        with mock.patch.object(app, "NOTIFICATIONS_PATH", path), mock.patch.dict(
+            app.os.environ, {"MITA_TELEGRAM_CHAT_ID": "-100123", "MITA_TELEGRAM_CHAT_IDS": "",
+                             "MITA_TELEGRAM_BOT_TOKEN": token}
+        ):
+            self.assertEqual(self.call("GET", "/api/notifications")[1]["chat_ids"], ["-100123"])
+            self.assertEqual(self.call("PUT", "/api/notifications", {"enabled": True,
+                             "chat_ids": ["-100123", "@alerts", "-100123"]})[1]["chat_ids"],
+                             ["-100123", "@alerts"])
+            self.assertEqual(app.notification_settings()["chat_ids"], ["-100123", "@alerts"])
+            self.assertNotIn("chat_id", app.notification_settings())
+            for invalid in (["not a chat"], [123], "-100123", ["0"]):
+                self.assertEqual(self.call("PUT", "/api/notifications", {"chat_ids": invalid})[0], 400)
+            self.assertEqual(self.call("PUT", "/api/notifications", {"chat_ids": []})[0], 400)
+            self.assertEqual(self.call("PUT", "/api/notifications", {"chat_ids": ["@alerts"]})[0], 200)
+            self.assertEqual(self.call("PUT", "/api/notifications", {"chat_id": "-100999"})[1]["chat_ids"],
+                             ["-100999"])
+
     def test_telegram_uses_selected_outbound_without_direct_fallback(self):
-        settings = {"enabled": True, "bot_token": "123:example-token", "chat_id": "-100123",
+        settings = {"enabled": True, "bot_token": "123:example-token", "chat_ids": ["-100123", "@alerts"],
                     "outbound": "nl"}
         entry = {"name": "nl", "port": 1081, "password": "local"}
         with mock.patch.object(app, "outbound_entries", return_value=[entry]) as entries, \
@@ -200,11 +221,31 @@ class AdminAPITests(unittest.TestCase):
             response.status = 200
             response.read.return_value = b'{"ok":true}'
             app.send_telegram_message(settings, "test")
-            proxy.assert_called_once_with("api.telegram.org", entry, timeout=10)
+            self.assertEqual(proxy.call_count, 2)
+            self.assertEqual([json.loads(call.args[2])["chat_id"] for call in
+                              proxy.return_value.request.call_args_list], ["-100123", "@alerts"])
             entries.return_value = []
             with self.assertRaisesRegex(OSError, "no longer exists"):
                 app.send_telegram_message(settings, "test")
             direct.assert_not_called()
+
+    def test_telegram_alerts_retry_only_failed_chats_and_name_the_server(self):
+        channel = app.OutboundAlertChannel(mock.Mock())
+        telegram = mock.Mock(side_effect=[None, OSError("blocked"), None])
+        channel.send = telegram
+        settings = {"enabled": True, "chat_ids": ["-1001", "-1002"]}
+        app.write_json(app.SETTINGS_PATH, {**app.get_settings(), "outbounds": [{
+            "name": "🇳🇱 Нидерланды", "outbound": {"type": "trojan", "server": "nl.example", "server_port": 443}
+        }]})
+        channel.configure(settings, {"🇳🇱 Нидерланды": {"ok": True}})
+        channel.on_health("🇳🇱 Нидерланды", True)
+        with self.assertRaises(OSError):
+            channel.deliver()
+        channel.deliver()
+        self.assertEqual([call.args[0]["chat_ids"] for call in telegram.call_args_list],
+                         [["-1001"], ["-1002"], ["-1002"]])
+        self.assertEqual([call.args[1] for call in telegram.call_args_list], [
+            "Mita: outbound 🇳🇱 Нидерланды (nl.example:443) is down."] * 3)
 
     def test_outbound_health_bus_publishes_transitions_and_channels_retry_independently(self):
         bus = app.OutboundHealthEventBus()
@@ -342,6 +383,22 @@ proxy-groups:
         self.assertEqual(current["subscription"]["selector"], second["selector"])
         self.assertFalse(current["subscription"]["refresh"])
         self.assertEqual((current["port"], current["password"]), (previous["port"], previous["password"]))
+
+    def test_cyrillic_subscription_name_is_saved_and_addressable(self):
+        self.routing()
+        name = "🇳🇱 Нидерланды"
+        node = app.parse_subscription_servers("trojan://secret@nl.example:443#" + quote(name))["servers"][0]
+        self.assertEqual(node["name"], name)
+        result = self.add_outbound(name, node["config"])
+        self.assertEqual(result["outbound"]["name"], name)
+        self.assertEqual(app.get_settings()["outbounds"][0]["name"], name)
+        self.assertEqual(app.managed_egress(app.get_settings())["proxies"][1]["name"], name)
+        path = "/api/outbounds/" + quote(name, safe="")
+        self.assertEqual(self.call("PUT", path, {"config": node["config"]})[0], 200)
+        self.assertEqual(self.call("POST", path + "/subscription", {})[0], 404)
+        self.assertEqual(self.call("DELETE", path)[1]["deleted"], name)
+        self.assertEqual(self.call("POST", "/api/outbounds", {
+            "name": "bad\nname", "config": node["config"]})[0], 400)
 
     def test_subscription_parser_imports_happ_and_incy_xray_profiles(self):
         vless = {
@@ -771,12 +828,12 @@ proxy-groups:
         self.assertEqual(data["outbound"]["outbound"]["obfs"], {"type": "salamander", "password": "ob"})
         status, data = self.call("POST", "/api/outbounds", {"config": self.VLESS})
         self.assertEqual((status, data["outbound"]["name"]), (201, "DE"))
-        self.assertEqual(self.call("POST", "/api/outbounds", {"config": self.HY2})[0], 400)  # "NL Hy2" has a space
+        self.assertEqual(self.call("POST", "/api/outbounds", {"config": self.HY2})[1]["outbound"]["name"], "NL Hy2")
         self.assertEqual(self.call("POST", "/api/outbounds", {"name": "nl", "config": self.VLESS})[0], 400)
         self.assertEqual(self.call("POST", "/api/outbounds", {"name": "router", "config": self.VLESS})[0], 400)
         self.assertEqual(self.call("POST", "/api/outbounds", {"name": "x", "config": "ftp://h:1"})[0], 400)
         entries = app.get_settings()["outbounds"]
-        self.assertEqual([(e["name"], e["port"]) for e in entries], [("nl", 1081), ("DE", 1082)])
+        self.assertEqual([(e["name"], e["port"]) for e in entries], [("nl", 1081), ("DE", 1082), ("NL Hy2", 1083)])
         _, state = self.call("GET", "/api/state")
         self.assertTrue(all("password" not in o for o in state["settings"]["outbounds"]))
 

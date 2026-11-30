@@ -1025,7 +1025,7 @@ def normalize_egress(value, *, destination_limit=EGRESS_RULE_DESTINATION_LIMIT, 
     for proxy in items(value, "proxies", 32):
         object_fields(proxy, {"name", "protocol", "host", "port", "socks5Authentication"}, "Proxy")
         name = proxy.get("name")
-        if not isinstance(name, str) or not USERNAME_RE.fullmatch(name) or name in names:
+        if not valid_outbound_name(name) or name in names:
             raise ValueError("proxy names must be valid and unique")
         names.add(name)
         protocol = "SOCKS5_PROXY_PROTOCOL"
@@ -2005,6 +2005,12 @@ def subscription_refresh_worker(stop_event):
 
 def outbound_entries(settings):
     return settings.get("outbounds") or []
+
+
+def valid_outbound_name(name):
+    """Provider node names are display names, not restricted account usernames."""
+    return (isinstance(name, str) and 1 <= len(name) <= 64 and name == name.strip()
+            and all(char.isprintable() for char in name))
 
 
 def allocate_outbound_port(entries):
@@ -3054,30 +3060,53 @@ def notification_settings():
     return settings
 
 
+TELEGRAM_MAX_CHATS = 32
+TELEGRAM_CHAT_ID_RE = re.compile(r"(?:-?[1-9][0-9]{0,19}|@[A-Za-z0-9_]{1,32})")
+
+
+def normalize_telegram_chat_ids(value):
+    """Accept old single-ID settings and new JSON arrays without duplicate recipients."""
+    if isinstance(value, str):
+        value = value.replace("\n", ",").split(",")
+    if not isinstance(value, list) or len(value) > TELEGRAM_MAX_CHATS:
+        raise ValueError(f"chat_ids must be an array of at most {TELEGRAM_MAX_CHATS} chat IDs")
+    ids = []
+    for item in value:
+        if not isinstance(item, str):
+            raise ValueError("Telegram chat IDs must be strings")
+        item = item.strip()
+        if item and not TELEGRAM_CHAT_ID_RE.fullmatch(item):
+            raise ValueError(f"invalid Telegram chat ID: {item[:64]}")
+        if item and item not in ids:
+            ids.append(item)
+    return ids
+
+
 def telegram_settings(settings=None):
     if settings is None:
         settings = notification_settings()
+    env_ids = os.environ.get("MITA_TELEGRAM_CHAT_IDS", "") or os.environ.get("MITA_TELEGRAM_CHAT_ID", "")
     return {
         "enabled": settings.get("enabled", os.environ.get("MITA_TELEGRAM_ENABLED", "").lower() == "true"),
         "bot_token": settings.get("bot_token", os.environ.get("MITA_TELEGRAM_BOT_TOKEN", "").strip()),
-        "chat_id": settings.get("chat_id", os.environ.get("MITA_TELEGRAM_CHAT_ID", "").strip()),
+        "chat_ids": normalize_telegram_chat_ids(settings.get("chat_ids", settings.get("chat_id", env_ids))),
         "outbound": settings.get("outbound", ""),
     }
 
 
 def public_telegram_settings(settings):
-    return {"enabled": settings["enabled"], "chat_id": settings["chat_id"], "outbound": settings["outbound"],
+    return {"enabled": settings["enabled"], "chat_ids": settings["chat_ids"], "outbound": settings["outbound"],
             "has_bot_token": bool(settings["bot_token"])}
 
 
 def validate_telegram_settings(settings, require_credentials=False):
-    token, chat_id = settings["bot_token"], settings["chat_id"]
+    token, chat_ids = settings["bot_token"], settings["chat_ids"]
     if not isinstance(token, str) or (token and not re.fullmatch(r"[0-9]{1,20}:[A-Za-z0-9_-]{1,128}", token)):
         raise ValueError("invalid Telegram bot token")
-    if not isinstance(chat_id, str) or (chat_id and not re.fullmatch(r"-?[1-9][0-9]{0,19}|@[A-Za-z0-9_]{1,32}", chat_id)):
-        raise ValueError("enter a numeric Telegram chat ID or a public channel @username")
-    if (settings["enabled"] or require_credentials) and (not token or not chat_id):
-        raise ValueError("a Telegram bot token and chat ID are required")
+    if normalize_telegram_chat_ids(chat_ids) != chat_ids:
+        raise ValueError("chat_ids must contain unique, non-empty Telegram chat IDs")
+    if (settings["enabled"] or require_credentials) and (not token or not chat_ids):
+        raise ValueError("a Telegram bot token and at least one chat ID are required")
 
 
 class OutboundHTTPSConnection(HTTPSConnection):
@@ -3101,25 +3130,27 @@ def send_telegram_message(settings, message):
         entry = next((e for e in outbound_entries(get_settings()) if e["name"] == via), None)
         if entry is None:
             raise OSError("The Telegram outbound no longer exists. Select another in Notifications.")
-        conn = OutboundHTTPSConnection("api.telegram.org", entry, timeout=10)
-    else:
-        conn = HTTPSConnection("api.telegram.org", timeout=5)
-    try:
-        conn.request("POST", f"/bot{settings['bot_token']}/sendMessage",
-                     json.dumps({"chat_id": settings["chat_id"], "text": message}),
-                     {"Content-Type": "application/json"})
-        response = conn.getresponse()
-        payload = json.loads(response.read(65536)) if response.status == 200 else None
-    except (OSError, HTTPException, ValueError):
-        # Avoid logging transport exceptions that could include the request path and token.
+    failures = []
+    for chat_id in settings["chat_ids"]:
+        conn = OutboundHTTPSConnection("api.telegram.org", entry, timeout=10) if via \
+            else HTTPSConnection("api.telegram.org", timeout=5)
+        try:
+            conn.request("POST", f"/bot{settings['bot_token']}/sendMessage",
+                         json.dumps({"chat_id": chat_id, "text": message}),
+                         {"Content-Type": "application/json"})
+            response = conn.getresponse()
+            payload = json.loads(response.read(65536)) if response.status == 200 else None
+            if response.status != 200 or not isinstance(payload, dict) or payload.get("ok") is not True:
+                failures.append(chat_id)
+        except (OSError, HTTPException, ValueError):
+            # Avoid logging transport exceptions that could include the request path and token.
+            failures.append(chat_id)
+        finally:
+            conn.close()
+    if failures:
         route = f"via outbound {via}" if via else "via the direct connection"
-        raise OSError(f"Telegram delivery failed {route}. Check connectivity to api.telegram.org.") from None
-    finally:
-        conn.close()
-    if response.status != 200:
-        raise OSError(f"Telegram rejected the message (HTTP {response.status}). Check the bot token, chat ID and bot permissions.")
-    if not isinstance(payload, dict) or payload.get("ok") is not True:
-        raise OSError("Telegram did not confirm delivery")
+        raise OSError(f"Telegram delivery failed {route} for {', '.join(failures)}. "
+                      "Check connectivity, bot permissions and chat IDs.")
 
 
 SMTP_DEFAULTS = {
@@ -3212,6 +3243,22 @@ class OutboundHealthEventBus:
         self.down = down
 
 
+def outbound_alert_label(name):
+    """Include the exact saved name and endpoint, without exposing credentials."""
+    entry = next((item for item in outbound_entries(get_settings()) if item["name"] == name), None)
+    if entry is None:
+        return name
+    config = entry["outbound"]
+    peer = (config.get("peers") or [None])[0] if config.get("type") == "awg" else None
+    host = peer.get("address") if isinstance(peer, dict) else config.get("server")
+    port = peer.get("port") if isinstance(peer, dict) else config.get("server_port") or config.get("server_ports")
+    if isinstance(port, list):
+        port = ",".join(str(value) for value in port)
+    display_host = f"[{host}]" if isinstance(host, str) and ":" in host and not host.startswith("[") else host
+    endpoint = f"{display_host}:{port}" if host and port else host
+    return f"{name} ({endpoint})" if endpoint else name
+
+
 class OutboundAlertChannel:
     def __init__(self, send):
         self.send = send
@@ -3237,13 +3284,27 @@ class OutboundAlertChannel:
             self.down.add(name)
         else:
             self.down.remove(name)
-        self.pending.append((name, down))
+        self.pending.append((name, down, None))
 
     def deliver(self):
         while self.pending:
-            name, down = self.pending[0]
+            name, down, remaining = self.pending[0]
             status = "is down" if down else "has recovered"
-            self.send(self.settings, f"Mita: outbound {name} {status}.")
+            message = f"Mita: outbound {outbound_alert_label(name)} {status}."
+            if "chat_ids" in self.settings and self.settings["chat_ids"]:
+                # Keep individual delivery progress so one blocked chat does not cause
+                # successful recipients to get duplicate alerts on the next check.
+                failed = []
+                for chat_id in remaining if remaining is not None else self.settings["chat_ids"]:
+                    try:
+                        self.send({**self.settings, "chat_ids": [chat_id]}, message)
+                    except (OSError, ValueError):
+                        failed.append(chat_id)
+                if failed:
+                    self.pending[0] = (name, down, failed)
+                    raise OSError("Telegram alert delivery failed for one or more recipients")
+            else:
+                self.send(self.settings, message)
             self.pending.popleft()
 
 
@@ -4419,7 +4480,7 @@ ADMIN_PAGE_HEADERS = {
     "Referrer-Policy": "no-referrer",
 }
 USER = r"/api/users/(?P<username>[^/]+)"
-OUTBOUND = r"/api/outbounds/(?P<name>[A-Za-z0-9_.-]{1,64})"
+OUTBOUND = r"/api/outbounds/(?P<name>[^/]+)"
 ADMIN_ROUTES = [
     ("GET", r"/?", "page"),
     ("GET", r"/assets/(?P<asset>(?:ui|traffic|users|user-detail|settings|notifications)\.mjs|vendor/(?:preact|htm)\.mjs)", "asset"),
@@ -4606,17 +4667,25 @@ class AdminHandler(CommonHandler):
             saved = notification_settings()
             settings = telegram_settings(saved)
             settings["enabled"] = parse_bool(body, "enabled", settings["enabled"])
-            for key in ("bot_token", "chat_id", "outbound"):
+            for key in ("bot_token", "outbound"):
                 if key in body:
                     if not isinstance(body[key], str):
                         raise ValueError(f"{key} must be a string")
                     settings[key] = body[key].strip()
+            if "chat_ids" in body:
+                if not isinstance(body["chat_ids"], list):
+                    raise ValueError("chat_ids must be an array")
+                settings["chat_ids"] = normalize_telegram_chat_ids(body["chat_ids"])
+            elif "chat_id" in body:
+                if not isinstance(body["chat_id"], str):
+                    raise ValueError("chat_id must be a string")
+                settings["chat_ids"] = normalize_telegram_chat_ids(body["chat_id"])
             if "outbound" in body and settings["outbound"] and not any(
                 entry["name"] == settings["outbound"] for entry in outbound_entries(get_settings())
             ):
                 raise ValueError("select an existing outbound for Telegram")
             validate_telegram_settings(settings)
-            write_json(NOTIFICATIONS_PATH, {**saved, **settings})
+            write_json(NOTIFICATIONS_PATH, {**{key: value for key, value in saved.items() if key != "chat_id"}, **settings})
         return HTTPStatus.OK, public_telegram_settings(settings)
 
     def route_test_notification(self):
@@ -4849,8 +4918,8 @@ class AdminHandler(CommonHandler):
         self.require_sing_box()
         body, outbound, suggested = self.outbound_from_body()
         name = body.get("name") or suggested
-        if not isinstance(name, str) or not USERNAME_RE.fullmatch(name.strip()):
-            raise ValueError("enter a name: letters, digits, _ . or -")
+        if not valid_outbound_name(name.strip() if isinstance(name, str) else name):
+            raise ValueError("enter a name of up to 64 printable characters")
         name = name.strip()
         with LOCK:
             settings = get_settings()

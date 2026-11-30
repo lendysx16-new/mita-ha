@@ -469,7 +469,7 @@ dialog form { display: grid; gap: 10px; padding: 22px; }
               </div>
             </details>
             <div class="form-grid">
-              <label>Name<input name="name" maxlength="64" pattern="[A-Za-z0-9_.\-]+" title="Letters, digits, _ . or -" placeholder="e.g. nl-hysteria" spellcheck="false"><span class="field-help" data-name-help>Used to pick this outbound in Routing or for an account. Leave empty to use the link's name. It cannot be renamed later.</span></label>
+              <label>Name<input name="name" maxlength="128" placeholder="e.g. 🇳🇱 Нидерланды" spellcheck="false"><span class="field-help" data-name-help>Up to 64 characters. Used in Routing and outage alerts. Leave empty to use the subscription name. It cannot be renamed later.</span></label>
               <label class="span-2">Share link or sing-box JSON<textarea name="config" rows="6" required spellcheck="false" autocapitalize="off" placeholder="hysteria2://password@server:443?sni=server#NL&#10;vless://uuid@server:443?security=reality&amp;pbk=…#DE&#10;or one awgm-box outbound object"></textarea><span class="field-help">Supported links: hysteria2:// (hy2://), vless:// (incl. REALITY, XHTTP and VLESS Encryption), vmess://, trojan://, ss://, tuic://, socks5://, http://. Mieru, AmneziaWG, MASQUE and TrustTunnel are added as native awgm-box JSON. Everything is checked by awgm-box before saving.</span></label>
             </div>
             <label id="outboundSubscriptionRefreshField" class="check" hidden><input id="outboundSubscriptionRefresh" type="checkbox"> Refresh the selected server from its subscription daily</label>
@@ -1322,7 +1322,7 @@ $('#outboundSubscriptionServer').onchange = () => {
   if ($('#outboundSubscriptionRefreshField').hidden) $('#outboundSubscriptionRefresh').checked = true;
   $('#outboundSubscriptionRefreshField').hidden = false;
   if (!fields.name.readOnly && (!fields.name.value.trim() || fields.name.value === subscriptionSuggestedName)) {
-    subscriptionSuggestedName = server.name.replace(/[^A-Za-z0-9_.-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 64);
+    subscriptionSuggestedName = Array.from(server.name.trim()).slice(0, 64).join('').trim();
     if (!subscriptionSuggestedName) {
       const used = new Set(outboundNames());
       let index = Number(value) + 1;

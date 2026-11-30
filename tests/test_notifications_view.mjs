@@ -8,7 +8,7 @@ await import('../mita/web/assets/notifications.mjs');
 const tick = () => new Promise(resolve => setTimeout(resolve, 0));
 const SMTP = {enabled: true, host: 'smtp.example.com', port: 587, security: 'starttls', username: 'mita',
   has_password: true, sender: 'mita@example.com', recipient: 'admin@example.com'};
-const TELEGRAM = {enabled: true, has_bot_token: true, chat_id: '-100123', outbound: 'gone'};
+const TELEGRAM = {enabled: true, has_bot_token: true, chat_ids: ['-100123', '@alerts'], outbound: 'gone'};
 
 async function mount(overrides = {}) {
   const calls = [];
@@ -42,7 +42,7 @@ test('loads once and fills both channels without showing stored secrets', async 
   const [telegram, smtp] = cards(view);
   assert.equal(telegram.querySelector('[name="token"]').value, '');
   assert.match(telegram.textContent, /Token saved/);
-  assert.equal(telegram.querySelector('[name="chat_id"]').value, '-100123');
+  assert.equal(telegram.querySelector('[name="chat_ids"]').value, '-100123\n@alerts');
   const via = telegram.querySelector('select');
   assert.deepEqual(via.querySelectorAll('option').map(o => o.value), ['', 'nl', 'gone']);
   assert.equal(via.value, 'gone');
@@ -56,13 +56,13 @@ test('saving Telegram omits a blank token; testing uses the saved settings', asy
   const telegram = cards(view)[0];
   fire(telegram.querySelector('select'), 'change', {value: 'nl'});
   await tick();
-  assert.equal(button(telegram, 'Send test to saved chat').disabled, true, 'save first');
+  assert.equal(button(telegram, 'Send test to saved chats').disabled, true, 'save first');
   fire(telegram, 'submit', {preventDefault() {}});
   await tick();
   await tick();
-  assert.deepEqual(calls[2], ['saveTelegram', {enabled: true, chat_id: '-100123', outbound: 'nl'}]);
+  assert.deepEqual(calls[2], ['saveTelegram', {enabled: true, chat_ids: ['-100123', '@alerts'], outbound: 'nl'}]);
   assert.deepEqual(toasts.at(-1), ['Telegram settings saved', 'success']);
-  fire(button(cards(view)[0], 'Send test to saved chat'), 'click');
+  fire(button(cards(view)[0], 'Send test to saved chats'), 'click');
   await tick();
   assert.deepEqual(calls[3], ['testTelegram']);
   fire(cards(view)[0].querySelector('[name="token"]'), 'input', {value: ' 123:abc '});
@@ -70,6 +70,15 @@ test('saving Telegram omits a blank token; testing uses the saved settings', asy
   fire(cards(view)[0], 'submit', {preventDefault() {}});
   await tick();
   assert.equal(calls[4][1].bot_token, '123:abc');
+});
+
+test('Telegram splits multiple chat IDs, trims them and removes duplicates', async () => {
+  const {view, calls} = await mount();
+  fire(cards(view)[0].querySelector('[name="chat_ids"]'), 'input', {value: '  -100123\n@alerts, -100123\n 12345 '});
+  await tick();
+  fire(cards(view)[0], 'submit', {preventDefault() {}});
+  await tick();
+  assert.deepEqual(calls[2][1].chat_ids, ['-100123', '@alerts', '12345']);
 });
 
 test('saving SMTP keeps the stored password unless a new one is typed', async () => {
@@ -100,7 +109,7 @@ test('load errors offer a retry; delivery errors are reported', async () => {
   assert.equal(cards(view).length, 2);
 
   const failing = await mount({testTelegram: async () => { throw new Error('Telegram rejected the message'); }});
-  fire(button(cards(failing.view)[0], 'Send test to saved chat'), 'click');
+  fire(button(cards(failing.view)[0], 'Send test to saved chats'), 'click');
   await tick();
   assert.deepEqual(failing.toasts.at(-1), ['Telegram rejected the message', 'error']);
 });
