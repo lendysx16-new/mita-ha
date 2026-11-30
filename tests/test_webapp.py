@@ -1406,7 +1406,9 @@ class AdminAssetTests(unittest.TestCase):
             self.assertTrue(assets.fullmatch("/assets/" + asset), asset)
             self.assertTrue((root / asset).is_file(), asset)
         modules = sorted(str(p.relative_to(root)) for p in root.rglob("*.mjs"))
-        self.assertTrue(all(assets.fullmatch("/assets/" + m) for m in modules), f"unrouted module in {modules}")
+        self.assertTrue(all(assets.fullmatch("/assets/" + m) for m in modules if m != "subscription.mjs"),
+                        f"unrouted module in {modules}")
+        self.assertTrue((root / "subscription.mjs").is_file())
         for path in ("/assets/../webapp.py", "/assets/vendor/README.md", "/assets/other.mjs"):
             self.assertIsNone(assets.fullmatch(path), path)
 
@@ -1441,15 +1443,13 @@ class SubscriptionTests(unittest.TestCase):
         template_path = Path(__file__).resolve().parents[1] / "mita" / "subscription.html"
         with mock.patch.object(app, "SUBSCRIPTION_PAGE_PATH", template_path):
             empty_page = app.render_subscription_page(app.get_users()[0])
-            self.assertNotIn('class="contact-info"', empty_page)
-            self.assertNotIn("@@CONTACT_LINK_HTML@@", empty_page)
+            self.assertIn('"contact_email": ""', empty_page)
             settings = app.get_settings()
             settings["contact_email"] = "support+vpn@example.com"
             app.write_json(app.SETTINGS_PATH, settings)
             page = app.render_subscription_page(app.get_users()[0])
-            self.assertIn('href="mailto:support+vpn@example.com"', page)
-            self.assertIn("support+vpn@example.com</a>", page)
-            self.assertNotIn("@@CONTACT_LINK_HTML@@", page)
+            self.assertIn('"contact_email": "support+vpn@example.com"', page)
+            self.assertIn('/assets/subscription.mjs', page)
 
     def test_page_bootstrap_carries_catalog_and_hwid_requirement(self):
         import base64, hashlib, re
@@ -1469,6 +1469,7 @@ class SubscriptionTests(unittest.TestCase):
 
         csp = app.subscription_page_headers(page)["Content-Security-Policy"]
         self.assertIn("frame-ancestors 'none'", csp)
+        self.assertIn("script-src 'self'", csp)
         self.assertNotIn("'unsafe-inline' ;", csp)
         for script in scripts:
             digest = base64.b64encode(hashlib.sha256(script.encode()).digest()).decode()

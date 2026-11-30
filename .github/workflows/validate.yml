@@ -110,17 +110,17 @@ jobs:
 
           source = Path("mita/subscription.html").read_text(encoding="utf-8")
           assert "@@BOOTSTRAP_JSON@@" in source
-          assert "@@USERNAME_HTML@@" in source
-          assert "@@SUBSCRIPTION_URL_HTML@@" in source
-          assert "@@CONTACT_LINK_HTML@@" in source
-          assert 'id="installTitle"' in source
-          assert 'id="connectTitle"' in source
+          assert "@@SUBSCRIPTION_MODULE_URL@@" in source
+          assert 'id="subscriptionRoot"' in source
           assert "cdn.jsdelivr.net" not in source
           scripts = re.findall(r"<script>(.*?)</script>", source, re.S)
-          assert len(scripts) == 2
-          Path("/tmp/mita-subscription.js").write_text(scripts[-1], encoding="utf-8")
+          assert len(scripts) == 1
+          assert 'type="module"' in source
+          assert 'id="installTitle"' in Path("mita/web/assets/subscription.mjs").read_text(encoding="utf-8")
+          Path("/tmp/mita-subscription.js").write_text(scripts[0].replace("@@BOOTSTRAP_JSON@@", "{}"), encoding="utf-8")
           PY
           node --check /tmp/mita-subscription.js
+          node --check mita/web/assets/subscription.mjs
           node --test tests/test_subscription.mjs
 
       - name: Build the image and verify bundled awgm-box
