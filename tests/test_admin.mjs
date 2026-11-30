@@ -29,6 +29,13 @@ test('overview is a compact directory, while account actions are on user detail'
   assert.match(html, /@media \(max-width: 700px\)[\s\S]*?\.user-table tr \{ display: grid/);
 });
 
+test('Outbounds and Routing use available desktop width without clipping table actions', () => {
+  assert.match(html, /#outboundsTab\.settings-stack, #routingTab\.settings-stack \{ max-width: none; \}/);
+  assert.match(html, /\.outbound-table \{ table-layout: fixed; \}/);
+  assert.match(html, /\.routing-table\.outbound-table td:first-child, \.routing-table\.outbound-table \.row-actions \{ white-space: normal; \}/);
+  assert.match(html, /\.outbound-table td code \{ max-width: 100%; \}/);
+});
+
 function setup(overrides = {}) {
   const values = new Map();
   function element(key) {
@@ -218,25 +225,21 @@ test('routing writes a deep-linkable hash and restores it', async () => {
   assert.equal(element('#topbarView').title, 'Settings');
 });
 
-test('user detail gets the outbound state it renders', async () => {
+test('user detail no longer receives outbound assignment controls', async () => {
   const {ctx, element, state} = setup({outboundEnabled: true, extraUsers: [{
     username: 'bob', allow_private_ip: false, legacy_enabled: true, device_limit: 0,
     subscription_url: 'https://vpn.example/sub/OTHER', devices: [],
   }]});
-  state.proxy_outbounds = ['east'];
-  state.pending_proxy_outbounds = ['north'];
   await ctx.load();
   ctx.openUser('bob');
   const view = element('#userDetailView');
   assert.equal(view.user.username, 'bob');
   assert.equal(view.canDelete, true);
-  assert.equal(view.outboundEnabled, true);
-  assert.deepEqual([...view.proxyOutbounds], ['east']);
-  assert.deepEqual([...view.pendingProxyOutbounds], ['north']);
-  delete state.pending_proxy_outbounds;  // older backends omit the field
+  assert.equal(view.outboundEnabled, undefined);
+  assert.equal(view.proxyOutbounds, undefined);
+  assert.equal(view.pendingProxyOutbounds, undefined);
   state.users = state.users.filter(u => u.username !== 'bob');
   await ctx.load();
-  assert.deepEqual([...view.pendingProxyOutbounds], []);
   assert.equal(view.user, null, 'the detail view is cleared');
   assert.equal(element('#overviewView').title, 'Users', 'a deleted user returns to the directory');
 });

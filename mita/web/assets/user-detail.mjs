@@ -3,9 +3,6 @@
 // Properties (set by admin.html after every state reload):
 //   user                   the user from /api/state, or null
 //   canDelete              false when this is the last user
-//   outboundEnabled        show "Outbound for PROXY"
-//   proxyOutbounds         outbounds live in the running Mita
-//   pendingProxyOutbounds  outbounds saved but waiting for a Mita restart
 //   services               {clock, api: {updateUser, resetPassword, rotateToken, deleteUser, removeDevice},
 //                           refresh() -> Promise (reload panel state), confirm(title, text, action) -> Promise<bool>,
 //                           copyText(text) -> Promise, toast(message, kind)}
@@ -21,15 +18,7 @@ function settingsOf(user) {
     device_limit: String(user.device_limit ?? 0),
     legacy_enabled: !!user.legacy_enabled,
     allow_private_ip: !!user.allow_private_ip,
-    proxy_outbound: user.proxy_outbound || '',
   };
-}
-
-/** Live outbounds plus the account's current choice, so saving other settings never clears it. */
-export function outboundChoices(user, proxyOutbounds) {
-  const names = [...proxyOutbounds];
-  if (user.proxy_outbound && !names.includes(user.proxy_outbound)) names.push(user.proxy_outbound);
-  return names;
 }
 
 function DeviceIdentity({device}) {
@@ -116,13 +105,12 @@ class UserDetailView extends Component {
 
   async save(event) {
     event.preventDefault();
-    const {user, services, outboundEnabled} = this.props;
+    const {user, services} = this.props;
     const values = this.state.draft || settingsOf(user);
     const ok = await this.act('save', () => services.api.updateUser(user.username, {
       device_limit: Number(values.device_limit || 0),
       legacy_enabled: values.legacy_enabled,
       allow_private_ip: values.allow_private_ip,
-      ...(outboundEnabled ? {proxy_outbound: values.proxy_outbound} : {}),
     }), 'User settings saved');
     if (ok) this.settingsModal.current?.close();
   }
@@ -139,7 +127,7 @@ class UserDetailView extends Component {
       .then(() => services.toast('Password copied'), e => services.toast('Unable to copy password: ' + e.message, 'error'));
   }
 
-  render({user, canDelete, outboundEnabled, proxyOutbounds, pendingProxyOutbounds, services}, {busy, password, draft, editing}) {
+  render({user, canDelete, services}, {busy, password, draft, editing}) {
     if (!user) return null;
     const values = draft || settingsOf(user);
     const edit = (key, value) => this.setState(state => ({draft: {...(state.draft || settingsOf(this.props.user)), [key]: value}}));
@@ -193,7 +181,6 @@ class UserDetailView extends Component {
           <div><span class="field-help">Device limit</span><strong>${user.device_limit || 'Unlimited'}</strong></div>
           <div><span class="field-help">Legacy credential</span><strong>${user.legacy_enabled ? 'Enabled' : 'Disabled'}</strong></div>
           <div><span class="field-help">Private / LAN IPs</span><strong>${user.allow_private_ip ? 'Allowed' : 'Blocked'}</strong></div>
-          ${outboundEnabled && html`<div><span class="field-help">Outbound for PROXY</span><strong>${user.proxy_outbound || 'Routing rule default'}</strong></div>`}
         </div><span class="badge badge-subtle">${count}</span></div>
         <p class="field-help device-settings-note">With legacy disabled, clients without X-HWID cannot fetch the subscription. Supported clients can still register a new HWID on their first refresh.</p>
         ${devices.length ? html`<div class="table-scroll"><table class="device-list">
@@ -213,7 +200,7 @@ class UserDetailView extends Component {
         labelledby="userSettingsModalTitle" onClose=${() => this.setState({editing: false, draft: null})}>
         ${editing && html`<${Form} className="modal-form" onSubmit=${e => this.save(e)}>
           <div class="modal-header"><div><h2 id="userSettingsModalTitle">Edit access · ${user.username}</h2>
-            <p class="card-subtitle">Change device and routing access.</p></div>
+            <p class="card-subtitle">Change device and network access.</p></div>
             <${Button} variant="secondary" size="sm" onClick=${() => this.settingsModal.current?.close()}>Close<//></div>
           <div class="modal-content"><div class="form-grid">
             <label>Device limit<${Input} name="device_limit" type="number" min="0" max="100" required value=${values.device_limit}
@@ -224,13 +211,6 @@ class UserDetailView extends Component {
               <label class="check"><${Input} name="allow_private_ip" type="checkbox" checked=${values.allow_private_ip}
                 onChange=${e => edit('allow_private_ip', e.currentTarget.checked)} />Allow private / LAN IPs</label>
             </div>
-            ${outboundEnabled && html`<label class="span-2">Outbound for PROXY<${Input} as="select" name="proxy_outbound" value=${values.proxy_outbound}
-                onChange=${e => edit('proxy_outbound', e.currentTarget.value)}>
-              <option value="">Routing rule default</option>
-              ${outboundChoices(user, proxyOutbounds).map(name => html`<option key=${name} value=${name}>${name}</option>`)}
-            <//><span class="field-help">Applies to this account and all its devices when a server rule selects PROXY.</span>
-            ${pendingProxyOutbounds.length > 0 && html`<span class="field-help pending-outbounds">Restart Mita before assigning: ${pendingProxyOutbounds.join(', ')}</span>`}
-            </label>`}
           </div></div>
           <div class="modal-footer"><${Button} variant="secondary" onClick=${() => this.settingsModal.current?.close()}>Cancel<//>
             <${Button} type="submit" busy=${busy === 'save'} disabled=${!!busy}>Save changes<//></div>
@@ -249,9 +229,8 @@ const DEFAULT_SERVICES = {
 };
 
 export class MitaUserDetail extends PreactElement {
-  static properties = ['user', 'canDelete', 'outboundEnabled', 'proxyOutbounds', 'pendingProxyOutbounds', 'services'];
-  static defaults = {user: null, canDelete: false, outboundEnabled: false, proxyOutbounds: [],
-    pendingProxyOutbounds: [], services: DEFAULT_SERVICES};
+  static properties = ['user', 'canDelete', 'services'];
+  static defaults = {user: null, canDelete: false, services: DEFAULT_SERVICES};
 
   view(props) {
     return html`<${UserDetailView} ...${props} services=${{...DEFAULT_SERVICES, ...props.services}} />`;
