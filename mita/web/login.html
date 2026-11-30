@@ -17,6 +17,7 @@ main { width:min(100%,420px); }
 h1 { margin:0 0 7px; font-size:25px; letter-spacing:-.7px; }
 .subtitle { margin:0 0 28px; color:var(--muted); font-size:14px; line-height:1.5; }
 label { display:block; font-size:13px; font-weight:600; margin-bottom:9px; }
+.username-row { margin-bottom:18px; }
 .password-row { position:relative; }
 input { width:100%; min-height:46px; border:1px solid var(--border); border-radius:8px; background:var(--input); color:var(--fg); padding:10px 68px 10px 13px; font:inherit; outline-offset:3px; }
 input:focus-visible, button:focus-visible { outline:2px solid var(--muted); outline-offset:2px; }
@@ -35,9 +36,13 @@ input:focus-visible, button:focus-visible { outline:2px solid var(--muted); outl
     <h1 id="heading">Welcome back</h1>
     <p class="subtitle">Sign in to manage your server.</p>
     <form id="loginForm">
+      <div class="username-row">
+        <label for="username">Username</label>
+        <input id="username" name="username" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" required autofocus>
+      </div>
       <label for="password">Admin password</label>
       <div class="password-row">
-        <input id="password" name="password" type="password" autocomplete="current-password" required autofocus>
+        <input id="password" name="password" type="password" autocomplete="current-password" required>
         <button type="button" class="toggle" id="togglePassword" aria-label="Show password">Show</button>
       </div>
       <p class="error" id="error" role="alert" hidden></p>
@@ -49,6 +54,7 @@ input:focus-visible, button:focus-visible { outline:2px solid var(--muted); outl
 <script>
 'use strict';
 const form = document.getElementById('loginForm');
+const username = document.getElementById('username');
 const password = document.getElementById('password');
 const error = document.getElementById('error');
 const submit = document.getElementById('submit');
@@ -67,7 +73,7 @@ form.addEventListener('submit', async event => {
   try {
     const base = location.pathname === '/' ? '/' : location.pathname.replace(/(?:\/login)?\/?$/, '/');
     const response = await fetch(base + 'api/login', {method:'POST', headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({password:password.value}), credentials:'same-origin'});
+      body:JSON.stringify({username:username.value, password:password.value}), credentials:'same-origin'});
     const result = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(result.error || 'Unable to sign in. Try again.');
     password.value = '';

@@ -119,16 +119,23 @@ class AdminAPITests(unittest.TestCase):
         status, headers, page = request("GET", "/")
         self.assertEqual(status, 200)
         self.assertIn(b'form id="loginForm"', page)
+        self.assertIn(b'autocomplete="username"', page)
         status, headers, page = request("GET", "/login")
         self.assertEqual(status, 200)
         self.assertIn(b'form id="loginForm"', page)
         self.assertIn(b'autocomplete="current-password"', page)
         self.assertNotIn("WWW-Authenticate", headers)
         options = {"Content-Type": "application/json"}
-        status, _, _ = request("POST", "/api/login", json.dumps({"password": "wrong"}), options)
+        status, _, _ = request("POST", "/api/login", json.dumps({"username": "admin", "password": "wrong"}), options)
+        self.assertEqual(status, 401)
+        status, _, _ = request("POST", "/api/login", json.dumps({
+            "username": "unknown", "password": "test-admin-password-long-enough"}), options)
+        self.assertEqual(status, 401)
+        status, _, _ = request("POST", "/api/login", json.dumps({
+            "password": "test-admin-password-long-enough"}), options)
         self.assertEqual(status, 401)
         status, headers, _ = request("POST", "/api/login", json.dumps({
-            "password": "test-admin-password-long-enough"}), options)
+            "username": "admin", "password": "test-admin-password-long-enough"}), options)
         self.assertEqual(status, 200)
         cookie = headers["Set-Cookie"]
         self.assertIn("HttpOnly", cookie)
@@ -142,6 +149,16 @@ class AdminAPITests(unittest.TestCase):
         self.assertFalse(app.valid_admin_session("mita_session=invalid", app.admin_password()))
         self.assertFalse(app.valid_admin_session("mita_session=" + app.admin_session_token(
             app.admin_password(), int(time.time()) - 1), app.admin_password()))
+
+        with mock.patch.dict(app.os.environ, {"MITA_ADMIN_USERNAME": "operator"}):
+            self.assertFalse(app.valid_admin_session("mita_session=" + session.split("=", 1)[1],
+                                                    app.admin_password()))
+            status, _, _ = request("POST", "/api/login", json.dumps({
+                "username": "admin", "password": "test-admin-password-long-enough"}), options)
+            self.assertEqual(status, 401)
+            status, _, _ = request("POST", "/api/login", json.dumps({
+                "username": "operator", "password": "test-admin-password-long-enough"}), options)
+            self.assertEqual(status, 200)
 
     def test_device_traffic_history_merges_protocol_buckets_for_that_device_only(self):
         users = app.get_users()

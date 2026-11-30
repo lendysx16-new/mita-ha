@@ -62,7 +62,7 @@ Run every step on the server as root, in order. Replace `vpn.example.com` with t
    ```
 
 8. **Open the admin panel** from your computer through an SSH tunnel, then browse to
-   http://127.0.0.1:8098 and sign in on the login page with `MITA_ADMIN_PASSWORD`:
+   http://127.0.0.1:8098 and sign in with username `admin` (or `MITA_ADMIN_USERNAME`) and `MITA_ADMIN_PASSWORD`:
    ```sh
    ssh -L 8098:127.0.0.1:8098 root@vpn.example.com
    ```
@@ -201,6 +201,7 @@ Hysteria 2, add `COMPOSE_PROFILES=hysteria2` there so deployment updates it too.
 | Variable | Required | Meaning |
 |---|---|---|
 | `MITA_ADMIN_PASSWORD` | yes | admin panel password, ≥ 24 characters |
+| `MITA_ADMIN_USERNAME` | no | admin login name, default `admin` |
 | `MITA_PUBLIC_HOST` | first start | public host of the Mieru server |
 | `MITA_PUBLIC_PORT` | first start | public TCP port of Mieru (default `2022`) |
 | `MITA_MIERU_LISTEN_PORTS` | no | Comma-separated TCP ports to bind on the server (default `2022`) |
