@@ -8,6 +8,7 @@
 //   refresh() -> Promise   reload the totals (the panel calls it when the tab opens and while polling)
 import {Component, Fragment, createRef} from './vendor/preact.mjs';
 import {FALLBACK_CLOCK, PreactElement, TimeToggle, html} from './ui.mjs';
+import {Modal} from './modal.mjs';
 
 const periods = [['24 hours', 'day'], ['7 days', 'week'], ['30 days', 'month']];
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -246,13 +247,12 @@ class TrafficView extends Component {
             : html`<tr><td colspan="5" class="table-empty">${users ? 'No traffic data yet.' : 'Loading traffic…'}</td></tr>`}</tbody>
         </table></div>
       </section>
-      <dialog id="trafficHistoryDialog" ref=${this.dialog} aria-labelledby="trafficHistoryTitle" onClose=${() => this.closed()}
-        onMouseDown=${event => { this.backdropDown = event.target === event.currentTarget; }}
-        onClick=${event => { if (this.backdropDown && event.target === event.currentTarget) this.dialog.current.close(); }}>
+      <${Modal} id="trafficHistoryDialog" ref=${this.dialog} className="traffic-modal"
+        labelledby="trafficHistoryTitle" onClose=${() => this.closed()}>
         ${history && html`<${TrafficHistory} key=${history.username + '/' + history.initial}
           username=${history.username} devices=${history.devices} initial=${history.initial} readHistory=${services.readHistory}
           close=${() => this.dialog.current?.close()} />`}
-      </dialog>`;
+      <//>`;
   }
 }
 

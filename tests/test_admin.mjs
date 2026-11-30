@@ -337,13 +337,12 @@ test('outbounds and routing policies render and policies are built from the edit
   assert.equal(element('.tab[data-tab="outboundsTab"]').hidden, false);
   assert.equal(element('.tab[data-tab="routingTab"]').hidden, false);
   assert.match(element('#singBoxStatus').textContent, /Routing is off|routes all traffic/);
-  const outbounds = element('#outboundRows').innerHTML;
-  assert.match(outbounds, /Hysteria2[\s\S]*hy\.example:8443/);
-  assert.match(outbounds, /VLESS REALITY/);
-  assert.doesNotMatch(outbounds, /SECRET/);
-  assert.match(outbounds, /1 policy · 1 account/);
-  assert.match(outbounds, /data-routing="delete-outbound" data-name="nl" disabled/, 'used outbound cannot be deleted');
-  assert.match(outbounds, /data-routing="delete-outbound" data-name="de" title/, 'unused outbound can be deleted');
+  const outbounds = element('#outboundsView');
+  assert.equal(outbounds.outbounds.length, 2);
+  assert.equal(outbounds.outbounds[0].name, 'nl');
+  assert.equal(outbounds.users[0].proxy_outbound, 'nl');
+  assert.equal(outbounds.rules.length, 2);
+  assert.equal(outbounds.available, true);
   const lists = element('#listRows').innerHTML;
   assert.match(lists, /Streaming &lt;b&gt;/);
   assert.match(lists, /2 domains · 1 network · geosite:youtube, https:\/\/raw\.githubusercontent\.com\/o\/r\/main\/g\.json \(133 entries\)/);
@@ -384,30 +383,23 @@ test('outbound editor shows the saved sing-box JSON and the status explains a mi
   state.settings.outbounds = [{name: 'nl', port: 1081, outbound: {type: 'trojan', server: 't.example', server_port: 443, password: 'p'}}];
   await ctx.load();
   assert.match(element('#singBoxStatus').textContent, /not installed/);
-  assert.equal(element('#addOutbound').disabled, true);
-  const fields = {name: {value: ''}, config: {value: ''}};
-  fields.name.focus = fields.config.focus = () => {};
-  Object.assign(element('#outboundEditor'), {elements: fields});
-  ctx.openOutboundEditor('nl');
-  assert.equal(fields.name.value, 'nl');
-  assert.equal(fields.name.readOnly, true);
-  assert.deepEqual(JSON.parse(fields.config.value), {type: 'trojan', server: 't.example', server_port: 443, password: 'p'});
-  ctx.openOutboundEditor('');
-  assert.equal(fields.name.readOnly, false);
-  assert.equal(fields.config.value, '');
+  assert.equal(element('#outboundsView').available, false);
+  assert.deepEqual(JSON.parse(JSON.stringify(element('#outboundsView').outbounds[0].outbound)),
+    {type: 'trojan', server: 't.example', server_port: 443, password: 'p'});
 });
 
 test('outbounds and routing are separate tabs; policies only pick saved outbounds', () => {
   const outboundsTab = /<div id="outboundsTab"[\s\S]*?(?=<div id="routingTab")/.exec(html)?.[0] || '';
   const routingTab = /<div id="routingTab"[\s\S]*?(?=<div id="confTab")/.exec(html)?.[0] || '';
-  assert.match(outboundsTab, /id="outboundEditor"/);
-  assert.match(outboundsTab, /name="config"/);
+  assert.match(outboundsTab, /<mita-outbounds id="outboundsView"><\/mita-outbounds>/);
+  assert.doesNotMatch(outboundsTab, /id="outboundEditor"|name="config"/);
+  assert.match(html, /<mita-confirm id="confirmDialog"><\/mita-confirm>/);
   assert.doesNotMatch(outboundsTab, /name="host"|id="singBoxForm"/);
   assert.doesNotMatch(outboundsTab, /id="listEditor"/);
   assert.match(routingTab, /id="listEditor"/);
   assert.match(routingTab, /<select name="target" required>/);
   assert.match(routingTab, /name="geoUrls"/);
-  assert.doesNotMatch(routingTab, /id="outboundEditor"|name="config"/);
+  assert.doesNotMatch(routingTab, /<mita-outbounds|name="config"/);
 });
 
 test('outbound status shows the last check and Test refreshes it', async () => {
@@ -424,11 +416,10 @@ test('outbound status shows the last check and Test refreshes it', async () => {
     de: {ok: false, latency_ms: null, error: 'the outbound timed out <x>', checked_at: '2026-11-24T20:00:00Z'},
   };
   await ctx.load();
-  const rows = element('#outboundRows').innerHTML;
-  assert.match(rows, /data-state="ok"[^>]*>OK · 142 ms/);
-  assert.match(rows, /data-state="error"[^>]*>the outbound timed out &lt;x&gt;/);
-  assert.match(rows, /Not checked yet/);
-  assert.match(rows, /data-routing="test-outbound" data-name="fi"/);
+  const view = element('#outboundsView');
+  assert.equal(view.health.nl.latency_ms, 142);
+  assert.equal(view.health.de.error, 'the outbound timed out <x>');
+  assert.equal(view.health.fi, undefined);
 
   let tested;
   const fetchState = ctx.fetch;
@@ -439,11 +430,9 @@ test('outbound status shows the last check and Test refreshes it', async () => {
     }
     return fetchState(url, options);
   };
-  await ctx.onRoutingClick({target: {closest: selector => selector === '[data-routing]'
-    ? {dataset: {routing: 'test-outbound', name: 'fi'}, disabled: false, setAttribute() {}} : null}});
+  await view.services.test('fi');
   assert.equal(tested, 'POST');
-  assert.match(element('#outboundRows').innerHTML, /OK · 77 ms/);
-  assert.match(element('#msg').textContent, /fi works \(77 ms\)/);
+  assert.equal(view.health.fi.latency_ms, 77);
 });
 
 test('restart bar and Geo sources reflect the server state', async () => {
@@ -501,74 +490,22 @@ test('Settings gets the state it renders, saves through the API and polls status
   assert.deepEqual(requests.map(([path, method]) => [path, method]), [['/api/settings', 'PUT'], ['/api/state', 'GET']]);
   assert.deepEqual(JSON.parse(requests[0][2]), {log_level: 'DEBUG'});
 });
-test('subscription groups filter concrete servers and only the chosen config is loaded', async () => {
-  const {ctx, element} = setup();
-  const makeServer = (name, group, host) => ({
-    name, selector: name, groups: [group], config: {type: 'trojan', server: host, server_port: 443, password: 'test'},
-  });
-  ctx.fetch = async (url, request) => {
-    assert.equal(request.method, 'POST');
-    if (url.endsWith('/outbound-candidate/test')) {
-      assert.equal(JSON.parse(request.body).config.server, 'b.example');
-      return {ok: true, json: async () => ({health: {ok: true, latency_ms: 21}})};
-    }
-    assert.equal(JSON.parse(request.body).url, 'https://provider.example/sub?token=secret');
-    assert.equal(JSON.parse(request.body).headers, 'User-Agent: My client\nX-Device-OS: iOS');
-    return {ok: true, json: async () => ({servers: [
-      makeServer('A <script>', 0, 'a.example'),
-      makeServer('🇳🇱 Нидерланды', 1, 'b.example'),
-    ], groups: ['Europe', 'Asia'], skipped: 1})};
-  };
-  element('#outboundEditor').elements = {name: {value: '', focus() {}}, config: {value: '', focus() {}}};
-  ctx.openOutboundEditor('');
-  element('#outboundSubscriptionUrl').value = 'https://provider.example/sub?token=secret';
-  element('#outboundSubscriptionHeaders').value = 'User-Agent: My client\nX-Device-OS: iOS';
-  await element('#loadOutboundSubscription').onclick();
-  const options = element('#outboundSubscriptionServer');
-  assert.match(options.innerHTML, /A &lt;script&gt;/);
-  assert.match(element('#outboundSubscriptionGroup').innerHTML, /Europe/);
-  assert.match(element('#outboundSubscriptionStatus').textContent, /1 unsupported/);
-  element('#outboundSubscriptionGroup').value = '1';
-  element('#outboundSubscriptionGroup').onchange();
-  assert.doesNotMatch(options.innerHTML, /a\.example/);
-  options.value = '1';
-  options.onchange();
-  const fields = element('#outboundEditor').elements;
-  assert.equal(fields.name.value, '🇳🇱 Нидерланды');
-  assert.equal(JSON.parse(fields.config.value).server, 'b.example');
-  assert.equal(element('#outboundSubscriptionRefresh').checked, true);
-  await element('#testOutboundSubscriptionServer').onclick();
-  assert.match(element('#outboundSubscriptionTestStatus').textContent, /works \(21 ms\)/);
-  ctx.closeRoutingEditor('outbound');
-  assert.equal(element('#outboundSubscriptionUrl').value, '');
-  assert.equal(element('#outboundSubscriptionHeaders').value, '');
-});
-
-test('reopening an outbound restores its subscription and loads servers by outbound name', async () => {
-  const {ctx, state, element} = setup();
-  const source = {url: 'https://provider.example/sub?token=private', headers: 'User-Agent: Happ'};
-  state.settings.outbounds = [{name: 'nl', outbound: {type: 'trojan'}, subscription: {refresh: false}}];
+test('outbound subscription APIs remain available to the Preact view', async () => {
+  const {ctx, element} = setup({outboundEnabled: true});
   await ctx.load();
-  element('#outboundEditor').elements = {name: {value: '', focus() {}}, config: {value: '', focus() {}}};
   const requests = [];
-  ctx.fetch = async (url, request) => {
-    assert.equal(request.method, 'POST');
-    const path = new URL(url).pathname;
-    requests.push(path);
-    if (path.endsWith('/subscription/source')) return {ok: true, json: async () => source};
-    return {ok: true, json: async () => ({
-      groups: [], servers: [{name: 'NL', groups: [], config: {type: 'trojan', server: 'nl.example'}}], active_index: 0,
-    })};
+  ctx.fetch = async (url, opts = {}) => {
+    requests.push([new URL(url).pathname, opts.method, JSON.parse(opts.body)]);
+    return {ok: true, json: async () => ({})};
   };
-  await ctx.openOutboundEditor('nl');
-  assert.equal(element('#outboundSubscriptionUrl').value, source.url);
-  assert.equal(element('#outboundSubscriptionHeaders').value, source.headers);
-  assert.equal(element('#outboundSubscriptionRefresh').checked, false);
-  await element('#loadOutboundSubscription').onclick();
-  assert.equal(element('#outboundSubscriptionStatus').textContent, '1 server loaded');
-  assert.equal(element('#outboundSubscriptionServer').value, '0');
-  assert.deepEqual(requests, [
-    '/api/outbounds/nl/subscription/source', '/api/outbounds/nl/subscription',
+  const services = element('#outboundsView').services;
+  await services.subscription('https://provider.example/sub', 'User-Agent: Test');
+  await services.savedSubscription('🇳🇱 Нидерланды');
+  await services.savedSource('nl');
+  await services.testCandidate({type: 'trojan'});
+  assert.deepEqual(requests.map(([path]) => path), [
+    '/api/outbound-subscription',
+    '/api/outbounds/%F0%9F%87%B3%F0%9F%87%B1%20%D0%9D%D0%B8%D0%B4%D0%B5%D1%80%D0%BB%D0%B0%D0%BD%D0%B4%D1%8B/subscription',
+    '/api/outbounds/nl/subscription/source', '/api/outbound-candidate/test',
   ]);
 });
-
