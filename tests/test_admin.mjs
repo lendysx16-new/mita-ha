@@ -18,6 +18,7 @@ test('overview is a compact directory, while account actions are on user detail'
   assert.match(detail, /<mita-user-detail id="userDetailView"><\/mita-user-detail>/);
   assert.match(html, /<div id="trafficTab"[^>]*>\s*<mita-traffic id="trafficView"><\/mita-traffic>/);
   assert.match(deviceDirectory, /<mita-devices id="devicesView"><\/mita-devices>/);
+  assert.match(html, /<mita-routing id="routingView"><\/mita-routing>/);
   assert.match(settings, /<mita-settings id="settingsView"><\/mita-settings>/);
   assert.match(html, /<div id="notificationsTab"[^>]*>\s*<mita-notifications id="notificationsView"><\/mita-notifications>/);
   assert.match(html, /@media \(max-width: 700px\)[\s\S]*?\.user-table tr \{ display: grid/);
@@ -270,8 +271,8 @@ test('routing tab shows Everything else and the generated sing-box route', async
   state.settings.routing_final = 'nl';
   state.sing_box_route = {final: 'direct', rules: [{inbound: ['router'], outbound: 'out-0'}]};
   await ctx.load();
-  assert.match(element('#routingFinal').innerHTML, /value="direct"[\s\S]*value="block"[\s\S]*value="nl" selected/);
-  assert.match(element('#routePreviewJson').textContent, /"outbound": "out-0"/);
+  assert.equal(element('#routingView').finalTarget, 'nl');
+  assert.deepEqual(JSON.parse(JSON.stringify(element('#routingView').route)), state.sing_box_route);
   assert.match(element('#singBoxStatus').textContent, /awgm-box routes all traffic with 1 outbound/);
   state.sing_box_running = false;
   await ctx.load();
@@ -280,8 +281,8 @@ test('routing tab shows Everything else and the generated sing-box route', async
   state.sing_box_route = null;
   await ctx.load();
   assert.match(element('#singBoxStatus').textContent, /Routing is off/);
-  assert.match(element('#routePreviewJson').textContent, /Routing is off/);
-  assert.ok(html.includes('id="finalForm"'));
+  assert.equal(element('#routingView').route, null);
+  assert.match(html, /<mita-routing id="routingView"><\/mita-routing>/);
 });
 
 
@@ -316,7 +317,7 @@ test('GeoIP import keeps valid networks and skips what the server would reject',
 });
 
 
-test('outbounds and routing policies render and policies are built from the editor', async () => {
+test('outbounds and routing policies receive state and mutations through their Preact views', async () => {
   const {ctx, element, state} = setup({outboundEnabled: true});
   state.sing_box_available = true;
   state.sing_box_running = true;
@@ -343,38 +344,21 @@ test('outbounds and routing policies render and policies are built from the edit
   assert.equal(outbounds.users[0].proxy_outbound, 'nl');
   assert.equal(outbounds.rules.length, 2);
   assert.equal(outbounds.available, true);
-  const lists = element('#listRows').innerHTML;
-  assert.match(lists, /Streaming &lt;b&gt;/);
-  assert.match(lists, /2 domains · 1 network · geosite:youtube, https:\/\/raw\.githubusercontent\.com\/o\/r\/main\/g\.json \(133 entries\)/);
-  assert.match(lists, />Block</);
-  assert.match(lists, /Unnamed policy/);
-  assert.match(lists, /data-step="-1" disabled/);
-
-  const fields = {name: {value: ''}, target: {value: '', innerHTML: ''}, domains: {value: ''}, ipRanges: {value: ''}, geoUrls: {value: ''}};
-  fields.name.focus = () => {};
-  Object.assign(element('#listEditor'), {elements: fields, querySelector: () => ({textContent: ''})});
-  ctx.openListEditor(-1);
-  assert.match(fields.target.innerHTML, /value="proxy:nl"[\s\S]*value="proxy:de"[\s\S]*value="DIRECT"[\s\S]*value="REJECT"/);
-  fields.name.value = ' Work ';
-  fields.target.value = 'proxy:de';
-  fields.domains.value = 'corp.example\n\n corp.example \nmail.example';
-  fields.geoUrls.value = 'geosite:telegram\ngeoip:telegram';
-  const egress = ctx.listFromEditor();
-  assert.deepEqual(JSON.parse(JSON.stringify(egress.rules[2])), {
-    name: 'Work', domainNames: ['corp.example', 'mail.example'], ipRanges: [],
-    action: 'PROXY', proxyNames: ['de'], geoUrls: ['geosite:telegram', 'geoip:telegram'],
-  });
-  fields.target.value = 'DIRECT';
-  assert.equal(ctx.listFromEditor().rules[2].action, 'DIRECT');
-  fields.domains.value = '';
-  assert.equal(ctx.listFromEditor().rules[2].domainNames.length, 0, 'a GitHub-only policy is allowed');
-  fields.geoUrls.value = '';
-  assert.throws(() => ctx.listFromEditor(), /domain, an IP network or a GeoSite \/ GeoIP category/);
-
-  ctx.openListEditor(0);
-  assert.equal(fields.target.value, 'proxy:nl');
-  assert.equal(fields.domains.value, 'video.example\ncdn.example');
-  assert.equal(fields.geoUrls.value, 'geosite:youtube\nhttps://raw.githubusercontent.com/o/r/main/g.json');
+  const routing = element('#routingView');
+  assert.equal(routing.egress.rules.length, 2);
+  assert.deepEqual([...routing.outbounds], ['nl', 'de']);
+  assert.equal(routing.egress.rules[0].name, 'Streaming <b>');
+  assert.equal(routing.snapshots['https://raw.githubusercontent.com/o/r/main/g.json'].domains, 120);
+  const requests = [];
+  const fetchState = ctx.fetch;
+  ctx.fetch = async (url, options = {}) => {
+    requests.push([new URL(String(url)).pathname, options.method || 'GET', options.body]);
+    return fetchState(url, options);
+  };
+  const nextEgress = {proxies: [], rules: [{name: 'Work', domainNames: ['mail.example'], ipRanges: [], action: 'DIRECT', proxyNames: []}]};
+  assert.equal(await routing.services.saveEgress(nextEgress, 'Policy saved.'), true);
+  assert.deepEqual(JSON.parse(requests[0][2]), {egress: nextEgress});
+  assert.equal(requests[0][1], 'PUT');
 });
 
 test('outbound editor shows the saved sing-box JSON and the status explains a missing binary', async () => {
@@ -396,9 +380,8 @@ test('outbounds and routing are separate tabs; policies only pick saved outbound
   assert.match(html, /<mita-confirm id="confirmDialog"><\/mita-confirm>/);
   assert.doesNotMatch(outboundsTab, /name="host"|id="singBoxForm"/);
   assert.doesNotMatch(outboundsTab, /id="listEditor"/);
-  assert.match(routingTab, /id="listEditor"/);
-  assert.match(routingTab, /<select name="target" required>/);
-  assert.match(routingTab, /name="geoUrls"/);
+  assert.match(routingTab, /<mita-routing id="routingView"><\/mita-routing>/);
+  assert.doesNotMatch(routingTab, /id="listEditor"|name="geoUrls"/);
   assert.doesNotMatch(routingTab, /<mita-outbounds|name="config"/);
 });
 
@@ -441,19 +424,19 @@ test('restart bar and Geo sources reflect the server state', async () => {
   state.settings.geo_sources = {geosite: 'https://github.com/o/r/releases/latest/download/geosite.dat'};
   state.geo_dat = {geosite: {url: 'https://github.com/o/r/releases/latest/download/geosite.dat', downloaded_at: '2026-11-24T20:00:00Z', bytes: 3145728}};
   await ctx.load();
-  for (const id of ['#restartBarOutbounds', '#restartBarRouting']) {
-    assert.equal(element(id).dataset.state, 'warn');
-    assert.match(element(id).innerHTML, /needs a restart[\s\S]*data-routing="restart-mita"/);
-  }
-  assert.match(element('[data-dat-status="geosite"]').textContent, /^Downloaded .* · 3\.0 MiB\.$/);
-  assert.equal(element('[data-dat-status="geoip"]').textContent, 'Using MetaCubeX geoip categories.');
+  assert.equal(element('#restartBarOutbounds').dataset.state, 'warn');
+  assert.match(element('#restartBarOutbounds').innerHTML, /needs a restart[\s\S]*data-routing="restart-mita"/);
+  assert.equal(element('#routingView').restartPending, true);
+  assert.equal(element('#routingView').geoDat.geosite.bytes, 3145728);
+  assert.deepEqual(JSON.parse(JSON.stringify(element('#routingView').geoSources)), state.settings.geo_sources);
 
   state.restart_pending = false;
   state.geo_dat = {};
   await ctx.load();
-  assert.equal(element('#restartBarRouting').dataset.state, 'ok');
-  assert.match(element('#restartBarRouting').innerHTML, /Policy changes apply instantly/);
-  assert.equal(element('[data-dat-status="geosite"]').textContent, 'Not downloaded yet.');
+  assert.equal(element('#restartBarOutbounds').dataset.state, 'ok');
+  assert.match(element('#restartBarOutbounds').innerHTML, /Policy changes apply instantly/);
+  assert.equal(element('#routingView').restartPending, false);
+  assert.deepEqual(JSON.parse(JSON.stringify(element('#routingView').geoDat)), {});
 
   let restarted;
   const fetchState = ctx.fetch;
@@ -461,8 +444,7 @@ test('restart bar and Geo sources reflect the server state', async () => {
     if (String(url).endsWith('api/mita/restart')) { restarted = options.method; return {ok: true, json: async () => ({restarted: true})}; }
     return fetchState(url, options);
   };
-  await ctx.onRoutingClick({target: {closest: selector => selector === '[data-routing]'
-    ? {dataset: {routing: 'restart-mita'}, disabled: false, setAttribute() {}} : null}});
+  assert.equal(await element('#routingView').services.restart(), true);
   assert.equal(restarted, 'POST');
   assert.match(element('#msg').textContent, /Mita restarted/);
 });

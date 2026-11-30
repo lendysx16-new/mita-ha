@@ -1350,7 +1350,7 @@ class AdminAssetTests(unittest.TestCase):
     def test_only_bundled_modules_are_served_and_they_exist(self):
         assets = [r for m, r, name in app.ADMIN_ROUTES if name == "asset"][0]
         root = Path(__file__).resolve().parents[1] / "mita" / "web" / "assets"
-        for asset in ("ui.mjs", "traffic.mjs", "users.mjs", "user-detail.mjs", "devices.mjs", "outbounds.mjs", "modal.mjs", "confirm.mjs", "settings.mjs", "notifications.mjs", "vendor/preact.mjs", "vendor/htm.mjs"):
+        for asset in ("ui.mjs", "traffic.mjs", "users.mjs", "user-detail.mjs", "devices.mjs", "outbounds.mjs", "routing.mjs", "modal.mjs", "confirm.mjs", "settings.mjs", "notifications.mjs", "vendor/preact.mjs", "vendor/htm.mjs"):
             self.assertTrue(assets.fullmatch("/assets/" + asset), asset)
             self.assertTrue((root / asset).is_file(), asset)
         modules = sorted(str(p.relative_to(root)) for p in root.rglob("*.mjs"))

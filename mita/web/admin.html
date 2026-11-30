@@ -180,6 +180,7 @@ td.num { font-variant-numeric: tabular-nums; }
 .list-tools .search-box { width: 240px; }
 mita-users { display: block; }
 mita-devices { display: block; }
+mita-routing { display: block; }
 .users-empty { border-top: 1px solid var(--border); margin: 0; }
 .add-user-card { max-width: 780px; }
 /* Tabler-style user cells: tinted avatars, a secondary line and an activity dot. */
@@ -378,8 +379,10 @@ dialog form.outbound-modal-form { display: block; padding: 0; }
 }
 
 /* Routing */
-.routing-editor { display: grid; gap: 14px; padding: 18px 22px; border-bottom: 1px solid var(--border); background: color-mix(in srgb, var(--muted) 30%, var(--card)); }
-.routing-editor textarea { width: 100%; min-width: 0; border: 1px solid var(--input); border-radius: var(--radius-sm); background: var(--card); padding: 9px 11px; font: 12px/1.5 var(--mono); resize: vertical; }
+.routing-modal { width: min(780px, calc(100vw - 32px)); max-height: 90dvh; overflow: auto; }
+.routing-modal form { display: block; padding: 0; }
+.routing-modal .modal-content { padding: 22px; }
+.routing-modal textarea { width: 100%; min-width: 0; border: 1px solid var(--input); border-radius: var(--radius-sm); background: var(--card); padding: 9px 11px; font: 12px/1.5 var(--mono); resize: vertical; }
 .editor-actions { display: flex; justify-content: flex-end; gap: 8px; }
 .routing-table td:first-child { white-space: nowrap; }
 .routing-table .row-actions { white-space: nowrap; }
@@ -397,16 +400,16 @@ dialog form.outbound-modal-form { display: block; padding: 0; }
 .restart-bar .btn { margin-left: auto; }
 .restart-bar:empty { display: none; }
 .routing-restart code { display: inline; padding: 1px 6px; background: var(--card); border-radius: 4px; }
-#routePreview > summary { cursor: pointer; list-style: none; border-bottom: 0; }
-#routePreview > summary::-webkit-details-marker { display: none; }
-#routePreview > summary h2::before { content: "▸ "; color: var(--muted-foreground); }
-#routePreview[open] > summary { border-bottom: 1px solid var(--border); }
-#routePreview[open] > summary h2::before { content: "▾ "; }
+.routing-preview > summary { cursor: pointer; list-style: none; border-bottom: 0; }
+.routing-preview > summary::-webkit-details-marker { display: none; }
+.routing-preview > summary h2::before { content: "▸ "; color: var(--muted-foreground); }
+.routing-preview[open] > summary { border-bottom: 1px solid var(--border); }
+.routing-preview[open] > summary h2::before { content: "▾ "; }
 .route-preview { max-height: 420px; overflow: auto; margin: 0; padding: 12px; border-radius: var(--radius-sm); background: var(--secondary); font: 11px/1.5 var(--mono); }
 .final-row { display: flex; align-items: end; gap: 10px; flex-wrap: wrap; }
 .final-row label { min-width: 220px; }
 @media (max-width: 700px) {
-  .routing-editor { padding: 16px; }
+  .routing-modal .modal-content { padding: 16px; }
   .routing-table .row-actions { white-space: normal; }
   .list-preview { max-width: 100%; }
 }
@@ -462,49 +465,7 @@ dialog form.outbound-modal-form { display: block; padding: 0; }
       </div>
 
       <div id="routingTab" class="tab-panel settings-stack" aria-label="Routing">
-        <div class="status-line restart-bar" id="restartBarRouting" role="status"></div>
-        <section class="card" id="listsCard">
-          <div class="card-header">
-            <div><h2>Routing policies</h2><p class="card-subtitle">awgm-box routes all traffic: each policy sends its domains, networks and GeoSite / GeoIP categories to one saved outbound, directly, or blocks them. Policies are checked top to bottom; the first match wins. Saving applies instantly, without restarting Mita.</p></div>
-            <button id="addList" class="btn" type="button">+ Add policy</button>
-          </div>
-          <form id="listEditor" class="routing-editor" hidden autocomplete="off">
-            <div class="form-grid">
-              <label>Name<input name="name" required maxlength="64" placeholder="e.g. Streaming" spellcheck="false"></label>
-              <label>Outbound<select name="target" required></select><span class="field-help">Pick a saved outbound. Add or change outbounds in the <a href="#/outbounds">Outbounds</a> tab.</span></label>
-              <label class="span-2">Domains (one per line)<textarea name="domains" rows="6" spellcheck="false" autocapitalize="off" placeholder="ru&#10;example.com"></textarea><span class="field-help">A domain also matches its subdomains: <code>ru</code> covers the whole .ru zone, <code>example.com</code> covers <code>www.example.com</code>. <code>*.ru</code> and <code>.ru</code> are accepted and mean the same.</span></label>
-              <label class="span-2">IP networks (one CIDR per line)<textarea name="ipRanges" rows="3" spellcheck="false" autocapitalize="off" placeholder="198.51.100.0/24"></textarea></label>
-              <label class="span-2">GeoSite / GeoIP categories (optional, one per line)<textarea name="geoUrls" rows="3" spellcheck="false" autocapitalize="off" placeholder="geosite:youtube&#10;geosite:telegram&#10;geoip:telegram"></textarea><span class="field-help">Write <code>geosite:&lt;name&gt;</code> for domains or <code>geoip:&lt;name&gt;</code> for IP networks, using the category names from <a href="https://github.com/MetaCubeX/meta-rules-dat/tree/sing/geo" target="_blank" rel="noopener noreferrer">MetaCubeX/meta-rules-dat</a> (e.g. youtube, google, telegram, netflix, openai, category-ads-all). A GitHub link to any sing-box source .json works too. Up to 8; downloaded on save and refreshed daily.</span></label>
-              <label class="span-2">Import GeoSite / GeoIP file<input name="geoFiles" type="file" accept=".json,application/json" multiple><span class="field-help" data-import-status role="status"></span><span class="field-help">sing-box source rule sets. Domain suffixes and CIDRs are added to the fields above; other selectors are skipped.</span></label>
-            </div>
-            <div class="editor-actions"><button class="btn btn-secondary" type="button" data-cancel-editor>Cancel</button><button class="btn" type="submit" data-save-list>Save policy</button></div>
-          </form>
-          <div class="table-scroll"><table class="routing-table">
-            <thead><tr><th>#</th><th>Policy</th><th>Destinations</th><th>Outbound</th><th><span class="sr-only">Actions</span></th></tr></thead>
-            <tbody id="listRows"></tbody>
-          </table></div>
-          <form id="finalForm" class="card-actions final-row">
-            <label>Everything else<select name="target" id="routingFinal"></select></label>
-            <span class="field-help">Traffic no policy matched.</span>
-            <button id="saveFinal" class="btn btn-secondary" type="submit">Save</button>
-          </form>
-        </section>
-        <form class="card" id="geoSourcesForm" autocomplete="off">
-          <div class="card-header"><div><h2>Geo sources</h2><p class="card-subtitle">Where <code>geosite:</code> and <code>geoip:</code> categories come from. Leave a field empty to use MetaCubeX categories; set a v2ray <code>.dat</code> link to read categories from it instead, for example Runet Freedom's <code>geosite:ru-blocked</code>.</p></div></div>
-          <div class="card-body">
-            <div class="form-grid">
-              <label class="span-2">geosite.dat URL (optional)<input name="geosite" type="url" spellcheck="false" placeholder="https://github.com/runetfreedom/russia-v2ray-rules-dat/releases/latest/download/geosite.dat"><span class="field-help" data-dat-status="geosite"></span></label>
-              <label class="span-2">geoip.dat URL (optional)<input name="geoip" type="url" spellcheck="false" placeholder="https://github.com/runetfreedom/russia-v2ray-rules-dat/releases/latest/download/geoip.dat"><span class="field-help" data-dat-status="geoip"></span></label>
-            </div>
-            <p class="field-help">Links must point to GitHub (including release downloads) or jsDelivr. Files are downloaded on save, cached, and refreshed daily together with the categories. Category names are those inside the file, e.g. <code>geosite:ru-blocked</code>, <code>geoip:ru-blocked</code>; <code>geosite:google@cn</code> keeps only entries with that attribute.</p>
-          </div>
-          <div class="card-actions"><button id="saveGeoSources" class="btn" type="submit">Save Geo sources</button></div>
-        </form>
-        <section class="card" id="routePreviewCard">
-          <details id="routePreview"><summary class="card-header"><div><h2>Generated awgm-box route</h2><p class="card-subtitle">Read-only: the routing rules awgm-box runs, built from the policies above.</p></div></summary>
-            <div class="card-body"><pre id="routePreviewJson" class="route-preview">Routing is off until you add an outbound or a policy.</pre></div>
-          </details>
-        </section>
+        <mita-routing id="routingView"></mita-routing>
       </div>
 
       <div id="notificationsTab" class="tab-panel settings-stack" aria-label="Notifications">
@@ -544,7 +505,6 @@ function html(strings, ...values) {
   return raw(strings.reduce((out, s, i) => out + s + (i < values.length ? renderValue(values[i]) : ''), ''));
 }
 function setHTML(el, content) { el.innerHTML = renderValue(content); }
-const attr = (name, on) => on ? raw(' ' + name) : '';
 
 /* ---------- API ---------- */
 const BASE_URL = (() => {
@@ -839,15 +799,6 @@ function renderSettings() {
   $('#notificationsView').outbounds = (state.settings.outbounds || []).map(outbound => outbound.name);
 }
 
-function fillSettings(s) {
-  // Filled here (on load and after saves), not on every refresh, so polling never
-  // overwrites a URL that is being typed.
-  const geoForm = $('#geoSourcesForm');
-  if (geoForm.elements) {
-    for (const kind of ['geosite', 'geoip']) geoForm.elements[kind].value = (s.geo_sources || {})[kind] || '';
-  }
-
-}
 /* ---------- Load ---------- */
 async function load() {
   const data = await api.state();
@@ -988,33 +939,13 @@ function readGeoRuleSet(source) {
 // Outbounds live in settings.outbounds (each one runs inside awgm-box) and are edited
 // through /api/outbounds. Routing policies are Mita egress rules that reference an
 // outbound by name; they are saved as a whole through /api/settings.
-const routingEdit = {list: null};  // policy index; -1 for new
-
 function currentEgress() {
   const egress = JSON.parse(JSON.stringify(state.settings.egress || {}));
   return {proxies: egress.proxies || [], rules: egress.rules || []};
 }
 const savedOutbounds = () => state.settings.outbounds || [];
-// Mirrors the backend: MetaCubeX category URLs are shown as geosite:name / geoip:name.
-const GEO_CATEGORY_PREFIX = 'https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/';
-function geoLabel(url) {
-  const match = url.startsWith(GEO_CATEGORY_PREFIX) && /^(geosite|geoip)\/(.+)\.json$/.exec(url.slice(GEO_CATEGORY_PREFIX.length));
-  return match ? match[1] + ':' + match[2] : url;
-}
-const uniqueLines = text => [...new Set(String(text || '').split(/\r?\n/).map(v => v.trim()).filter(Boolean))];
 const plural = (n, one, many) => n + ' ' + (n === 1 ? one : many);
 
-function outboundNames() {
-  return savedOutbounds().map(o => o.name);
-}
-function ruleTargetValue(rule) {
-  return rule.action === 'PROXY' ? 'proxy:' + (rule.proxyNames || [])[0] : rule.action;
-}
-function ruleTargetLabel(rule) {
-  if (rule.action === 'DIRECT') return 'Direct';
-  if (rule.action === 'REJECT') return 'Block';
-  return (rule.proxyNames || []).join(', ');
-}
 function renderOutbounds() {
   const view = $('#outboundsView');
   view.outbounds = savedOutbounds();
@@ -1067,22 +998,9 @@ function renderRestartBars() {
   const text = state.restart_pending
     ? 'Mita needs a restart to pick up new or removed outbounds (for per-account outbounds). Active connections drop for a few seconds.'
     : 'Mita is up to date. Policy changes apply instantly through awgm-box.';
-  for (const id of ['#restartBarOutbounds', '#restartBarRouting']) {
-    const bar = $(id);
-    bar.dataset.state = state.restart_pending ? 'warn' : 'ok';
-    setHTML(bar, html`<span>${text}</span><button type="button" class="btn btn-sm ${state.restart_pending ? '' : 'btn-secondary'}" data-routing="restart-mita">Restart Mita</button>`);
-  }
-}
-function renderGeoSources() {
-  const sources = state.settings.geo_sources || {};
-  for (const kind of ['geosite', 'geoip']) {
-    const info = (state.geo_dat || {})[kind];
-    const el = $('[data-dat-status="' + kind + '"]');
-    el.textContent = !sources[kind] ? 'Using MetaCubeX ' + kind + ' categories.'
-      : info && info.url === sources[kind]
-        ? 'Downloaded ' + displayRelativeTime(info.downloaded_at) + (info.bytes ? ' · ' + (info.bytes / 1048576).toFixed(1) + ' MiB' : '') + '.'
-        : 'Not downloaded yet.';
-  }
+  const bar = $('#restartBarOutbounds');
+  bar.dataset.state = state.restart_pending ? 'warn' : 'ok';
+  setHTML(bar, html`<span>${text}</span><button type="button" class="btn btn-sm ${state.restart_pending ? '' : 'btn-secondary'}" data-routing="restart-mita">Restart Mita</button>`);
 }
 
 function renderRouting() {
@@ -1090,178 +1008,53 @@ function renderRouting() {
   for (const id of ROUTING_TABS) $('.tab[data-tab="' + id + '"]').hidden = !enabled;
   if (!enabled) return;
   renderRestartBars();
-  renderGeoSources();
-  const final = state.settings.routing_final || 'direct';
-  const finalTargets = [{value: 'direct', label: 'Direct (no proxy)'}, {value: 'block', label: 'Block'},
-    ...outboundNames().map(name => ({value: name, label: name}))];
-  setHTML($('#routingFinal'), finalTargets.map(t => html`<option value="${t.value}"${attr('selected', t.value === final)}>${t.label}</option>`));
-  if (document.activeElement !== $('#routingFinal')) $('#routingFinal').value = final;
-  $('#routePreviewJson').textContent = state.sing_box_route
-    ? JSON.stringify(state.sing_box_route, null, 2) : 'Routing is off until you add an outbound or a policy.';
   renderSingBoxStatus();
   renderOutbounds();
-  const egress = currentEgress();
-  const snapshots = state.settings.geo_snapshots || {};
-
-  const listRows = egress.rules.map((rule, index) => {
-    const domains = rule.domainNames || [];
-    const ranges = rule.ipRanges || [];
-    const urls = rule.geoUrls || [];
-    const remote = urls.reduce((n, url) => n + ((snapshots[url] || {}).domains || 0) + ((snapshots[url] || {}).ip_ranges || 0), 0);
-    const preview = [...domains, ...ranges].slice(0, 4).join(', ') + (domains.length + ranges.length > 4 ? ', …' : '');
-    const counts = [domains.length ? plural(domains.length, 'domain', 'domains') : '',
-      ranges.length ? plural(ranges.length, 'network', 'networks') : '',
-      urls.length ? urls.map(geoLabel).join(', ') + ' (' + remote + ' entries)' : ''].filter(Boolean).join(' · ');
-    return html`<tr>
-      <td data-label="#">${index + 1}</td>
-      <td data-label="Policy"><strong>${rule.name || 'Unnamed policy'}</strong></td>
-      <td data-label="Destinations">${counts}<span class="list-preview" title="${preview}">${preview}</span></td>
-      <td data-label="Outbound"><span class="badge ${rule.action === 'REJECT' ? 'badge-warning' : 'badge-subtle'} target-badge">${ruleTargetLabel(rule)}</span></td>
-      <td class="row-actions">
-        <button type="button" class="btn btn-secondary btn-sm" data-routing="move-list" data-index="${index}" data-step="-1"${attr('disabled', index === 0)} aria-label="Move up" title="Move up">↑</button>
-        <button type="button" class="btn btn-secondary btn-sm" data-routing="move-list" data-index="${index}" data-step="1"${attr('disabled', index === egress.rules.length - 1)} aria-label="Move down" title="Move down">↓</button>
-        <button type="button" class="btn btn-secondary btn-sm" data-routing="edit-list" data-index="${index}">Edit</button>
-        <button type="button" class="btn btn-danger btn-sm" data-routing="delete-list" data-index="${index}">Delete</button>
-      </td></tr>`;
-  });
-  setHTML($('#listRows'), listRows.length ? listRows
-    : html`<tr><td colspan="5" class="table-empty">No policies yet. All traffic connects directly.</td></tr>`);
+  const view = $('#routingView');
+  view.egress = currentEgress();
+  view.outbounds = savedOutbounds().map(outbound => outbound.name);
+  view.snapshots = state.settings.geo_snapshots || {};
+  view.finalTarget = state.settings.routing_final || 'direct';
+  view.geoSources = state.settings.geo_sources || {};
+  view.geoDat = state.geo_dat || {};
+  view.route = state.sing_box_route;
+  view.restartPending = state.restart_pending === true;
+  view.services = {
+    clock: {displayRelativeTime}, toast, confirm: confirmAction, readGeoRuleSet,
+    saveEgress: (egress, success) => mutate(null, () => api.saveSettings({egress}), success + ' awgm-box applied it.'),
+    saveFinal: target => mutate(null, () => api.saveSettings({routing_final: target}),
+      'Everything else saved; awgm-box applied it.'),
+    saveGeoSources: sources => mutate(null, () => api.saveSettings({geo_sources: sources}),
+      'Geo sources saved; categories re-read and applied.'),
+    restart: async () => {
+      if (!await confirmAction('Restart Mita?',
+        'Mita applies the saved outbounds and routing. Active connections drop for a few seconds; this panel stays available.',
+        'Restart')) return false;
+      return mutate(null, () => api.restartMita(), 'Mita restarted with the saved settings.');
+    },
+  };
 }
 
-function routeTargets() {
-  return [...outboundNames().map(name => ({value: 'proxy:' + name, label: name})),
-    {value: 'DIRECT', label: 'Direct (no proxy)'}, {value: 'REJECT', label: 'Block'}];
-}
-function closeListEditor() {
-  routingEdit.list = null;
-  const form = $('#listEditor');
-  form.hidden = true;
-  if (typeof form.reset === 'function') form.reset();
-}
-function openListEditor(index) {
-  const form = $('#listEditor');
-  const egress = currentEgress();
-  const rule = index >= 0 ? egress.rules[index] : null;
-  routingEdit.list = index;
-  const f = form.elements;
-  const targets = routeTargets();
-  const selected = rule ? ruleTargetValue(rule) : targets[0].value;
-  setHTML(f.target, targets.map(t => html`<option value="${t.value}"${attr('selected', t.value === selected)}>${t.label}</option>`));
-  f.target.value = selected;
-  f.name.value = rule ? rule.name || '' : '';
-  f.domains.value = rule ? (rule.domainNames || []).join('\n') : '';
-  f.ipRanges.value = rule ? (rule.ipRanges || []).join('\n') : '';
-  f.geoUrls.value = rule ? (rule.geoUrls || []).map(geoLabel).join('\n') : '';
-  form.querySelector('[data-import-status]').textContent = '';
-  form.hidden = false;
-  f.name.focus();
-}
-
-async function saveEgress(egress, button, success) {
-  const ok = await mutate(button, () => api.saveSettings({egress}), success + ' awgm-box applied it.');
-  if (ok) fillSettings(state.settings);
-  return ok;
-}
-
-function listFromEditor() {
-  const f = $('#listEditor').elements;
-  const egress = currentEgress();
-  const domains = uniqueLines(f.domains.value);
-  const ipRanges = uniqueLines(f.ipRanges.value);
-  const geoUrls = uniqueLines(f.geoUrls ? f.geoUrls.value : '');
-  if (!domains.length && !ipRanges.length && !geoUrls.length) throw new Error('Add a domain, an IP network or a GeoSite / GeoIP category.');
-  const target = f.target.value;
-  const rule = {name: f.name.value.trim(), domainNames: domains, ipRanges,
-    action: target.startsWith('proxy:') ? 'PROXY' : target,
-    proxyNames: target.startsWith('proxy:') ? [target.slice(6)] : []};
-  if (geoUrls.length) rule.geoUrls = geoUrls;
-  if (routingEdit.list >= 0) egress.rules[routingEdit.list] = rule; else egress.rules.push(rule);
-  return egress;
-}
-
-$('#finalForm').addEventListener('submit', async e => {
-  e.preventDefault();
-  await mutate($('#saveFinal'), () => api.saveSettings({routing_final: $('#routingFinal').value}),
-    'Everything else saved; awgm-box applied it.');
-});
-$('#geoSourcesForm').addEventListener('submit', async e => {
-  e.preventDefault();
-  const f = $('#geoSourcesForm').elements;
-  await mutate($('#saveGeoSources'), () => api.saveSettings({
-    geo_sources: {geosite: f.geosite.value.trim(), geoip: f.geoip.value.trim()},
-  }), 'Geo sources saved; categories re-read and applied.');
-  fillSettings(state.settings);
-});
-$('#addList').onclick = () => openListEditor(-1);
-$('#listEditor').addEventListener('submit', async e => {
-  e.preventDefault();
-  let egress;
-  try { egress = listFromEditor(); } catch (error) { toast(error.message, 'error'); return; }
-  if (await saveEgress(egress, e.submitter || $('#listEditor').querySelector('[data-save-list]'), 'Policy saved.')) closeListEditor();
-});
-$('#listEditor').addEventListener('change', async e => {
-  if (e.target.name !== 'geoFiles') return;
-  const input = e.target;
-  const f = $('#listEditor').elements;
-  try {
-    const files = Array.from(input.files);
-    if (files.reduce((sum, file) => sum + file.size, 0) > 4 * 1024 * 1024) throw new Error('Choose rule sets totaling at most 4 MiB.');
-    const lists = await Promise.all(files.map(file => file.text().then(text => readGeoRuleSet(JSON.parse(text)))));
-    f.domains.value = uniqueLines([f.domains.value, ...lists.flatMap(l => l.domains)].join('\n')).join('\n');
-    f.ipRanges.value = uniqueLines([f.ipRanges.value, ...lists.flatMap(l => l.ipRanges)].join('\n')).join('\n');
-    const skipped = [...new Set(lists.flatMap(l => l.skipped))].sort();
-    $('#listEditor').querySelector('[data-import-status]').textContent = skipped.length ? 'Skipped: ' + skipped.join(', ') : 'Imported.';
-  } catch (error) {
-    toast(error.message, 'error');
-  } finally {
-    input.value = '';
-  }
-});
 async function onRoutingClick(e) {
-  if (e.target.closest('[data-cancel-editor]')) {
-    closeListEditor();
-    return;
-  }
   const button = e.target.closest('[data-routing]');
-  if (!button) return;
-  const index = Number(button.dataset.index);
-  const egress = currentEgress();
-  switch (button.dataset.routing) {
-    case 'restart-mita': {
-      if (!await confirmAction('Restart Mita?', 'Mita applies the saved outbounds and routing. Active connections drop for a few seconds; this panel stays available.', 'Restart')) return;
-      await mutate(button, () => api.restartMita(), 'Mita restarted with the saved settings.');
-      break;
-    }
-    case 'edit-list': openListEditor(index); break;
-    case 'delete-list': {
-      const rule = egress.rules[index];
-      if (!await confirmAction('Delete policy ' + (rule.name || index + 1) + '?', 'Its destinations will fall through to the next policy.', 'Delete')) return;
-      egress.rules.splice(index, 1);
-      await saveEgress(egress, button, 'Policy deleted.');
-      break;
-    }
-    case 'move-list': {
-      const target = index + Number(button.dataset.step);
-      if (target < 0 || target >= egress.rules.length) return;
-      [egress.rules[index], egress.rules[target]] = [egress.rules[target], egress.rules[index]];
-      await saveEgress(egress, button, 'Policy order saved.');
-      break;
-    }
-  }
+  if (!button || button.dataset.routing !== 'restart-mita') return;
+  if (!await confirmAction('Restart Mita?',
+    'Mita applies the saved outbounds and routing. Active connections drop for a few seconds; this panel stays available.',
+    'Restart')) return;
+  await mutate(button, () => api.restartMita(), 'Mita restarted with the saved settings.');
 }
 $('#outboundsTab').addEventListener('click', onRoutingClick);
-$('#routingTab').addEventListener('click', onRoutingClick);
 
 /* ---------- Boot ---------- */
 // Each module defines a <mita-*> element; properties set before it loads are picked up on upgrade.
 for (const [module, panel] of [['users', 'usersTab'], ['user-detail', 'userDetailTab'], ['devices', 'devicesTab'],
   ['outbounds', 'outboundsTab'], ['traffic', 'trafficTab'], ['confirm', 'confirmDialog'],
-  ['notifications', 'notificationsTab'], ['settings', 'confTab']]) {
+  ['routing', 'routingView'], ['notifications', 'notificationsTab'], ['settings', 'confTab']]) {
   import(new URL('assets/' + module + '.mjs', BASE_URL).href)
     .catch(e => { $('#' + panel).textContent = 'Unable to load this view: ' + e.message; });
 }
 load()
-  .then(() => { fillSettings(state.settings); applyRoute(); syncPolling(); })
+  .then(() => { applyRoute(); syncPolling(); })
   .catch(e => {
     $('#usersView').error = e.message;
     $('#devicesView').error = e.message;
