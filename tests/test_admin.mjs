@@ -4,22 +4,28 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 
 const html = fs.readFileSync(new URL('../mita/web/admin.html', import.meta.url), 'utf8');
+const routerSource = fs.readFileSync(new URL('../mita/web/assets/router.mjs', import.meta.url), 'utf8');
 const script = /<script>([\s\S]*?)<\/script>/.exec(html)?.[1];
 assert.ok(script, 'Admin UI must expose its client-side script');
 
 test('overview is a compact directory, while account actions are on user detail', () => {
-  const directory = /<div id="usersTab"[\s\S]*?(?=<div id="userDetailTab")/.exec(html)?.[0] || '';
-  const detail = /<div id="userDetailTab"[\s\S]*?(?=<div id="devicesTab")/.exec(html)?.[0] || '';
-  const deviceDirectory = /<div id="devicesTab"[\s\S]*?(?=<div id="trafficTab")/.exec(html)?.[0] || '';
-  const settings = html.slice(html.indexOf('<div id="confTab"'));
+  const directory = /panel\('usersTab'[\s\S]*?(?=panel\('userDetailTab')/.exec(routerSource)?.[0] || '';
+  const detail = /panel\('userDetailTab'[\s\S]*?(?=panel\('devicesTab')/.exec(routerSource)?.[0] || '';
+  const deviceDirectory = /panel\('devicesTab'[\s\S]*?(?=panel\('trafficTab')/.exec(routerSource)?.[0] || '';
+  const settings = routerSource.slice(routerSource.indexOf("panel('confTab'"));
   assert.match(directory, /<mita-users id="usersView"><\/mita-users>/);
   assert.doesNotMatch(directory, /Subscription base URL|id="detailRotate"|id="detailDelete"|id="host"/);
   assert.match(detail, /id="backToUsers"/);
   assert.match(detail, /<mita-user-detail id="userDetailView"><\/mita-user-detail>/);
-  assert.match(html, /<div id="trafficTab"[^>]*>\s*<mita-traffic id="trafficView"><\/mita-traffic>/);
-  assert.match(deviceDirectory, /<table class="device-directory-table">/);
+  assert.match(routerSource, /panel\('trafficTab'[\s\S]*?<mita-traffic id="trafficView"><\/mita-traffic>/);
+  assert.match(deviceDirectory, /<mita-devices id="devicesView"><\/mita-devices>/);
+  assert.match(routerSource, /<mita-routing id="routingView"><\/mita-routing>/);
+  assert.match(html, /<mita-router-view id="routerView"><\/mita-router-view>/);
+  assert.match(html, /<mita-sidebar class="sidebar" id="sidebarView"><\/mita-sidebar>/);
+  assert.match(html, /<mita-topbar class="topbar" id="topbarView" role="banner"><\/mita-topbar>/);
+  assert.match(html, /<mita-overview id="overviewView"><\/mita-overview>/);
   assert.match(settings, /<mita-settings id="settingsView"><\/mita-settings>/);
-  assert.match(html, /<div id="notificationsTab"[^>]*>\s*<mita-notifications id="notificationsView"><\/mita-notifications>/);
+  assert.match(routerSource, /panel\('notificationsTab'[\s\S]*?<mita-notifications id="notificationsView"><\/mita-notifications>/);
   assert.match(html, /@media \(max-width: 700px\)[\s\S]*?\.user-table tr \{ display: grid/);
 });
 
@@ -39,12 +45,6 @@ function setup(overrides = {}) {
     }
     return values.get(key);
   }
-  const panels = ['usersTab','userDetailTab','devicesTab','trafficTab','notificationsTab','confTab']
-    .map((id, index) => ({ id, classList: { active: index === 0, toggle(name, value) { if(name === 'active') this.active=value; } } }));
-  const tabs = ['usersTab','devicesTab','trafficTab','notificationsTab','confTab'].map(tab=>({
-    dataset: {tab}, classList: { active: false, toggle(name,value) { if(name==='active')this.active=value; } },
-    setAttribute() {},
-  }));
   const state = { outbound_enabled: overrides.outboundEnabled, users: [{
     username: 'alice', allow_private_ip: false, allow_loopback_ip: false,
     legacy_enabled: true, device_limit: 2, subscription_url: 'https://vpn.example/sub/SECRET_TOKEN',
@@ -58,15 +58,8 @@ function setup(overrides = {}) {
   const document = {
     title: '', hidden: false,
     addEventListener() {},
-    querySelector(selector) {
-      if (selector === '.tab-panel.active') return panels.find(p=>p.classList.active);
-      return element(selector);
-    },
-    querySelectorAll(selector) {
-      if (selector === '[data-tab]' || selector === '.tab') return tabs;
-      if (selector === '.tab-panel') return panels;
-      return [];
-    },
+    querySelector: element,
+    querySelectorAll() { return []; },
   };
   const ctx = vm.createContext({
     document,
@@ -83,12 +76,29 @@ function setup(overrides = {}) {
   element('#settingsView').refreshStatuses = async () => {};
   element('#notificationsView').load = async () => {};
   element('#trafficView').refresh = async () => { ctx.trafficRefreshes = (ctx.trafficRefreshes || 0) + 1; };
+  const paths = {usersTab: 'users', userDetailTab: 'users', devicesTab: 'devices', trafficTab: 'traffic',
+    outboundsTab: 'outbounds', routingTab: 'routing', notificationsTab: 'notifications', confTab: 'settings'};
+  element('#routerView').navigate = (tab, username) => {
+    ctx.location.hash = tab === 'userDetailTab' && username ? '#/users/' + encodeURIComponent(username)
+      : '#/' + (paths[tab] || 'users');
+  };
+  element('#routerView').resolve = (hash, users, enabled) => {
+    const [slug, value] = String(hash || '').replace(/^#\/?/, '').split('/');
+    if (slug === 'users' && value) {
+      let username = value;
+      try { username = decodeURIComponent(value); } catch (_) { /* unknown */ }
+      return users.some(user => user.username === username)
+        ? {tab: 'userDetailTab', username} : {tab: 'usersTab', username: null};
+    }
+    const tab = Object.keys(paths).find(key => key !== 'userDetailTab' && paths[key] === slug) || 'usersTab';
+    return {tab: !enabled && ['outboundsTab', 'routingTab'].includes(tab) ? 'usersTab' : tab, username: null};
+  };
   vm.runInContext(script, ctx, {filename:'admin.html'});
-  return { ctx, element, panels, tabs, state };
+  return { ctx, element, state };
 }
 
 test('Notifications loads when opened and its services hit the notification endpoints', async () => {
-  const {ctx, element, panels, state} = setup();
+  const {ctx, element, state} = setup();
   state.settings.outbounds = [{name: 'nl'}];
   let loads = 0;
   element('#notificationsView').load = async () => { loads++; };
@@ -97,7 +107,7 @@ test('Notifications loads when opened and its services hit the notification endp
   ctx.location.hash = '#/notifications';
   ctx.applyRoute();
   await new Promise(resolve => setImmediate(resolve));
-  assert.equal(panels.find(p => p.id === 'notificationsTab').classList.active, true);
+  assert.equal(element('#routerView').activeTab, 'notificationsTab');
   assert.equal(loads, 1);
 
   const requests = [];
@@ -119,29 +129,29 @@ test('Notifications loads when opened and its services hit the notification endp
   assert.ok(requests.filter(([, method]) => method !== 'GET').every(([, , type]) => type === 'application/json'));
 });
 test('user directory hides tokens; profile and device table link to owner', async () => {
-  const {ctx,element,panels,tabs} = setup();
+  const {ctx,element} = setup();
   await ctx.load();
   assert.deepEqual(element('#usersView').users.map(u => u.username), ['alice']);
   assert.equal(element('#usersView').error, '');
-  assert.match(element('#deviceUsers').innerHTML, /data-open-user="alice"/);
-  assert.match(element('#deviceUsers').innerHTML, /sensitive-hwid/);
+  assert.equal(element('#devicesView').users[0].devices[0].hwid, 'sensitive-hwid');
+  assert.equal(element('#devicesView').error, '');
 
   ctx.openUser('alice');
-  assert.equal(panels.find(p=>p.id==='userDetailTab').classList.active, true);
-  assert.equal(tabs.find(t=>t.dataset.tab==='usersTab').classList.active, true);
-  assert.equal(element('.stat-grid').hidden, true);
+  assert.equal(element('#routerView').activeTab, 'userDetailTab');
+  assert.equal(element('#sidebarView').activeTab, 'userDetailTab');
+  assert.equal(element('#overviewView').activeTab, 'userDetailTab');
   const view = element('#userDetailView');
   assert.equal(view.user.username, 'alice');
   assert.equal(view.canDelete, false, 'the last remaining user cannot be deleted');
   await view.services.copyText(view.user.subscription_url);
   assert.equal(ctx.copied, 'https://vpn.example/sub/SECRET_TOKEN');
-  element('#backToUsers').onclick();
-  assert.equal(panels.find(p=>p.id==='usersTab').classList.active, true);
-  assert.equal(element('.stat-grid').hidden, false);
+  element('#routerView').listeners.back();
+  assert.equal(element('#routerView').activeTab, 'usersTab');
+  assert.equal(element('#overviewView').activeTab, 'usersTab');
 });
 
 test('Users view gets services that create a user and reload; device directory opens owner', async () => {
-  const {ctx,element,panels,state} = setup();
+  const {ctx,element,state} = setup();
   await ctx.load();
   const view = element('#usersView');
   assert.equal(view.defaultAllowPrivate, false);
@@ -158,26 +168,36 @@ test('Users view gets services that create a user and reload; device directory o
   assert.equal(view.users, state.users, 'the view is refreshed after creating a user');
   ctx.setTab('devicesTab');
   ctx.openUser('alice');
-  assert.equal(panels.find(p=>p.id==='userDetailTab').classList.active, true);
-  element('#backToUsers').onclick();
-  assert.equal(panels.find(p=>p.id==='devicesTab').classList.active, true);
+  assert.equal(element('#routerView').activeTab, 'userDetailTab');
+  element('#routerView').listeners.back();
+  assert.equal(element('#routerView').activeTab, 'devicesTab');
 });
 
-test('rendered markup escapes user-controlled values', async () => {
-  const {ctx,element} = setup({extraUsers: [{
-    username: 'bob', allow_private_ip: true, allow_loopback_ip: false, legacy_enabled: false, device_limit: 0,
-    subscription_url: 'https://vpn.example/sub/OTHER',
-    devices: [{id: 'fedcba9876543210', name: '<img src=x onerror=alert(1)>', hwid: 'hw"id', last_seen: '', os: '', os_version: ''}],
-  }]});
+test('device directory receives clock and users from the admin state', async () => {
+  const {ctx, element, state} = setup();
   await ctx.load();
-  const devices = element('#deviceUsers').innerHTML;
-  assert.doesNotMatch(devices, /<img/);
-  assert.match(devices, /&lt;img src=x/);
-  assert.match(devices, /hw&quot;id/);
+  const view = element('#devicesView');
+  assert.equal(view.users, state.users);
+  assert.equal(view.services.clock.parseTime('2026-11-30T12:00:00Z'), Date.parse('2026-11-30T12:00:00Z'));
+  assert.equal(view.services.clock.displayTime(''), '—');
+});
+
+test('Preact shell receives user counts and navigation keeps deep-linkable tab state', async () => {
+  const {ctx, element, state} = setup();
+  await ctx.load();
+  assert.equal(element('#sidebarView').activeTab, 'usersTab');
+  assert.equal(element('#sidebarView').outboundEnabled, false);
+  assert.equal(element('#overviewView').users, state.users);
+  assert.equal(element('#overviewView').description, 'Manage access, credentials and subscriptions.');
+  assert.equal(element('#topbarView').title, 'Users');
+  element('#sidebarView').listeners.navigate({detail: {tab: 'devicesTab'}});
+  assert.equal(ctx.location.hash, '#/devices');
+  assert.equal(element('#sidebarView').activeTab, 'devicesTab');
+  assert.equal(element('#overviewView').activeTab, 'devicesTab');
 });
 
 test('routing writes a deep-linkable hash and restores it', async () => {
-  const {ctx,element,panels} = setup();
+  const {ctx,element} = setup();
   await ctx.load();
   ctx.openUser('alice');
   assert.equal(ctx.location.hash, '#/users/alice');
@@ -187,14 +207,15 @@ test('routing writes a deep-linkable hash and restores it', async () => {
   assert.equal(ctx.trafficRefreshes, 1, 'opening Traffic refreshes the view');
   ctx.location.hash = '#/users/alice';
   ctx.applyRoute();
-  assert.equal(panels.find(p=>p.id==='userDetailTab').classList.active, true);
+  assert.equal(element('#routerView').activeTab, 'userDetailTab');
   ctx.location.hash = '#/users/nobody';
   ctx.applyRoute();
-  assert.equal(panels.find(p=>p.id==='usersTab').classList.active, true);
+  assert.equal(element('#routerView').activeTab, 'usersTab');
   ctx.location.hash = '#/settings';
   ctx.applyRoute();
-  assert.equal(panels.find(p=>p.id==='confTab').classList.active, true);
-  assert.equal(element('#pageTitle').textContent, 'Settings');
+  assert.equal(element('#routerView').activeTab, 'confTab');
+  assert.equal(element('#overviewView').title, 'Settings');
+  assert.equal(element('#topbarView').title, 'Settings');
 });
 
 test('user detail gets the outbound state it renders', async () => {
@@ -217,24 +238,18 @@ test('user detail gets the outbound state it renders', async () => {
   await ctx.load();
   assert.deepEqual([...view.pendingProxyOutbounds], []);
   assert.equal(view.user, null, 'the detail view is cleared');
-  assert.equal(element('#pageTitle').textContent, 'Users', 'a deleted user returns to the directory');
+  assert.equal(element('#overviewView').title, 'Users', 'a deleted user returns to the directory');
 });
-test('device directory filters by owner, name or HWID', async () => {
+test('device directory receives refreshed data without re-creating the view', async () => {
   const {ctx,element} = setup({extraUsers: [{
     username: 'bob', allow_private_ip: false, allow_loopback_ip: false, legacy_enabled: true, device_limit: 0,
     subscription_url: 'https://vpn.example/sub/OTHER',
     devices: [{id: 'fedcba9876543210', name: 'Phone', hwid: 'phone-hwid', last_seen: '2026-10-11T13:00:00Z', os: 'iOS', os_version: '18'}],
   }]});
   await ctx.load();
-  assert.equal(element('#deviceCount').textContent, '2 devices');
-  assert.ok(element('#deviceUsers').innerHTML.indexOf('Phone') < element('#deviceUsers').innerHTML.indexOf('Laptop'), 'most recent first');
-  element('#deviceSearch').value = 'sensitive';
+  assert.equal(element('#devicesView').users.length, 2);
   ctx.renderDeviceDirectory();
-  assert.match(element('#deviceUsers').innerHTML, /Laptop/);
-  assert.doesNotMatch(element('#deviceUsers').innerHTML, /Phone/);
-  element('#deviceSearch').value = 'zzz';
-  ctx.renderDeviceDirectory();
-  assert.match(element('#deviceUsers').innerHTML, /No devices match/);
+  assert.equal(element('#devicesView').users[1].devices[0].name, 'Phone');
 });
 
 test('user detail services send JSON mutations to the user endpoints', async () => {
@@ -280,8 +295,8 @@ test('routing tab shows Everything else and the generated sing-box route', async
   state.settings.routing_final = 'nl';
   state.sing_box_route = {final: 'direct', rules: [{inbound: ['router'], outbound: 'out-0'}]};
   await ctx.load();
-  assert.match(element('#routingFinal').innerHTML, /value="direct"[\s\S]*value="block"[\s\S]*value="nl" selected/);
-  assert.match(element('#routePreviewJson').textContent, /"outbound": "out-0"/);
+  assert.equal(element('#routingView').finalTarget, 'nl');
+  assert.deepEqual(JSON.parse(JSON.stringify(element('#routingView').route)), state.sing_box_route);
   assert.match(element('#singBoxStatus').textContent, /awgm-box routes all traffic with 1 outbound/);
   state.sing_box_running = false;
   await ctx.load();
@@ -290,8 +305,8 @@ test('routing tab shows Everything else and the generated sing-box route', async
   state.sing_box_route = null;
   await ctx.load();
   assert.match(element('#singBoxStatus').textContent, /Routing is off/);
-  assert.match(element('#routePreviewJson').textContent, /Routing is off/);
-  assert.ok(html.includes('id="finalForm"'));
+  assert.equal(element('#routingView').route, null);
+  assert.match(routerSource, /<mita-routing id="routingView"><\/mita-routing>/);
 });
 
 
@@ -326,7 +341,7 @@ test('GeoIP import keeps valid networks and skips what the server would reject',
 });
 
 
-test('outbounds and routing policies render and policies are built from the editor', async () => {
+test('outbounds and routing policies receive state and mutations through their Preact views', async () => {
   const {ctx, element, state} = setup({outboundEnabled: true});
   state.sing_box_available = true;
   state.sing_box_running = true;
@@ -344,48 +359,29 @@ test('outbounds and routing policies render and policies are built from the edit
   };
   state.users[0].proxy_outbound = 'nl';
   await ctx.load();
-  assert.equal(element('.tab[data-tab="outboundsTab"]').hidden, false);
-  assert.equal(element('.tab[data-tab="routingTab"]').hidden, false);
+  assert.equal(element('#sidebarView').outboundEnabled, true);
   assert.match(element('#singBoxStatus').textContent, /Routing is off|routes all traffic/);
-  const outbounds = element('#outboundRows').innerHTML;
-  assert.match(outbounds, /Hysteria2[\s\S]*hy\.example:8443/);
-  assert.match(outbounds, /VLESS REALITY/);
-  assert.doesNotMatch(outbounds, /SECRET/);
-  assert.match(outbounds, /1 policy · 1 account/);
-  assert.match(outbounds, /data-routing="delete-outbound" data-name="nl" disabled/, 'used outbound cannot be deleted');
-  assert.match(outbounds, /data-routing="delete-outbound" data-name="de" title/, 'unused outbound can be deleted');
-  const lists = element('#listRows').innerHTML;
-  assert.match(lists, /Streaming &lt;b&gt;/);
-  assert.match(lists, /2 domains · 1 network · geosite:youtube, https:\/\/raw\.githubusercontent\.com\/o\/r\/main\/g\.json \(133 entries\)/);
-  assert.match(lists, />Block</);
-  assert.match(lists, /Unnamed policy/);
-  assert.match(lists, /data-step="-1" disabled/);
-
-  const fields = {name: {value: ''}, target: {value: '', innerHTML: ''}, domains: {value: ''}, ipRanges: {value: ''}, geoUrls: {value: ''}};
-  fields.name.focus = () => {};
-  Object.assign(element('#listEditor'), {elements: fields, querySelector: () => ({textContent: ''})});
-  ctx.openListEditor(-1);
-  assert.match(fields.target.innerHTML, /value="proxy:nl"[\s\S]*value="proxy:de"[\s\S]*value="DIRECT"[\s\S]*value="REJECT"/);
-  fields.name.value = ' Work ';
-  fields.target.value = 'proxy:de';
-  fields.domains.value = 'corp.example\n\n corp.example \nmail.example';
-  fields.geoUrls.value = 'geosite:telegram\ngeoip:telegram';
-  const egress = ctx.listFromEditor();
-  assert.deepEqual(JSON.parse(JSON.stringify(egress.rules[2])), {
-    name: 'Work', domainNames: ['corp.example', 'mail.example'], ipRanges: [],
-    action: 'PROXY', proxyNames: ['de'], geoUrls: ['geosite:telegram', 'geoip:telegram'],
-  });
-  fields.target.value = 'DIRECT';
-  assert.equal(ctx.listFromEditor().rules[2].action, 'DIRECT');
-  fields.domains.value = '';
-  assert.equal(ctx.listFromEditor().rules[2].domainNames.length, 0, 'a GitHub-only policy is allowed');
-  fields.geoUrls.value = '';
-  assert.throws(() => ctx.listFromEditor(), /domain, an IP network or a GeoSite \/ GeoIP category/);
-
-  ctx.openListEditor(0);
-  assert.equal(fields.target.value, 'proxy:nl');
-  assert.equal(fields.domains.value, 'video.example\ncdn.example');
-  assert.equal(fields.geoUrls.value, 'geosite:youtube\nhttps://raw.githubusercontent.com/o/r/main/g.json');
+  const outbounds = element('#outboundsView');
+  assert.equal(outbounds.outbounds.length, 2);
+  assert.equal(outbounds.outbounds[0].name, 'nl');
+  assert.equal(outbounds.users[0].proxy_outbound, 'nl');
+  assert.equal(outbounds.rules.length, 2);
+  assert.equal(outbounds.available, true);
+  const routing = element('#routingView');
+  assert.equal(routing.egress.rules.length, 2);
+  assert.deepEqual([...routing.outbounds], ['nl', 'de']);
+  assert.equal(routing.egress.rules[0].name, 'Streaming <b>');
+  assert.equal(routing.snapshots['https://raw.githubusercontent.com/o/r/main/g.json'].domains, 120);
+  const requests = [];
+  const fetchState = ctx.fetch;
+  ctx.fetch = async (url, options = {}) => {
+    requests.push([new URL(String(url)).pathname, options.method || 'GET', options.body]);
+    return fetchState(url, options);
+  };
+  const nextEgress = {proxies: [], rules: [{name: 'Work', domainNames: ['mail.example'], ipRanges: [], action: 'DIRECT', proxyNames: []}]};
+  assert.equal(await routing.services.saveEgress(nextEgress, 'Policy saved.'), true);
+  assert.deepEqual(JSON.parse(requests[0][2]), {egress: nextEgress});
+  assert.equal(requests[0][1], 'PUT');
 });
 
 test('outbound editor shows the saved sing-box JSON and the status explains a missing binary', async () => {
@@ -394,30 +390,22 @@ test('outbound editor shows the saved sing-box JSON and the status explains a mi
   state.settings.outbounds = [{name: 'nl', port: 1081, outbound: {type: 'trojan', server: 't.example', server_port: 443, password: 'p'}}];
   await ctx.load();
   assert.match(element('#singBoxStatus').textContent, /not installed/);
-  assert.equal(element('#addOutbound').disabled, true);
-  const fields = {name: {value: ''}, config: {value: ''}};
-  fields.name.focus = fields.config.focus = () => {};
-  Object.assign(element('#outboundEditor'), {elements: fields});
-  ctx.openOutboundEditor('nl');
-  assert.equal(fields.name.value, 'nl');
-  assert.equal(fields.name.readOnly, true);
-  assert.deepEqual(JSON.parse(fields.config.value), {type: 'trojan', server: 't.example', server_port: 443, password: 'p'});
-  ctx.openOutboundEditor('');
-  assert.equal(fields.name.readOnly, false);
-  assert.equal(fields.config.value, '');
+  assert.equal(element('#outboundsView').available, false);
+  assert.deepEqual(JSON.parse(JSON.stringify(element('#outboundsView').outbounds[0].outbound)),
+    {type: 'trojan', server: 't.example', server_port: 443, password: 'p'});
 });
 
 test('outbounds and routing are separate tabs; policies only pick saved outbounds', () => {
-  const outboundsTab = /<div id="outboundsTab"[\s\S]*?(?=<div id="routingTab")/.exec(html)?.[0] || '';
-  const routingTab = /<div id="routingTab"[\s\S]*?(?=<div id="confTab")/.exec(html)?.[0] || '';
-  assert.match(outboundsTab, /id="outboundEditor"/);
-  assert.match(outboundsTab, /name="config"/);
+  const outboundsTab = /panel\('outboundsTab'[\s\S]*?(?=panel\('routingTab')/.exec(routerSource)?.[0] || '';
+  const routingTab = /panel\('routingTab'[\s\S]*?(?=panel\('notificationsTab')/.exec(routerSource)?.[0] || '';
+  assert.match(outboundsTab, /<mita-outbounds id="outboundsView"><\/mita-outbounds>/);
+  assert.doesNotMatch(outboundsTab, /id="outboundEditor"|name="config"/);
+  assert.match(html, /<mita-confirm id="confirmDialog"><\/mita-confirm>/);
   assert.doesNotMatch(outboundsTab, /name="host"|id="singBoxForm"/);
   assert.doesNotMatch(outboundsTab, /id="listEditor"/);
-  assert.match(routingTab, /id="listEditor"/);
-  assert.match(routingTab, /<select name="target" required>/);
-  assert.match(routingTab, /name="geoUrls"/);
-  assert.doesNotMatch(routingTab, /id="outboundEditor"|name="config"/);
+  assert.match(routingTab, /<mita-routing id="routingView"><\/mita-routing>/);
+  assert.doesNotMatch(routingTab, /id="listEditor"|name="geoUrls"/);
+  assert.doesNotMatch(routingTab, /<mita-outbounds|name="config"/);
 });
 
 test('outbound status shows the last check and Test refreshes it', async () => {
@@ -434,11 +422,10 @@ test('outbound status shows the last check and Test refreshes it', async () => {
     de: {ok: false, latency_ms: null, error: 'the outbound timed out <x>', checked_at: '2026-11-24T20:00:00Z'},
   };
   await ctx.load();
-  const rows = element('#outboundRows').innerHTML;
-  assert.match(rows, /data-state="ok"[^>]*>OK · 142 ms/);
-  assert.match(rows, /data-state="error"[^>]*>the outbound timed out &lt;x&gt;/);
-  assert.match(rows, /Not checked yet/);
-  assert.match(rows, /data-routing="test-outbound" data-name="fi"/);
+  const view = element('#outboundsView');
+  assert.equal(view.health.nl.latency_ms, 142);
+  assert.equal(view.health.de.error, 'the outbound timed out <x>');
+  assert.equal(view.health.fi, undefined);
 
   let tested;
   const fetchState = ctx.fetch;
@@ -449,11 +436,9 @@ test('outbound status shows the last check and Test refreshes it', async () => {
     }
     return fetchState(url, options);
   };
-  await ctx.onRoutingClick({target: {closest: selector => selector === '[data-routing]'
-    ? {dataset: {routing: 'test-outbound', name: 'fi'}, disabled: false, setAttribute() {}} : null}});
+  await view.services.test('fi');
   assert.equal(tested, 'POST');
-  assert.match(element('#outboundRows').innerHTML, /OK · 77 ms/);
-  assert.match(element('#msg').textContent, /fi works \(77 ms\)/);
+  assert.equal(view.health.fi.latency_ms, 77);
 });
 
 test('restart bar and Geo sources reflect the server state', async () => {
@@ -462,19 +447,19 @@ test('restart bar and Geo sources reflect the server state', async () => {
   state.settings.geo_sources = {geosite: 'https://github.com/o/r/releases/latest/download/geosite.dat'};
   state.geo_dat = {geosite: {url: 'https://github.com/o/r/releases/latest/download/geosite.dat', downloaded_at: '2026-11-24T20:00:00Z', bytes: 3145728}};
   await ctx.load();
-  for (const id of ['#restartBarOutbounds', '#restartBarRouting']) {
-    assert.equal(element(id).dataset.state, 'warn');
-    assert.match(element(id).innerHTML, /needs a restart[\s\S]*data-routing="restart-mita"/);
-  }
-  assert.match(element('[data-dat-status="geosite"]').textContent, /^Downloaded .* · 3\.0 MiB\.$/);
-  assert.equal(element('[data-dat-status="geoip"]').textContent, 'Using MetaCubeX geoip categories.');
+  assert.equal(element('#restartBarOutbounds').dataset.state, 'warn');
+  assert.match(element('#restartBarOutbounds').innerHTML, /needs a restart[\s\S]*data-routing="restart-mita"/);
+  assert.equal(element('#routingView').restartPending, true);
+  assert.equal(element('#routingView').geoDat.geosite.bytes, 3145728);
+  assert.deepEqual(JSON.parse(JSON.stringify(element('#routingView').geoSources)), state.settings.geo_sources);
 
   state.restart_pending = false;
   state.geo_dat = {};
   await ctx.load();
-  assert.equal(element('#restartBarRouting').dataset.state, 'ok');
-  assert.match(element('#restartBarRouting').innerHTML, /Policy changes apply instantly/);
-  assert.equal(element('[data-dat-status="geosite"]').textContent, 'Not downloaded yet.');
+  assert.equal(element('#restartBarOutbounds').dataset.state, 'ok');
+  assert.match(element('#restartBarOutbounds').innerHTML, /Policy changes apply instantly/);
+  assert.equal(element('#routingView').restartPending, false);
+  assert.deepEqual(JSON.parse(JSON.stringify(element('#routingView').geoDat)), {});
 
   let restarted;
   const fetchState = ctx.fetch;
@@ -482,8 +467,7 @@ test('restart bar and Geo sources reflect the server state', async () => {
     if (String(url).endsWith('api/mita/restart')) { restarted = options.method; return {ok: true, json: async () => ({restarted: true})}; }
     return fetchState(url, options);
   };
-  await ctx.onRoutingClick({target: {closest: selector => selector === '[data-routing]'
-    ? {dataset: {routing: 'restart-mita'}, disabled: false, setAttribute() {}} : null}});
+  assert.equal(await element('#routingView').services.restart(), true);
   assert.equal(restarted, 'POST');
   assert.match(element('#msg').textContent, /Mita restarted/);
 });
@@ -511,74 +495,22 @@ test('Settings gets the state it renders, saves through the API and polls status
   assert.deepEqual(requests.map(([path, method]) => [path, method]), [['/api/settings', 'PUT'], ['/api/state', 'GET']]);
   assert.deepEqual(JSON.parse(requests[0][2]), {log_level: 'DEBUG'});
 });
-test('subscription groups filter concrete servers and only the chosen config is loaded', async () => {
-  const {ctx, element} = setup();
-  const makeServer = (name, group, host) => ({
-    name, selector: name, groups: [group], config: {type: 'trojan', server: host, server_port: 443, password: 'test'},
-  });
-  ctx.fetch = async (url, request) => {
-    assert.equal(request.method, 'POST');
-    if (url.endsWith('/outbound-candidate/test')) {
-      assert.equal(JSON.parse(request.body).config.server, 'b.example');
-      return {ok: true, json: async () => ({health: {ok: true, latency_ms: 21}})};
-    }
-    assert.equal(JSON.parse(request.body).url, 'https://provider.example/sub?token=secret');
-    assert.equal(JSON.parse(request.body).headers, 'User-Agent: My client\nX-Device-OS: iOS');
-    return {ok: true, json: async () => ({servers: [
-      makeServer('A <script>', 0, 'a.example'),
-      makeServer('🇳🇱 Нидерланды', 1, 'b.example'),
-    ], groups: ['Europe', 'Asia'], skipped: 1})};
-  };
-  element('#outboundEditor').elements = {name: {value: '', focus() {}}, config: {value: '', focus() {}}};
-  ctx.openOutboundEditor('');
-  element('#outboundSubscriptionUrl').value = 'https://provider.example/sub?token=secret';
-  element('#outboundSubscriptionHeaders').value = 'User-Agent: My client\nX-Device-OS: iOS';
-  await element('#loadOutboundSubscription').onclick();
-  const options = element('#outboundSubscriptionServer');
-  assert.match(options.innerHTML, /A &lt;script&gt;/);
-  assert.match(element('#outboundSubscriptionGroup').innerHTML, /Europe/);
-  assert.match(element('#outboundSubscriptionStatus').textContent, /1 unsupported/);
-  element('#outboundSubscriptionGroup').value = '1';
-  element('#outboundSubscriptionGroup').onchange();
-  assert.doesNotMatch(options.innerHTML, /a\.example/);
-  options.value = '1';
-  options.onchange();
-  const fields = element('#outboundEditor').elements;
-  assert.equal(fields.name.value, 'server-2');
-  assert.equal(JSON.parse(fields.config.value).server, 'b.example');
-  assert.equal(element('#outboundSubscriptionRefresh').checked, true);
-  await element('#testOutboundSubscriptionServer').onclick();
-  assert.match(element('#outboundSubscriptionTestStatus').textContent, /works \(21 ms\)/);
-  ctx.closeRoutingEditor('outbound');
-  assert.equal(element('#outboundSubscriptionUrl').value, '');
-  assert.equal(element('#outboundSubscriptionHeaders').value, '');
-});
-
-test('reopening an outbound restores its subscription and loads servers by outbound name', async () => {
-  const {ctx, state, element} = setup();
-  const source = {url: 'https://provider.example/sub?token=private', headers: 'User-Agent: Happ'};
-  state.settings.outbounds = [{name: 'nl', outbound: {type: 'trojan'}, subscription: {refresh: false}}];
+test('outbound subscription APIs remain available to the Preact view', async () => {
+  const {ctx, element} = setup({outboundEnabled: true});
   await ctx.load();
-  element('#outboundEditor').elements = {name: {value: '', focus() {}}, config: {value: '', focus() {}}};
   const requests = [];
-  ctx.fetch = async (url, request) => {
-    assert.equal(request.method, 'POST');
-    const path = new URL(url).pathname;
-    requests.push(path);
-    if (path.endsWith('/subscription/source')) return {ok: true, json: async () => source};
-    return {ok: true, json: async () => ({
-      groups: [], servers: [{name: 'NL', groups: [], config: {type: 'trojan', server: 'nl.example'}}], active_index: 0,
-    })};
+  ctx.fetch = async (url, opts = {}) => {
+    requests.push([new URL(url).pathname, opts.method, JSON.parse(opts.body)]);
+    return {ok: true, json: async () => ({})};
   };
-  await ctx.openOutboundEditor('nl');
-  assert.equal(element('#outboundSubscriptionUrl').value, source.url);
-  assert.equal(element('#outboundSubscriptionHeaders').value, source.headers);
-  assert.equal(element('#outboundSubscriptionRefresh').checked, false);
-  await element('#loadOutboundSubscription').onclick();
-  assert.equal(element('#outboundSubscriptionStatus').textContent, '1 server loaded');
-  assert.equal(element('#outboundSubscriptionServer').value, '0');
-  assert.deepEqual(requests, [
-    '/api/outbounds/nl/subscription/source', '/api/outbounds/nl/subscription',
+  const services = element('#outboundsView').services;
+  await services.subscription('https://provider.example/sub', 'User-Agent: Test');
+  await services.savedSubscription('🇳🇱 Нидерланды');
+  await services.savedSource('nl');
+  await services.testCandidate({type: 'trojan'});
+  assert.deepEqual(requests.map(([path]) => path), [
+    '/api/outbound-subscription',
+    '/api/outbounds/%F0%9F%87%B3%F0%9F%87%B1%20%D0%9D%D0%B8%D0%B4%D0%B5%D1%80%D0%BB%D0%B0%D0%BD%D0%B4%D1%8B/subscription',
+    '/api/outbounds/nl/subscription/source', '/api/outbound-candidate/test',
   ]);
 });
-

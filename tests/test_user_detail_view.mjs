@@ -98,6 +98,10 @@ test('the generated password is cleared when another user is shown', async () =>
 test('saving settings sends the draft; polling reloads do not overwrite unsaved edits', async () => {
   const {view, calls, toasts} = await mount({outboundEnabled: true, proxyOutbounds: ['east'],
     pendingProxyOutbounds: ['north'], user: alice({proxy_outbound: 'west'})});
+  assert.equal(view.querySelector('form'), null);
+  fire(buttonText(view, 'Edit access'), 'click');
+  await tick();
+  assert.equal(view.querySelector('dialog').open, true);
   const select = view.querySelector('select');
   assert.deepEqual(select.querySelectorAll('option').map(o => o.value), ['', 'east', 'west']);
   assert.equal(select.value, 'west');
@@ -120,12 +124,14 @@ test('saving settings sends the draft; polling reloads do not overwrite unsaved 
   assert.deepEqual(toasts.at(-1), ['User settings saved', undefined]);
   view.user = alice({device_limit: 5, proxy_outbound: 'east'});
   await tick();
-  assert.ok(buttonText(view, 'Save'), 'the draft is dropped after saving');
+  assert.equal(view.querySelector('dialog').open, false, 'the draft is dropped after saving');
 });
 
 test('without routing the settings omit the outbound', async () => {
   const {view, calls} = await mount();
   assert.equal(view.querySelector('select'), null);
+  fire(buttonText(view, 'Edit access'), 'click');
+  await tick();
   fire(view.querySelector('form'), 'submit', {preventDefault() {}});
   await tick();
   assert.deepEqual(calls[0], ['updateUser', 'alice', {device_limit: 2, legacy_enabled: true, allow_private_ip: false}]);

@@ -117,9 +117,9 @@ All in the admin panel; changes apply without restarting the server unless the p
 ## Optional: outbound health alerts
 
 In **Notifications → Telegram**, enter a bot token from [@BotFather](https://t.me/BotFather)
-and the destination chat ID (or a public channel's `@username`). Start the bot in a private
+and one or more chat IDs (one per line, including public channels' `@username`). Start the bot in each private
 chat or grant it permission to post in the target chat. Enable the alerts, save, then use
-**Send test to saved chat** to verify delivery. The backend needs HTTPS access to
+**Send test to saved chats** to verify delivery. The backend needs HTTPS access to
 `api.telegram.org`. If direct access is unavailable, select a saved outbound in
 **Connect via**. Telegram uses that outbound for both alerts and test messages.
 
@@ -133,7 +133,8 @@ check independently for each channel. Each channel holds up to 256 pending alert
 memory. An ongoing outage can be reported again after a backend restart.
 
 Compose can supply defaults through `MITA_TELEGRAM_ENABLED=true`,
-`MITA_TELEGRAM_BOT_TOKEN`, and `MITA_TELEGRAM_CHAT_ID` in `.env`. Settings saved in
+`MITA_TELEGRAM_BOT_TOKEN`, and `MITA_TELEGRAM_CHAT_IDS` (comma-separated) in `.env`.
+The original `MITA_TELEGRAM_CHAT_ID` and saved single-ID configurations still work. Settings saved in
 the admin panel take precedence. Telegram and SMTP settings apply without a restart
 and are stored in the backend data volume outside the PostgreSQL backup.
 

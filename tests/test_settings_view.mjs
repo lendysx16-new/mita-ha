@@ -13,6 +13,10 @@ const SETTINGS = {
 };
 const field = (view, name) => view.querySelector(`[name="${name}"]`);
 const forms = view => view.querySelectorAll('form');
+const edit = async (view, kind) => {
+  fire(view.querySelectorAll('button').find(b => b.textContent === (kind === 'connection' ? 'Edit connection' : 'Edit server')), 'click');
+  await tick();
+};
 
 async function mount(services = {}) {
   const calls = [];
@@ -48,10 +52,15 @@ test('status texts', () => {
 
 test('fills both forms; Connect via keeps a saved outbound that no longer exists', async () => {
   const {view} = await mount();
+  assert.equal(forms(view).length, 0, 'forms remain hidden until editing');
+  await edit(view, 'connection');
   assert.equal(field(view, 'public_mieru_host').value, 'vpn.example');
   assert.equal(field(view, 'public_mieru_port').value, '8443');
   assert.equal(field(view, 'hysteria2_enabled').checked, true);
   assert.match(view.querySelector('.status-line[data-state="ok"]').textContent, /running · 1 client online/);
+  fire(view.querySelectorAll('dialog')[0].querySelectorAll('button').find(b => b.textContent === 'Cancel'), 'click');
+  await tick();
+  await edit(view, 'server');
   const via = field(view, 'postgres_outbound');
   assert.deepEqual(via.querySelectorAll('option').map(o => [o.value, o.textContent]), [['', 'Direct'], ['nl', 'nl'], ['gone', 'gone']]);
   assert.equal(via.value, 'gone');
@@ -65,11 +74,12 @@ test('Hysteria status hides when it is off and warns when it does not answer', a
   assert.match(view.querySelector('.status-line[data-state="error"]').textContent, /not working: no answer/);
   view.hysteria = {enabled: false};
   await tick();
-  assert.equal(view.querySelector('form').querySelector('.status-line'), null);
+  assert.equal(view.querySelector('.status-line[data-state="error"]'), null);
 });
 
 test('connection draft survives reloads and saves the typed values', async () => {
   const {view, calls, toasts} = await mount();
+  await edit(view, 'connection');
   fire(field(view, 'public_mieru_host'), 'input', {value: ' new.example '});
   fire(field(view, 'hysteria2_enabled'), 'change', {checked: false});
   await tick();
@@ -86,6 +96,8 @@ test('connection draft survives reloads and saves the typed values', async () =>
   assert.deepEqual(toasts.at(-1), ['Connection settings saved', undefined]);
   view.settings = {...SETTINGS, public_mieru_host: 'new.example'};
   await tick();
+  assert.equal(view.querySelectorAll('dialog')[0].open, false, 'the editor is closed after saving');
+  await edit(view, 'connection');
   assert.equal(field(view, 'public_mieru_host').value, 'new.example', 'the draft is dropped after saving');
 });
 
@@ -96,6 +108,7 @@ test('server settings: show the DSN, save and refresh the statuses', async () =>
   await tick();
   assert.match(view.innerHTML, /PostgreSQL logging disabled/);
   assert.match(view.innerHTML, /Backup pending · timeout/);
+  await edit(view, 'server');
   const show = view.querySelectorAll('button').find(b => b.textContent === 'Show connection');
   fire(show, 'click');
   await tick();
@@ -104,7 +117,7 @@ test('server settings: show the DSN, save and refresh the statuses', async () =>
   fire(field(view, 'log_level'), 'change', {value: 'DEBUG'});
   fire(field(view, 'postgres_outbound'), 'change', {value: 'nl'});
   await tick();
-  fire(forms(view)[1], 'submit', {preventDefault() {}});
+  fire(forms(view)[0], 'submit', {preventDefault() {}});
   await tick();
   await tick();
   assert.deepEqual(calls[0], ['save', {log_level: 'DEBUG', postgres_dsn: 'postgresql://u:p@db/x', postgres_outbound: 'nl'}]);
@@ -113,6 +126,7 @@ test('server settings: show the DSN, save and refresh the statuses', async () =>
 
 test('a failed save keeps the draft and reports the error', async () => {
   const {view, toasts} = await mount({saveSettings: async () => { throw new Error('invalid hostname'); }});
+  await edit(view, 'connection');
   fire(field(view, 'public_mieru_host'), 'input', {value: 'bad host'});
   await tick();
   fire(forms(view)[0], 'submit', {preventDefault() {}});
