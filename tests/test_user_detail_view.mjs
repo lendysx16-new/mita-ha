@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {installDom, fire} from './dom_shim.mjs';
 
 const document = installDom();
-const {outboundChoices} = await import('../mita/web/assets/user-detail.mjs');
+await import('../mita/web/assets/user-detail.mjs');
 
 const tick = () => new Promise(resolve => setTimeout(resolve, 0));
 const clock = {parseTime: v => (v ? Date.parse(v) : null), displayTime: v => 'abs:' + v, displayRelativeTime: v => 'rel:' + v};
@@ -33,18 +33,12 @@ async function mount({user = alice(), confirm = true, ...props} = {}) {
     copyText: async text => calls.push(['copy', text]),
     toast: (message, kind) => toasts.push([message, kind]),
   };
-  Object.assign(view, {canDelete: true, outboundEnabled: false, proxyOutbounds: [], pendingProxyOutbounds: []}, props);
+  Object.assign(view, {canDelete: true}, props);
   view.user = user;
   document.body.appendChild(view);
   await tick();
   return {view, calls, toasts};
 }
-
-test('outbound choices keep the current one even when it is not live', () => {
-  assert.deepEqual(outboundChoices({proxy_outbound: 'west'}, ['east']), ['east', 'west']);
-  assert.deepEqual(outboundChoices({proxy_outbound: 'east'}, ['east']), ['east']);
-  assert.deepEqual(outboundChoices({}, ['east']), ['east']);
-});
 
 test('renders the account with escaped device fields and copies the link', async () => {
   const {view, calls} = await mount();
@@ -96,19 +90,15 @@ test('the generated password is cleared when another user is shown', async () =>
 });
 
 test('saving settings sends the draft; polling reloads do not overwrite unsaved edits', async () => {
-  const {view, calls, toasts} = await mount({outboundEnabled: true, proxyOutbounds: ['east'],
-    pendingProxyOutbounds: ['north'], user: alice({proxy_outbound: 'west'})});
+  const {view, calls, toasts} = await mount({user: alice({proxy_outbound: 'west'})});
   assert.equal(view.querySelector('form'), null);
   fire(buttonText(view, 'Edit access'), 'click');
   await tick();
   assert.equal(view.querySelector('dialog').open, true);
-  const select = view.querySelector('select');
-  assert.deepEqual(select.querySelectorAll('option').map(o => o.value), ['', 'east', 'west']);
-  assert.equal(select.value, 'west');
-  assert.match(view.innerHTML, /Restart Mita before assigning: north/);
+  assert.equal(view.querySelector('select'), null);
+  assert.doesNotMatch(view.innerHTML, /Outbound for PROXY/);
 
   fire(view.querySelector('input[name="device_limit"]'), 'input', {value: '5'});
-  fire(select, 'change', {value: 'east'});
   await tick();
   view.user = alice({proxy_outbound: 'west'});  // a state reload while editing
   await tick();
@@ -119,15 +109,15 @@ test('saving settings sends the draft; polling reloads do not overwrite unsaved 
   await tick();
   await tick();
   assert.deepEqual(calls[0], ['updateUser', 'alice',
-    {device_limit: 5, legacy_enabled: true, allow_private_ip: false, proxy_outbound: 'east'}]);
+    {device_limit: 5, legacy_enabled: true, allow_private_ip: false}]);
   assert.deepEqual(calls[1], ['refresh']);
   assert.deepEqual(toasts.at(-1), ['User settings saved', undefined]);
-  view.user = alice({device_limit: 5, proxy_outbound: 'east'});
+  view.user = alice({device_limit: 5, proxy_outbound: 'west'});
   await tick();
   assert.equal(view.querySelector('dialog').open, false, 'the draft is dropped after saving');
 });
 
-test('without routing the settings omit the outbound', async () => {
+test('user access settings never offer outbound assignment', async () => {
   const {view, calls} = await mount();
   assert.equal(view.querySelector('select'), null);
   fire(buttonText(view, 'Edit access'), 'click');

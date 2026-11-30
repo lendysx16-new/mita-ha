@@ -811,7 +811,7 @@ proxy-groups:
         with mock.patch.object(app, "sing_box_available", return_value=False):
             self.assertNotIn("egress", app.build_mita_config(app.get_users(), settings))
 
-    def test_account_outbound_needs_restart_before_assignment(self):
+    def test_account_outbound_cannot_be_assigned(self):
         self.routing()
         self.addCleanup(setattr, app, "APPLIED_PROXY_OUTBOUNDS", app.APPLIED_PROXY_OUTBOUNDS)
         self.addCleanup(setattr, app, "APPLIED_EGRESS", app.APPLIED_EGRESS)
@@ -831,13 +831,15 @@ proxy-groups:
         path = "/api/users/first"
         status, data = self.call("PATCH", path, {"proxy_outbound": "de"})
         self.assertEqual(status, 400)
-        self.assertIn("restart Mita", data["error"])
+        self.assertIn("no longer supported", data["error"])
         self.assertEqual(self.call("PATCH", path, {"proxy_outbound": "unknown"})[0], 400)
+        self.assertEqual(self.call("PATCH", path, {"proxy_outbound": "nl"})[0], 400)
         self.reload_mock.assert_not_called()
-        self.assertEqual(self.call("PATCH", path, {"proxy_outbound": "nl"})[0], 200)
-        self.reload_mock.assert_called_once()
-        self.assertEqual(self.call("PATCH", path, {"proxy_outbound": "nl", "device_limit": 3})[0], 200)
+        self.assertEqual(self.call("PATCH", path, {"device_limit": 3})[0], 200)
 
+        users = app.get_users()
+        users[0]["proxy_outbound"] = "nl"  # Existing assignments can still be cleared.
+        app.write_json(app.USERS_PATH, users)
         config = app.build_mita_config(app.get_users(), app.get_settings())
         self.assertEqual({u["name"]: u["proxyOutbound"] for u in config["users"]}, {"first": "nl", "dev_first": "nl"})
         users = app.get_users()

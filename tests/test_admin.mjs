@@ -225,25 +225,21 @@ test('routing writes a deep-linkable hash and restores it', async () => {
   assert.equal(element('#topbarView').title, 'Settings');
 });
 
-test('user detail gets the outbound state it renders', async () => {
+test('user detail no longer receives outbound assignment controls', async () => {
   const {ctx, element, state} = setup({outboundEnabled: true, extraUsers: [{
     username: 'bob', allow_private_ip: false, legacy_enabled: true, device_limit: 0,
     subscription_url: 'https://vpn.example/sub/OTHER', devices: [],
   }]});
-  state.proxy_outbounds = ['east'];
-  state.pending_proxy_outbounds = ['north'];
   await ctx.load();
   ctx.openUser('bob');
   const view = element('#userDetailView');
   assert.equal(view.user.username, 'bob');
   assert.equal(view.canDelete, true);
-  assert.equal(view.outboundEnabled, true);
-  assert.deepEqual([...view.proxyOutbounds], ['east']);
-  assert.deepEqual([...view.pendingProxyOutbounds], ['north']);
-  delete state.pending_proxy_outbounds;  // older backends omit the field
+  assert.equal(view.outboundEnabled, undefined);
+  assert.equal(view.proxyOutbounds, undefined);
+  assert.equal(view.pendingProxyOutbounds, undefined);
   state.users = state.users.filter(u => u.username !== 'bob');
   await ctx.load();
-  assert.deepEqual([...view.pendingProxyOutbounds], []);
   assert.equal(view.user, null, 'the detail view is cleared');
   assert.equal(element('#overviewView').title, 'Users', 'a deleted user returns to the directory');
 });

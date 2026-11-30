@@ -715,9 +715,6 @@ function renderUserDetail() {
     refresh: load, confirm: confirmAction, copyText, toast,
   };
   view.canDelete = state.users.length > 1;
-  view.outboundEnabled = !!state.outbound_enabled;
-  view.proxyOutbounds = state.proxy_outbounds;
-  view.pendingProxyOutbounds = state.pending_proxy_outbounds;
   view.user = currentUser();
 }
 

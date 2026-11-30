@@ -4821,13 +4821,9 @@ class AdminHandler(CommonHandler):
             outbound = body.get("proxy_outbound", previous_outbound)
             if "proxy_outbound" in body:
                 if not isinstance(outbound, str):
-                    raise ValueError("choose a configured proxy outbound or use the routing rule default")
+                    raise ValueError("per-user outbound assignment is no longer supported")
                 if outbound and outbound != previous_outbound:
-                    assignable, pending = split_proxy_outbounds(get_settings())
-                    if outbound in pending:
-                        raise ValueError(f"restart Mita to apply outbound {outbound!r} before assigning it")
-                    if outbound not in assignable:
-                        raise ValueError("choose a configured proxy outbound or use the routing rule default")
+                    raise ValueError("per-user outbound assignment is no longer supported")
                 if outbound:
                     user["proxy_outbound"] = outbound
                 else:
