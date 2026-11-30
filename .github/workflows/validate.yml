@@ -78,13 +78,20 @@ jobs:
           assert "COPY web/ /app/web/" in docker
           assert "./mita/web:/app/web:ro" in compose
           assert "COPY clients.json /app/clients.json" in docker
+          router = Path("mita/web/assets/router.mjs").read_text(encoding="utf-8")
+          assets = "".join(p.read_text(encoding="utf-8") for p in Path("mita/web/assets").glob("*.mjs"))
           for tag in ("mita-users", "mita-user-detail", "mita-traffic", "mita-settings", "mita-notifications"):
+              assert f"<{tag} " in router, tag
+              assert f".define('{tag}')" in assets, tag
+          for tag in ("mita-sidebar", "mita-topbar", "mita-overview", "mita-router-view", "mita-confirm"):
               assert f"<{tag} " in html, tag
-              assert f".define('{tag}')" in "".join(
-                  p.read_text(encoding="utf-8") for p in Path("mita/web/assets").glob("*.mjs")), tag
-          required = ("deviceUsers", "deviceSearch", "msg", "pageTitle")
+              assert f".define('{tag}')" in assets, tag
+          required = ("sidebarView", "topbarView", "overviewView", "routerView", "confirmDialog", "msg")
           for name in required:
               assert f'id="{name}"' in html, name
+          for name in ("usersView", "userDetailView", "devicesView", "trafficView", "outboundsView",
+                       "routingView", "notificationsView", "settingsView"):
+              assert f'id="{name}"' in router, name
           script = re.search(r"<script>(.*?)</script>", html, re.S)
           assert script, "admin script missing"
           Path("/tmp/mita-admin.js").write_text(script.group(1), encoding="utf-8")
