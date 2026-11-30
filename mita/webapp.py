@@ -4483,7 +4483,7 @@ USER = r"/api/users/(?P<username>[^/]+)"
 OUTBOUND = r"/api/outbounds/(?P<name>[^/]+)"
 ADMIN_ROUTES = [
     ("GET", r"/?", "page"),
-    ("GET", r"/assets/(?P<asset>(?:ui|traffic|users|user-detail|devices|outbounds|routing|shell|modal|confirm|settings|notifications)\.mjs|vendor/(?:preact|htm)\.mjs)", "asset"),
+    ("GET", r"/assets/(?P<asset>(?:ui|traffic|users|user-detail|devices|outbounds|routing|router|shell|modal|confirm|settings|notifications)\.mjs|vendor/(?:preact|htm)\.mjs)", "asset"),
     ("GET", r"/api/state", "get_state"),
     ("GET", r"/api/traffic", "get_traffic"),
     ("GET", USER + r"/traffic", "get_user_traffic"),

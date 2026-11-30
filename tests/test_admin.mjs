@@ -4,26 +4,28 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 
 const html = fs.readFileSync(new URL('../mita/web/admin.html', import.meta.url), 'utf8');
+const routerSource = fs.readFileSync(new URL('../mita/web/assets/router.mjs', import.meta.url), 'utf8');
 const script = /<script>([\s\S]*?)<\/script>/.exec(html)?.[1];
 assert.ok(script, 'Admin UI must expose its client-side script');
 
 test('overview is a compact directory, while account actions are on user detail', () => {
-  const directory = /<div id="usersTab"[\s\S]*?(?=<div id="userDetailTab")/.exec(html)?.[0] || '';
-  const detail = /<div id="userDetailTab"[\s\S]*?(?=<div id="devicesTab")/.exec(html)?.[0] || '';
-  const deviceDirectory = /<div id="devicesTab"[\s\S]*?(?=<div id="trafficTab")/.exec(html)?.[0] || '';
-  const settings = html.slice(html.indexOf('<div id="confTab"'));
+  const directory = /panel\('usersTab'[\s\S]*?(?=panel\('userDetailTab')/.exec(routerSource)?.[0] || '';
+  const detail = /panel\('userDetailTab'[\s\S]*?(?=panel\('devicesTab')/.exec(routerSource)?.[0] || '';
+  const deviceDirectory = /panel\('devicesTab'[\s\S]*?(?=panel\('trafficTab')/.exec(routerSource)?.[0] || '';
+  const settings = routerSource.slice(routerSource.indexOf("panel('confTab'"));
   assert.match(directory, /<mita-users id="usersView"><\/mita-users>/);
   assert.doesNotMatch(directory, /Subscription base URL|id="detailRotate"|id="detailDelete"|id="host"/);
   assert.match(detail, /id="backToUsers"/);
   assert.match(detail, /<mita-user-detail id="userDetailView"><\/mita-user-detail>/);
-  assert.match(html, /<div id="trafficTab"[^>]*>\s*<mita-traffic id="trafficView"><\/mita-traffic>/);
+  assert.match(routerSource, /panel\('trafficTab'[\s\S]*?<mita-traffic id="trafficView"><\/mita-traffic>/);
   assert.match(deviceDirectory, /<mita-devices id="devicesView"><\/mita-devices>/);
-  assert.match(html, /<mita-routing id="routingView"><\/mita-routing>/);
+  assert.match(routerSource, /<mita-routing id="routingView"><\/mita-routing>/);
+  assert.match(html, /<mita-router-view id="routerView"><\/mita-router-view>/);
   assert.match(html, /<mita-sidebar class="sidebar" id="sidebarView"><\/mita-sidebar>/);
   assert.match(html, /<mita-topbar class="topbar" id="topbarView" role="banner"><\/mita-topbar>/);
   assert.match(html, /<mita-overview id="overviewView"><\/mita-overview>/);
   assert.match(settings, /<mita-settings id="settingsView"><\/mita-settings>/);
-  assert.match(html, /<div id="notificationsTab"[^>]*>\s*<mita-notifications id="notificationsView"><\/mita-notifications>/);
+  assert.match(routerSource, /panel\('notificationsTab'[\s\S]*?<mita-notifications id="notificationsView"><\/mita-notifications>/);
   assert.match(html, /@media \(max-width: 700px\)[\s\S]*?\.user-table tr \{ display: grid/);
 });
 
@@ -43,8 +45,6 @@ function setup(overrides = {}) {
     }
     return values.get(key);
   }
-  const panels = ['usersTab','userDetailTab','devicesTab','trafficTab','notificationsTab','confTab']
-    .map((id, index) => ({ id, classList: { active: index === 0, toggle(name, value) { if(name === 'active') this.active=value; } } }));
   const state = { outbound_enabled: overrides.outboundEnabled, users: [{
     username: 'alice', allow_private_ip: false, allow_loopback_ip: false,
     legacy_enabled: true, device_limit: 2, subscription_url: 'https://vpn.example/sub/SECRET_TOKEN',
@@ -58,14 +58,8 @@ function setup(overrides = {}) {
   const document = {
     title: '', hidden: false,
     addEventListener() {},
-    querySelector(selector) {
-      if (selector === '.tab-panel.active') return panels.find(p=>p.classList.active);
-      return element(selector);
-    },
-    querySelectorAll(selector) {
-      if (selector === '.tab-panel') return panels;
-      return [];
-    },
+    querySelector: element,
+    querySelectorAll() { return []; },
   };
   const ctx = vm.createContext({
     document,
@@ -82,12 +76,29 @@ function setup(overrides = {}) {
   element('#settingsView').refreshStatuses = async () => {};
   element('#notificationsView').load = async () => {};
   element('#trafficView').refresh = async () => { ctx.trafficRefreshes = (ctx.trafficRefreshes || 0) + 1; };
+  const paths = {usersTab: 'users', userDetailTab: 'users', devicesTab: 'devices', trafficTab: 'traffic',
+    outboundsTab: 'outbounds', routingTab: 'routing', notificationsTab: 'notifications', confTab: 'settings'};
+  element('#routerView').navigate = (tab, username) => {
+    ctx.location.hash = tab === 'userDetailTab' && username ? '#/users/' + encodeURIComponent(username)
+      : '#/' + (paths[tab] || 'users');
+  };
+  element('#routerView').resolve = (hash, users, enabled) => {
+    const [slug, value] = String(hash || '').replace(/^#\/?/, '').split('/');
+    if (slug === 'users' && value) {
+      let username = value;
+      try { username = decodeURIComponent(value); } catch (_) { /* unknown */ }
+      return users.some(user => user.username === username)
+        ? {tab: 'userDetailTab', username} : {tab: 'usersTab', username: null};
+    }
+    const tab = Object.keys(paths).find(key => key !== 'userDetailTab' && paths[key] === slug) || 'usersTab';
+    return {tab: !enabled && ['outboundsTab', 'routingTab'].includes(tab) ? 'usersTab' : tab, username: null};
+  };
   vm.runInContext(script, ctx, {filename:'admin.html'});
-  return { ctx, element, panels, state };
+  return { ctx, element, state };
 }
 
 test('Notifications loads when opened and its services hit the notification endpoints', async () => {
-  const {ctx, element, panels, state} = setup();
+  const {ctx, element, state} = setup();
   state.settings.outbounds = [{name: 'nl'}];
   let loads = 0;
   element('#notificationsView').load = async () => { loads++; };
@@ -96,7 +107,7 @@ test('Notifications loads when opened and its services hit the notification endp
   ctx.location.hash = '#/notifications';
   ctx.applyRoute();
   await new Promise(resolve => setImmediate(resolve));
-  assert.equal(panels.find(p => p.id === 'notificationsTab').classList.active, true);
+  assert.equal(element('#routerView').activeTab, 'notificationsTab');
   assert.equal(loads, 1);
 
   const requests = [];
@@ -118,7 +129,7 @@ test('Notifications loads when opened and its services hit the notification endp
   assert.ok(requests.filter(([, method]) => method !== 'GET').every(([, , type]) => type === 'application/json'));
 });
 test('user directory hides tokens; profile and device table link to owner', async () => {
-  const {ctx,element,panels} = setup();
+  const {ctx,element} = setup();
   await ctx.load();
   assert.deepEqual(element('#usersView').users.map(u => u.username), ['alice']);
   assert.equal(element('#usersView').error, '');
@@ -126,7 +137,7 @@ test('user directory hides tokens; profile and device table link to owner', asyn
   assert.equal(element('#devicesView').error, '');
 
   ctx.openUser('alice');
-  assert.equal(panels.find(p=>p.id==='userDetailTab').classList.active, true);
+  assert.equal(element('#routerView').activeTab, 'userDetailTab');
   assert.equal(element('#sidebarView').activeTab, 'userDetailTab');
   assert.equal(element('#overviewView').activeTab, 'userDetailTab');
   const view = element('#userDetailView');
@@ -134,13 +145,13 @@ test('user directory hides tokens; profile and device table link to owner', asyn
   assert.equal(view.canDelete, false, 'the last remaining user cannot be deleted');
   await view.services.copyText(view.user.subscription_url);
   assert.equal(ctx.copied, 'https://vpn.example/sub/SECRET_TOKEN');
-  element('#backToUsers').onclick();
-  assert.equal(panels.find(p=>p.id==='usersTab').classList.active, true);
+  element('#routerView').listeners.back();
+  assert.equal(element('#routerView').activeTab, 'usersTab');
   assert.equal(element('#overviewView').activeTab, 'usersTab');
 });
 
 test('Users view gets services that create a user and reload; device directory opens owner', async () => {
-  const {ctx,element,panels,state} = setup();
+  const {ctx,element,state} = setup();
   await ctx.load();
   const view = element('#usersView');
   assert.equal(view.defaultAllowPrivate, false);
@@ -157,9 +168,9 @@ test('Users view gets services that create a user and reload; device directory o
   assert.equal(view.users, state.users, 'the view is refreshed after creating a user');
   ctx.setTab('devicesTab');
   ctx.openUser('alice');
-  assert.equal(panels.find(p=>p.id==='userDetailTab').classList.active, true);
-  element('#backToUsers').onclick();
-  assert.equal(panels.find(p=>p.id==='devicesTab').classList.active, true);
+  assert.equal(element('#routerView').activeTab, 'userDetailTab');
+  element('#routerView').listeners.back();
+  assert.equal(element('#routerView').activeTab, 'devicesTab');
 });
 
 test('device directory receives clock and users from the admin state', async () => {
@@ -186,7 +197,7 @@ test('Preact shell receives user counts and navigation keeps deep-linkable tab s
 });
 
 test('routing writes a deep-linkable hash and restores it', async () => {
-  const {ctx,element,panels} = setup();
+  const {ctx,element} = setup();
   await ctx.load();
   ctx.openUser('alice');
   assert.equal(ctx.location.hash, '#/users/alice');
@@ -196,13 +207,13 @@ test('routing writes a deep-linkable hash and restores it', async () => {
   assert.equal(ctx.trafficRefreshes, 1, 'opening Traffic refreshes the view');
   ctx.location.hash = '#/users/alice';
   ctx.applyRoute();
-  assert.equal(panels.find(p=>p.id==='userDetailTab').classList.active, true);
+  assert.equal(element('#routerView').activeTab, 'userDetailTab');
   ctx.location.hash = '#/users/nobody';
   ctx.applyRoute();
-  assert.equal(panels.find(p=>p.id==='usersTab').classList.active, true);
+  assert.equal(element('#routerView').activeTab, 'usersTab');
   ctx.location.hash = '#/settings';
   ctx.applyRoute();
-  assert.equal(panels.find(p=>p.id==='confTab').classList.active, true);
+  assert.equal(element('#routerView').activeTab, 'confTab');
   assert.equal(element('#overviewView').title, 'Settings');
   assert.equal(element('#topbarView').title, 'Settings');
 });
@@ -295,7 +306,7 @@ test('routing tab shows Everything else and the generated sing-box route', async
   await ctx.load();
   assert.match(element('#singBoxStatus').textContent, /Routing is off/);
   assert.equal(element('#routingView').route, null);
-  assert.match(html, /<mita-routing id="routingView"><\/mita-routing>/);
+  assert.match(routerSource, /<mita-routing id="routingView"><\/mita-routing>/);
 });
 
 
@@ -385,8 +396,8 @@ test('outbound editor shows the saved sing-box JSON and the status explains a mi
 });
 
 test('outbounds and routing are separate tabs; policies only pick saved outbounds', () => {
-  const outboundsTab = /<div id="outboundsTab"[\s\S]*?(?=<div id="routingTab")/.exec(html)?.[0] || '';
-  const routingTab = /<div id="routingTab"[\s\S]*?(?=<div id="confTab")/.exec(html)?.[0] || '';
+  const outboundsTab = /panel\('outboundsTab'[\s\S]*?(?=panel\('routingTab')/.exec(routerSource)?.[0] || '';
+  const routingTab = /panel\('routingTab'[\s\S]*?(?=panel\('notificationsTab')/.exec(routerSource)?.[0] || '';
   assert.match(outboundsTab, /<mita-outbounds id="outboundsView"><\/mita-outbounds>/);
   assert.doesNotMatch(outboundsTab, /id="outboundEditor"|name="config"/);
   assert.match(html, /<mita-confirm id="confirmDialog"><\/mita-confirm>/);

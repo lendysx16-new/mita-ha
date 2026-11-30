@@ -104,6 +104,7 @@ mita-overview { display: block; }
 .heading-subtitle { font-size: 13px; }
 .tab-panel { display: none; }
 .tab-panel.active { display: block; }
+mita-router-view { display: block; }
 
 /* ---------- Stats ---------- */
 .stat-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-bottom: 17px; }
@@ -423,41 +424,7 @@ dialog form.outbound-modal-form { display: block; padding: 0; }
     <mita-topbar class="topbar" id="topbarView" role="banner"></mita-topbar>
     <div class="content">
       <mita-overview id="overviewView"></mita-overview>
-
-      <div id="usersTab" class="tab-panel active" aria-label="Users">
-        <mita-users id="usersView"></mita-users>
-      </div>
-
-      <div id="userDetailTab" class="tab-panel" aria-label="User details">
-        <div class="detail-navigation"><button id="backToUsers" class="btn btn-secondary" type="button">← Back</button></div>
-        <mita-user-detail id="userDetailView"></mita-user-detail>
-      </div>
-
-      <div id="devicesTab" class="tab-panel" aria-label="Devices">
-        <mita-devices id="devicesView"></mita-devices>
-      </div>
-
-      <div id="trafficTab" class="tab-panel" aria-label="Traffic">
-        <mita-traffic id="trafficView"></mita-traffic>
-      </div>
-
-      <div id="outboundsTab" class="tab-panel settings-stack" aria-label="Outbounds">
-        <div class="status-line restart-bar" id="restartBarOutbounds" role="status"></div>
-        <div id="singBoxStatus" class="status-line" role="status">Checking awgm-box…</div>
-        <mita-outbounds id="outboundsView"></mita-outbounds>
-      </div>
-
-      <div id="routingTab" class="tab-panel settings-stack" aria-label="Routing">
-        <mita-routing id="routingView"></mita-routing>
-      </div>
-
-      <div id="notificationsTab" class="tab-panel settings-stack" aria-label="Notifications">
-        <mita-notifications id="notificationsView"></mita-notifications>
-      </div>
-
-      <div id="confTab" class="tab-panel settings-stack" aria-label="Settings">
-        <mita-settings id="settingsView"></mita-settings>
-      </div>
+      <mita-router-view id="routerView"></mita-router-view>
     </div>
   </main>
 </div>
@@ -469,7 +436,6 @@ dialog form.outbound-modal-form { display: block; padding: 0; }
 
 /* ---------- DOM & HTML helpers ---------- */
 const $ = s => document.querySelector(s);
-const $$ = (s, root = document) => [...root.querySelectorAll(s)];
 
 function esc(s) {
   return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -622,21 +588,18 @@ function toggleTime(button) {
 const state = {users: [], settings: {}, tab: 'usersTab', user: null, returnTab: 'usersTab',
   proxy_outbounds: [], pending_proxy_outbounds: []};
 const VIEWS = {
-  usersTab: {slug: 'users', title: 'Users', description: 'Manage access, credentials and subscriptions.'},
-  userDetailTab: {slug: 'users', title: 'User details', description: 'Subscription link, devices and access for this account.'},
-  devicesTab: {slug: 'devices', title: 'Devices', description: 'Every registered HWID across all users.'},
-  trafficTab: {slug: 'traffic', title: 'Traffic', description: 'Per-user and per-device transfer statistics.'},
-  outboundsTab: {slug: 'outbounds', title: 'Outbounds', description: 'Provider servers, run through the bundled awgm-box.'},
-  routingTab: {slug: 'routing', title: 'Routing', description: 'Domain lists bound to saved outbounds, checked top to bottom.'},
-  notificationsTab: {slug: 'notifications', title: 'Notifications', description: 'Manage outbound health alerts.'},
-  confTab: {slug: 'settings', title: 'Settings', description: 'Public connection, logging and backups.'},
+  usersTab: {title: 'Users', description: 'Manage access, credentials and subscriptions.'},
+  userDetailTab: {title: 'User details', description: 'Subscription link, devices and access for this account.'},
+  devicesTab: {title: 'Devices', description: 'Every registered HWID across all users.'},
+  trafficTab: {title: 'Traffic', description: 'Per-user and per-device transfer statistics.'},
+  outboundsTab: {title: 'Outbounds', description: 'Provider servers, run through the bundled awgm-box.'},
+  routingTab: {title: 'Routing', description: 'Domain lists bound to saved outbounds, checked top to bottom.'},
+  notificationsTab: {title: 'Notifications', description: 'Manage outbound health alerts.'},
+  confTab: {title: 'Settings', description: 'Public connection, logging and backups.'},
 };
 const ROUTING_TABS = ['outboundsTab', 'routingTab'];
 const currentUser = () => state.users.find(u => u.username === state.user) || null;
 
-function hashFor(id) {
-  return id === 'userDetailTab' && state.user ? '#/users/' + encodeURIComponent(state.user) : '#/' + VIEWS[id].slug;
-}
 function renderShell() {
   const view = VIEWS[state.tab];
   const title = state.tab === 'userDetailTab' ? state.user || view.title : view.title;
@@ -657,9 +620,13 @@ function setTab(id) {
   const title = id === 'userDetailTab' ? state.user : VIEWS[id].title;
   renderShell();
   document.title = 'Mita · ' + title;
-  $$('.tab-panel').forEach(panel => panel.classList.toggle('active', panel.id === id));
-  const hash = hashFor(id);
-  if (location.hash !== hash) location.hash = hash;
+  const router = $('#routerView');
+  router.activeTab = id;
+  if (typeof router.navigate === 'function') router.navigate(id, state.user);
+  else {
+    const username = state.user;
+    customElements.whenDefined('mita-router-view').then(() => router.navigate(id, username));
+  }
   if (id === 'trafficTab') loadTraffic();
   if (id === 'confTab') loadStatuses();
   if (id === 'notificationsTab') whenView('mita-notifications', '#notificationsView').then(view => view.load());
@@ -673,17 +640,10 @@ function openUser(username) {
   setTab('userDetailTab');
 }
 function applyRoute() {
-  const [slug = '', name] = String(location.hash || '').replace(/^#\/?/, '').split('/');
-  if (slug === 'users' && name) {
-    let username = name;
-    try { username = decodeURIComponent(name); } catch (_) { /* keep raw */ }
-    if (state.tab !== 'userDetailTab' || state.user !== username) {
-      if (state.users.some(u => u.username === username)) openUser(username); else setTab('usersTab');
-    }
-    return;
-  }
-  const id = Object.keys(VIEWS).find(key => key !== 'userDetailTab' && VIEWS[key].slug === slug) || 'usersTab';
-  if (id !== state.tab) setTab(id);
+  const route = $('#routerView').resolve(location.hash, state.users, state.outbound_enabled);
+  if (route.tab === 'userDetailTab') {
+    if (state.tab !== 'userDetailTab' || state.user !== route.username) openUser(route.username);
+  } else if (route.tab !== state.tab) setTab(route.tab);
 }
 
 /* ---------- Polling (only for the visible view) ---------- */
@@ -751,26 +711,10 @@ function renderDeviceDirectory() {
 
 /* ---------- Traffic ---------- */
 /** The Traffic tab is the <mita-traffic> custom element from assets/traffic.mjs. */
-$('#trafficView').services = {
-  clock: {parseTime, displayTime, displayRelativeTime}, displayClock,
-  readTraffic: api.traffic,
-  readHistory: (username, deviceId) => deviceId ? api.deviceTraffic(username, deviceId) : api.userTraffic(username),
-};
 const loadTraffic = () => customElements.whenDefined('mita-traffic').then(() => $('#trafficView').refresh());
 
 /* ---------- Settings and notifications ---------- */
 /** <mita-settings> and <mita-notifications> come from assets/settings.mjs and assets/notifications.mjs. */
-$('#settingsView').services = {
-  saveSettings: async body => { await api.saveSettings(body); await refreshState(); },
-  readLogDb: api.logDbStatus, readBackup: api.backupStatus, displayTime, toast,
-};
-$('#notificationsView').services = {
-  api: {
-    telegramSettings: api.telegramSettings, saveTelegram: api.saveTelegram, testTelegram: api.testTelegram,
-    smtpSettings: api.smtpSettings, saveSmtp: api.saveSmtp, testSmtp: api.testSmtp,
-  },
-  toast,
-};
 const whenView = (tag, id) => customElements.whenDefined(tag).then(() => $(id));
 const loadStatuses = () => whenView('mita-settings', '#settingsView').then(view => view.refreshStatuses());
 function renderSettings() {
@@ -825,12 +769,9 @@ document.addEventListener('visibilitychange', () => {
   if (!document.hidden) { const task = pollTask(); if (task) task(); }
   syncPolling();
 });
-addEventListener('hashchange', applyRoute);
-
-$('#usersView').addEventListener('open-user', e => openUser(e.detail.username));
-$('#devicesView').addEventListener('open-user', e => openUser(e.detail.username));
 $('#sidebarView').addEventListener('navigate', e => setTab(e.detail.tab));
-$('#backToUsers').onclick = () => setTab(state.returnTab);
+$('#routerView').addEventListener('route-change', applyRoute);
+$('#routerView').addEventListener('back', () => setTab(state.returnTab));
 
 const GEO_DESTINATION_LIMIT = 16384;
 
@@ -1023,17 +964,40 @@ async function onRoutingClick(e) {
     'Restart')) return;
   await mutate(button, () => api.restartMita(), 'Mita restarted with the saved settings.');
 }
-$('#outboundsTab').addEventListener('click', onRoutingClick);
+function bindRouterViews() {
+  $('#usersView').addEventListener('open-user', e => openUser(e.detail.username));
+  $('#devicesView').addEventListener('open-user', e => openUser(e.detail.username));
+  $('#outboundsTab').addEventListener('click', onRoutingClick);
+  $('#trafficView').services = {
+    clock: {parseTime, displayTime, displayRelativeTime}, displayClock,
+    readTraffic: api.traffic,
+    readHistory: (username, deviceId) => deviceId ? api.deviceTraffic(username, deviceId) : api.userTraffic(username),
+  };
+  $('#settingsView').services = {
+    saveSettings: async body => { await api.saveSettings(body); await refreshState(); },
+    readLogDb: api.logDbStatus, readBackup: api.backupStatus, displayTime, toast,
+  };
+  $('#notificationsView').services = {
+    api: {
+      telegramSettings: api.telegramSettings, saveTelegram: api.saveTelegram, testTelegram: api.testTelegram,
+      smtpSettings: api.smtpSettings, saveSmtp: api.saveSmtp, testSmtp: api.testSmtp,
+    },
+    toast,
+  };
+}
 
 /* ---------- Boot ---------- */
-// Each module defines a <mita-*> element; properties set before it loads are picked up on upgrade.
+// The router creates the view nodes; bind services only after it has rendered them.
+// Other custom elements can upgrade later and preserve their assigned properties.
 for (const [module, panel] of [['users', 'usersTab'], ['user-detail', 'userDetailTab'], ['devices', 'devicesTab'],
   ['outbounds', 'outboundsTab'], ['traffic', 'trafficTab'], ['confirm', 'confirmDialog'],
-  ['routing', 'routingView'], ['shell', 'sidebarView'], ['notifications', 'notificationsTab'], ['settings', 'confTab']]) {
+  ['router', 'routerView'], ['routing', 'routingView'], ['shell', 'sidebarView'],
+  ['notifications', 'notificationsTab'], ['settings', 'confTab']]) {
   import(new URL('assets/' + module + '.mjs', BASE_URL).href)
     .catch(e => { $('#' + panel).textContent = 'Unable to load this view: ' + e.message; });
 }
-load()
+customElements.whenDefined('mita-router-view')
+  .then(() => { bindRouterViews(); return load(); })
   .then(() => { applyRoute(); syncPolling(); })
   .catch(e => {
     $('#usersView').error = e.message;
