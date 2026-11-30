@@ -4174,16 +4174,6 @@ def render_subscription_page(user, request_headers=None):
         contact_email = normalize_contact_email(get_settings().get("contact_email", ""))
     except ValueError:
         contact_email = ""
-    contact_link = ""
-    if contact_email:
-        escaped_email = html.escape(contact_email, quote=True)
-        mailto_url = html.escape(
-            "mailto:" + urllib.parse.quote(contact_email, safe="@._+-"), quote=True
-        )
-        contact_link = (
-            '<p class="contact-info">Связаться: '
-            f'<a href="{mailto_url}">{escaped_email}</a></p>'
-        )
     user_agent = ""
     if request_headers is not None:
         user_agent = str(request_headers.get("User-Agent", "") or "")
@@ -4195,6 +4185,7 @@ def render_subscription_page(user, request_headers=None):
             # Without legacy access the subscription is only served to clients sending x-hwid.
             "hwid_required": not user.get("legacy_enabled", True),
             "clients": public_client_catalog(),
+            "contact_email": contact_email,
         },
         ensure_ascii=False,
     ).replace("</", "<\\/")
@@ -4202,10 +4193,10 @@ def render_subscription_page(user, request_headers=None):
     return (
         template
         .replace("@@PAGE_TITLE@@", html.escape("Mieru · " + user["username"]))
-        .replace("@@USERNAME_HTML@@", html.escape(user["username"]))
-        .replace("@@SUBSCRIPTION_URL_HTML@@", html.escape(subscription_url))
-        .replace("@@CONTACT_LINK_HTML@@", contact_link)
         .replace("@@BOOTSTRAP_JSON@@", bootstrap)
+        .replace("@@SUBSCRIPTION_MODULE_URL@@", html.escape(
+            "/sub/" + user["token"] + "/assets/subscription.mjs", quote=True
+        ))
     )
 
 
@@ -4217,7 +4208,7 @@ def subscription_page_headers(page):
     )
     return {
         "Content-Security-Policy": (
-            f"default-src 'none'; script-src {hashes}; "
+            f"default-src 'none'; script-src 'self' {hashes}; "
             "style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; "
             "img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
         ),
@@ -4381,6 +4372,11 @@ class CommonHandler(BaseHTTPRequestHandler):
             json.dumps(value, ensure_ascii=False),
             headers=headers,
         )
+
+    def send_not_found_page(self):
+        self.send_bytes(HTTPStatus.NOT_FOUND, "text/html; charset=utf-8",
+                        (WEB_DIR / "not-found.html").read_bytes(),
+                        headers={"X-Content-Type-Options": "nosniff"})
 
     def read_json(self, max_bytes=65536):
         try:
@@ -4584,7 +4580,10 @@ class AdminHandler(CommonHandler):
                 allow = ", ".join(sorted({m for m, _, _ in matches}))
                 self.send_json(HTTPStatus.METHOD_NOT_ALLOWED, {"error": "method not allowed"}, headers={"Allow": allow})
             else:
-                self.send_json(HTTPStatus.NOT_FOUND, {"error": "not found"})
+                if method == "GET" and not path.startswith("/api/"):
+                    self.send_not_found_page()
+                else:
+                    self.send_json(HTTPStatus.NOT_FOUND, {"error": "not found"})
             return
         if method != "GET":
             # A JSON media type cannot be sent cross-site without a CORS preflight,
@@ -5135,6 +5134,25 @@ class SubscriptionHandler(CommonHandler):
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
 
+        asset_match = re.fullmatch(
+            r"/sub/([A-Za-z0-9_-]{16,})/assets/(subscription\.mjs|vendor/(?:preact|htm)\.mjs)",
+            path,
+        )
+        if asset_match:
+            token, asset_name = asset_match.groups()
+            if not find_user_by_token(token):
+                self.send_json(HTTPStatus.NOT_FOUND, {"error": "subscription not found"})
+                return
+            asset_path = WEB_DIR / "assets" / asset_name
+            try:
+                source = asset_path.read_bytes()
+            except OSError:
+                self.send_json(HTTPStatus.NOT_FOUND, {"error": "asset not found"})
+                return
+            self.send_bytes(HTTPStatus.OK, "text/javascript; charset=utf-8", source,
+                            headers={"X-Content-Type-Options": "nosniff"})
+            return
+
         download_match = re.fullmatch(
             r"/sub/([A-Za-z0-9_-]{16,})/download/([a-z0-9-]+)/([a-z0-9-]+)",
             path,
@@ -5161,7 +5179,10 @@ class SubscriptionHandler(CommonHandler):
 
         m = re.fullmatch(r"/sub/([A-Za-z0-9_-]{16,})", path)
         if not m:
-            self.send_json(HTTPStatus.NOT_FOUND, {"error": "not found"})
+            if self.headers.get("Sec-Fetch-Dest", "").lower() == "document":
+                self.send_not_found_page()
+            else:
+                self.send_json(HTTPStatus.NOT_FOUND, {"error": "not found"})
             return
 
         token = m.group(1)
@@ -5185,11 +5206,7 @@ class SubscriptionHandler(CommonHandler):
         if wants_html:
             user = find_user_by_token(token)
             if not user:
-                self.send_bytes(
-                    HTTPStatus.NOT_FOUND,
-                    "text/html; charset=utf-8",
-                    "<!doctype html><title>Not found</title><h1>Subscription not found</h1>",
-                )
+                self.send_not_found_page()
                 return
             try:
                 page = render_subscription_page(user, self.headers)
