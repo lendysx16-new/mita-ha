@@ -17,7 +17,7 @@ test('overview is a compact directory, while account actions are on user detail'
   assert.match(detail, /id="backToUsers"/);
   assert.match(detail, /<mita-user-detail id="userDetailView"><\/mita-user-detail>/);
   assert.match(html, /<div id="trafficTab"[^>]*>\s*<mita-traffic id="trafficView"><\/mita-traffic>/);
-  assert.match(deviceDirectory, /<table class="device-directory-table">/);
+  assert.match(deviceDirectory, /<mita-devices id="devicesView"><\/mita-devices>/);
   assert.match(settings, /<mita-settings id="settingsView"><\/mita-settings>/);
   assert.match(html, /<div id="notificationsTab"[^>]*>\s*<mita-notifications id="notificationsView"><\/mita-notifications>/);
   assert.match(html, /@media \(max-width: 700px\)[\s\S]*?\.user-table tr \{ display: grid/);
@@ -123,8 +123,8 @@ test('user directory hides tokens; profile and device table link to owner', asyn
   await ctx.load();
   assert.deepEqual(element('#usersView').users.map(u => u.username), ['alice']);
   assert.equal(element('#usersView').error, '');
-  assert.match(element('#deviceUsers').innerHTML, /data-open-user="alice"/);
-  assert.match(element('#deviceUsers').innerHTML, /sensitive-hwid/);
+  assert.equal(element('#devicesView').users[0].devices[0].hwid, 'sensitive-hwid');
+  assert.equal(element('#devicesView').error, '');
 
   ctx.openUser('alice');
   assert.equal(panels.find(p=>p.id==='userDetailTab').classList.active, true);
@@ -163,17 +163,13 @@ test('Users view gets services that create a user and reload; device directory o
   assert.equal(panels.find(p=>p.id==='devicesTab').classList.active, true);
 });
 
-test('rendered markup escapes user-controlled values', async () => {
-  const {ctx,element} = setup({extraUsers: [{
-    username: 'bob', allow_private_ip: true, allow_loopback_ip: false, legacy_enabled: false, device_limit: 0,
-    subscription_url: 'https://vpn.example/sub/OTHER',
-    devices: [{id: 'fedcba9876543210', name: '<img src=x onerror=alert(1)>', hwid: 'hw"id', last_seen: '', os: '', os_version: ''}],
-  }]});
+test('device directory receives clock and users from the admin state', async () => {
+  const {ctx, element, state} = setup();
   await ctx.load();
-  const devices = element('#deviceUsers').innerHTML;
-  assert.doesNotMatch(devices, /<img/);
-  assert.match(devices, /&lt;img src=x/);
-  assert.match(devices, /hw&quot;id/);
+  const view = element('#devicesView');
+  assert.equal(view.users, state.users);
+  assert.equal(view.services.clock.parseTime('2026-11-30T12:00:00Z'), Date.parse('2026-11-30T12:00:00Z'));
+  assert.equal(view.services.clock.displayTime(''), '—');
 });
 
 test('routing writes a deep-linkable hash and restores it', async () => {
@@ -219,22 +215,16 @@ test('user detail gets the outbound state it renders', async () => {
   assert.equal(view.user, null, 'the detail view is cleared');
   assert.equal(element('#pageTitle').textContent, 'Users', 'a deleted user returns to the directory');
 });
-test('device directory filters by owner, name or HWID', async () => {
+test('device directory receives refreshed data without re-creating the view', async () => {
   const {ctx,element} = setup({extraUsers: [{
     username: 'bob', allow_private_ip: false, allow_loopback_ip: false, legacy_enabled: true, device_limit: 0,
     subscription_url: 'https://vpn.example/sub/OTHER',
     devices: [{id: 'fedcba9876543210', name: 'Phone', hwid: 'phone-hwid', last_seen: '2026-10-11T13:00:00Z', os: 'iOS', os_version: '18'}],
   }]});
   await ctx.load();
-  assert.equal(element('#deviceCount').textContent, '2 devices');
-  assert.ok(element('#deviceUsers').innerHTML.indexOf('Phone') < element('#deviceUsers').innerHTML.indexOf('Laptop'), 'most recent first');
-  element('#deviceSearch').value = 'sensitive';
+  assert.equal(element('#devicesView').users.length, 2);
   ctx.renderDeviceDirectory();
-  assert.match(element('#deviceUsers').innerHTML, /Laptop/);
-  assert.doesNotMatch(element('#deviceUsers').innerHTML, /Phone/);
-  element('#deviceSearch').value = 'zzz';
-  ctx.renderDeviceDirectory();
-  assert.match(element('#deviceUsers').innerHTML, /No devices match/);
+  assert.equal(element('#devicesView').users[1].devices[0].name, 'Phone');
 });
 
 test('user detail services send JSON mutations to the user endpoints', async () => {

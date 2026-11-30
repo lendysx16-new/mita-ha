@@ -179,6 +179,7 @@ td.num { font-variant-numeric: tabular-nums; }
 .list-tools { display: flex; align-items: end; gap: 10px; flex-wrap: wrap; }
 .list-tools .search-box { width: 240px; }
 mita-users { display: block; }
+mita-devices { display: block; }
 .users-empty { border-top: 1px solid var(--border); margin: 0; }
 .add-user-card { max-width: 780px; }
 /* Tabler-style user cells: tinted avatars, a secondary line and an activity dot. */
@@ -216,6 +217,10 @@ mita-users { display: block; }
 
 /* Devices */
 .device-directory-table code { max-width: 220px; }
+.device-cell { gap: 12px; max-width: 100%; }
+.device-cell .avatar svg { width: 20px; height: 20px; }
+.device-cell .device-meta { display: block; font-size: 11px; font-weight: 450; }
+.device-owner { font-weight: 600; }
 
 /* Traffic */
 .traffic-pair { font-variant-numeric: tabular-nums; white-space: nowrap; }
@@ -428,16 +433,7 @@ dialog form { display: grid; gap: 10px; padding: 22px; }
       </div>
 
       <div id="devicesTab" class="tab-panel" aria-label="Devices">
-        <section class="card">
-          <div class="card-header">
-            <div><h2>Registered devices</h2><p class="card-subtitle"><span id="deviceCount">0 devices</span> · most recent first. Open a user to edit limits or remove devices.</p></div>
-            <div class="list-tools"><label class="search-box"><span class="sr-only">Search devices</span><input id="deviceSearch" type="search" placeholder="Name, owner, HWID…" aria-keyshortcuts="/" autocomplete="off"></label></div>
-          </div>
-          <div class="table-scroll"><table class="device-directory-table">
-            <thead><tr><th>Device</th><th>Owner</th><th>HWID</th><th>Last refresh</th><th><span class="sr-only">Actions</span></th></tr></thead>
-            <tbody id="deviceUsers"></tbody>
-          </table></div>
-        </section>
+        <mita-devices id="devicesView"></mita-devices>
       </div>
 
       <div id="trafficTab" class="tab-panel" aria-label="Traffic">
@@ -837,27 +833,12 @@ function renderUserDetail() {
 }
 
 /* ---------- Device directory ---------- */
-function deviceIdentity(d) {
-  const name = d.name || 'Unnamed device';
-  const meta = [d.os, d.os_version].filter(Boolean).join(' ');
-  return html`<strong>${name}</strong>${meta && meta !== name ? html`<div class="device-meta">${meta}</div>` : ''}`;
-}
+/** The Devices tab is the <mita-devices> custom element from assets/devices.mjs. */
 function renderDeviceDirectory() {
-  const query = $('#deviceSearch').value.trim().toLowerCase();
-  const all = state.users.flatMap(u => (u.devices || []).map(d => ({user: u.username, d})));
-  all.sort((a, b) => (parseTime(b.d.last_seen) || 0) - (parseTime(a.d.last_seen) || 0));
-  const list = query
-    ? all.filter(({user, d}) => [user, d.name, d.hwid, d.os, d.os_version].some(v => String(v || '').toLowerCase().includes(query)))
-    : all;
-  $('#deviceCount').textContent = all.length === 1 ? '1 device' : all.length + ' devices';
-  setHTML($('#deviceUsers'), list.length ? list.map(({user, d}) => html`<tr>
-      <td data-label="Device">${deviceIdentity(d)}</td>
-      <td data-label="Owner"><button type="button" class="link-button" data-open-user="${user}">${user}</button></td>
-      <td data-label="HWID"><code title="${d.hwid}">${d.hwid}</code></td>
-      <td data-label="Last refresh">${timeControl(d.last_seen, 'device:' + user + ':' + d.id)}</td>
-      <td class="row-actions"><button type="button" class="btn btn-secondary btn-sm" data-open-user="${user}">View user →</button></td>
-    </tr>`)
-    : html`<tr><td colspan="5" class="table-empty">${all.length ? 'No devices match your search.' : 'No registered devices yet. Devices appear after a supported client refreshes its subscription.'}</td></tr>`);
+  const view = $('#devicesView');
+  view.services = {clock: {parseTime, displayTime, displayRelativeTime}};
+  view.error = '';
+  view.users = state.users;
 }
 
 
@@ -940,7 +921,7 @@ document.addEventListener('click', e => {
 document.addEventListener('keydown', e => {
   if (e.key !== '/' || e.metaKey || e.ctrlKey || e.altKey || e.target.closest('input,textarea,select,dialog')) return;
   if (state.tab === 'usersTab') { e.preventDefault(); $('#usersView').focusSearch(); }
-  else if (state.tab === 'devicesTab') { e.preventDefault(); $('#deviceSearch').focus(); }
+  else if (state.tab === 'devicesTab') { e.preventDefault(); $('#devicesView').focusSearch(); }
 });
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden) { const task = pollTask(); if (task) task(); }
@@ -949,7 +930,7 @@ document.addEventListener('visibilitychange', () => {
 addEventListener('hashchange', applyRoute);
 
 $('#usersView').addEventListener('open-user', e => openUser(e.detail.username));
-$('#deviceSearch').addEventListener('input', renderDeviceDirectory);
+$('#devicesView').addEventListener('open-user', e => openUser(e.detail.username));
 $('#backToUsers').onclick = () => setTab(state.returnTab);
 
 const GEO_DESTINATION_LIMIT = 16384;
@@ -1564,7 +1545,7 @@ $('#routingTab').addEventListener('click', onRoutingClick);
 
 /* ---------- Boot ---------- */
 // Each module defines a <mita-*> element; properties set before it loads are picked up on upgrade.
-for (const [module, panel] of [['users', 'usersTab'], ['user-detail', 'userDetailTab'], ['traffic', 'trafficTab'],
+for (const [module, panel] of [['users', 'usersTab'], ['user-detail', 'userDetailTab'], ['devices', 'devicesTab'], ['traffic', 'trafficTab'],
   ['notifications', 'notificationsTab'], ['settings', 'confTab']]) {
   import(new URL('assets/' + module + '.mjs', BASE_URL).href)
     .catch(e => { $('#' + panel).textContent = 'Unable to load this view: ' + e.message; });
@@ -1573,6 +1554,7 @@ load()
   .then(() => { fillSettings(state.settings); applyRoute(); syncPolling(); })
   .catch(e => {
     $('#usersView').error = e.message;
+    $('#devicesView').error = e.message;
     toast(e.message, 'error');
   });
 </script>
