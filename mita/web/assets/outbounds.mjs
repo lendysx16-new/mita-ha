@@ -97,6 +97,8 @@ class OutboundsView extends Component {
       this.patch({servers: result.servers, groups: result.groups || [], group: '',
         serverIndex: result.active_index == null ? '' : String(result.active_index),
         loadedSource: saved ? {stored: true} : source,
+        selected: saved && result.active_index != null
+          ? {stored: true, server_name: result.servers[result.active_index]?.name} : null,
         status: plural(result.servers.length, 'server', 'servers') + ' loaded'
           + (result.skipped ? ' · ' + result.skipped + ' unsupported entries skipped' : '')
           + (saved && result.active_index == null ? ' · Active server unavailable in this list' : '')});
@@ -123,7 +125,7 @@ class OutboundsView extends Component {
       }
       name = suggestedName;
     }
-    this.patch({serverIndex: value, selected: {...e.loadedSource, selector: server.selector},
+    this.patch({serverIndex: value, selected: {...e.loadedSource, selector: server.selector, server_name: server.name},
       config: JSON.stringify(server.config, null, 2), name, suggestedName,
       refreshVisible: true, refresh: e.refreshVisible ? e.refresh : true, testStatus: ''});
   }
@@ -228,7 +230,8 @@ class OutboundsView extends Component {
           return html`<tr key=${name}>
             <td data-label="Name"><button type="button" class="link-button outbound-cell" onClick=${() => this.open(name)}>
               <span class=${'avatar avatar-tone-' + avatarTone(name)} aria-hidden="true">${String(name).slice(0, 1).toUpperCase()}</span>
-              <span class="user-cell-text"><span class="user-cell-name">${name}</span><span class="device-meta">${protocolLabel(outbound)}</span></span>
+              <span class="user-cell-text"><span class="user-cell-name">${name}</span><span class="device-meta">${subscription?.server_name && subscription.server_name !== name
+                ? subscription.server_name + ' · ' : ''}${protocolLabel(outbound)}</span></span>
             </button></td>
             <td data-label="Protocol">${protocolLabel(outbound)}</td>
             <td data-label="Server"><code>${outboundEndpoint(outbound)}</code></td>

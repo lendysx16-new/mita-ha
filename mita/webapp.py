@@ -1899,31 +1899,46 @@ def subscription_binding(value):
     refresh = value.get("refresh", True)
     if type(refresh) is not bool:
         raise ValueError("subscription refresh must be enabled or disabled")
-    return {"url": url, "headers": headers, "selector": selector, "refresh": refresh,
-            "checked_at": utc_now(), "error": ""}
+    binding = {"url": url, "headers": headers, "selector": selector, "refresh": refresh,
+               "checked_at": utc_now(), "error": ""}
+    server_name = value.get("server_name")
+    if server_name is not None:
+        if (not isinstance(server_name, str) or not 1 <= len(server_name) <= 160
+                or server_name != server_name.strip() or not server_name.isprintable()):
+            raise ValueError("subscription server name must be printable and at most 160 characters")
+        binding["server_name"] = server_name
+    return binding
 
 
-def selected_subscription_config(result, binding, current):
-    candidates = [server["config"] for server in result["servers"] if server["selector"] == binding["selector"]]
+def selected_subscription_server(result, binding, current):
+    candidates = [server for server in result["servers"] if server["selector"] == binding["selector"]]
     if not candidates:
         raise ValueError("Selected server was not found in the subscription")
     if len(candidates) == 1:
         return candidates[0]
-    if current in candidates:
-        return current
+    matching_config = [server for server in candidates if server["config"] == current]
+    if matching_config:
+        return matching_config[0]
     endpoint = (current.get("server"), current.get("server_port"), current.get("peers"))
     matching = [
-        config for config in candidates
-        if (config.get("server"), config.get("server_port"), config.get("peers")) == endpoint
+        server for server in candidates
+        if (server["config"].get("server"), server["config"].get("server_port"),
+            server["config"].get("peers")) == endpoint
     ]
     if len(matching) == 1:
         return matching[0]
     raise ValueError("Several subscription servers have the same name and protocol")
 
 
+def selected_subscription_config(result, binding, current):
+    return selected_subscription_server(result, binding, current)["config"]
+
+
 def subscription_refresh_due(binding, now):
     if not binding.get("refresh", True):
         return False
+    if not binding.get("server_name") and not binding.get("error"):
+        return True  # Populate names for subscriptions stored before this field existed.
     try:
         # utc_now() writes "...Z"; fromisoformat only accepts "Z" from Python 3.11.
         checked = datetime.fromisoformat(str(binding["checked_at"]).replace("Z", "+00:00"))
@@ -1958,7 +1973,7 @@ def refresh_outbound_subscriptions(stop_event=None):
             results[entry["name"]] = (entry, None, "Could not load the subscription")
             continue
         try:
-            results[entry["name"]] = (entry, selected_subscription_config(result, binding, entry["outbound"]), "")
+            results[entry["name"]] = (entry, selected_subscription_server(result, binding, entry["outbound"]), "")
         except ValueError as exc:
             results[entry["name"]] = (entry, None, str(exc))
 
@@ -1975,10 +1990,12 @@ def refresh_outbound_subscriptions(stop_event=None):
             result = results.get(candidate["name"])
             if result is None or result[0] != candidate:
                 continue  # The administrator changed or removed this outbound during the fetch.
-            _, config, error = result
+            _, server, error = result
             candidate["subscription"].update(error=error, checked_at=checked_at)
-            if config is not None and config != candidate["outbound"]:
-                candidate["outbound"] = config
+            if server is not None:
+                candidate["subscription"]["server_name"] = server["name"]
+            if server is not None and server["config"] != candidate["outbound"]:
+                candidate["outbound"] = server["config"]
                 changed = True
         if changed:
             try:
@@ -3244,10 +3261,12 @@ class OutboundHealthEventBus:
 
 
 def outbound_alert_label(name):
-    """Include the exact saved name and endpoint, without exposing credentials."""
+    """Include the saved outbound, original subscription node name and endpoint."""
     entry = next((item for item in outbound_entries(get_settings()) if item["name"] == name), None)
     if entry is None:
         return name
+    provider_name = (entry.get("subscription") or {}).get("server_name")
+    label = f"{name} → {provider_name}" if provider_name and provider_name != name else name
     config = entry["outbound"]
     peer = (config.get("peers") or [None])[0] if config.get("type") == "awg" else None
     host = peer.get("address") if isinstance(peer, dict) else config.get("server")
@@ -3256,7 +3275,7 @@ def outbound_alert_label(name):
         port = ",".join(str(value) for value in port)
     display_host = f"[{host}]" if isinstance(host, str) and ":" in host and not host.startswith("[") else host
     endpoint = f"{display_host}:{port}" if host and port else host
-    return f"{name} ({endpoint})" if endpoint else name
+    return f"{label} ({endpoint})" if endpoint else label
 
 
 class OutboundAlertChannel:
@@ -3348,6 +3367,8 @@ def public_outbound(entry):
         binding = entry["subscription"]
         public["subscription"] = {key: binding.get(key) for key in ("checked_at", "error")}
         public["subscription"]["refresh"] = binding.get("refresh", True)
+        if binding.get("server_name"):
+            public["subscription"]["server_name"] = binding["server_name"]
     return public
 
 
@@ -4958,12 +4979,16 @@ class AdminHandler(CommonHandler):
                 binding = entry.get("subscription")
                 if not binding:
                     raise ApiError(HTTPStatus.NOT_FOUND, "saved subscription not found")
-                options = {key: selection[key] for key in ("selector", "refresh") if key in selection}
+                options = {key: selection[key] for key in ("selector", "server_name", "refresh") if key in selection}
                 updated = subscription_binding({**binding, **options})
                 if "selector" in options:
+                    if "server_name" not in options:
+                        updated.pop("server_name", None)
                     entry["subscription"] = updated
                 elif same_config:
                     entry["subscription"] = {**binding, "refresh": updated["refresh"]}
+                    if "server_name" in options:
+                        entry["subscription"]["server_name"] = updated["server_name"]
                 else:
                     entry.pop("subscription")
             elif selection is not None:
