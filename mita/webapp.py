@@ -4480,6 +4480,10 @@ def admin_password():
     return password if len(password) >= 24 else ""
 
 
+def admin_username():
+    return os.environ.get("MITA_ADMIN_USERNAME", "admin") or "admin"
+
+
 def matches_admin_password(header, password):
     scheme, _, encoded = header.partition(" ")
     if scheme.lower() != "basic":
@@ -4488,7 +4492,7 @@ def matches_admin_password(header, password):
         credentials = base64.b64decode(encoded, validate=True)
     except ValueError:
         return False
-    return secrets.compare_digest(credentials, f"admin:{password}".encode("utf-8"))
+    return secrets.compare_digest(credentials, f"{admin_username()}:{password}".encode("utf-8"))
 
 
 ADMIN_SESSION_SECONDS = 12 * 60 * 60
@@ -4497,7 +4501,8 @@ ADMIN_SESSION_COOKIE = "mita_session"
 
 def admin_session_token(password, expires):
     payload = f"v1.{expires}"
-    signature = hmac.new(password.encode("utf-8"), payload.encode("ascii"), hashlib.sha256).hexdigest()
+    signature = hmac.new(password.encode("utf-8"),
+                         (payload + ":" + admin_username()).encode("utf-8"), hashlib.sha256).hexdigest()
     return f"{payload}.{signature}"
 
 
@@ -4549,12 +4554,16 @@ class AdminHandler(CommonHandler):
                 self.send_json(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, {"error": "Content-Type must be application/json"})
                 return
             try:
-                candidate = self.read_json(max_bytes=4096).get("password", "")
+                body = self.read_json(max_bytes=4096)
+                candidate = body.get("password", "")
             except ValueError as exc:
                 self.send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
                 return
-            if not isinstance(candidate, str) or not secrets.compare_digest(candidate, password):
-                self.send_json(HTTPStatus.UNAUTHORIZED, {"error": "Incorrect password"})
+            username = body.get("username", "") if isinstance(body, dict) else ""
+            if (not isinstance(username, str) or not isinstance(candidate, str)
+                    or not secrets.compare_digest(username, admin_username())
+                    or not secrets.compare_digest(candidate, password)):
+                self.send_json(HTTPStatus.UNAUTHORIZED, {"error": "Incorrect username or password"})
                 return
             expires = int(time.time()) + ADMIN_SESSION_SECONDS
             self.send_json(HTTPStatus.OK, {"ok": True}, headers={"Set-Cookie":

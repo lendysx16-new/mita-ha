@@ -7,6 +7,7 @@ services:
     command: ["/run-backend.sh"]
     environment:
       MITA_ADMIN_PASSWORD: ${MITA_ADMIN_PASSWORD:-}
+      MITA_ADMIN_USERNAME: ${MITA_ADMIN_USERNAME:-admin}
       MITA_PUBLIC_HOST: ${MITA_PUBLIC_HOST:-localhost}
       MITA_PUBLIC_PORT: ${MITA_PUBLIC_PORT:-2022}
       MITA_MIERU_LISTEN_PORTS: ${MITA_MIERU_LISTEN_PORTS:-2022}
