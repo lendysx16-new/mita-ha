@@ -36,6 +36,12 @@ test('Outbounds and Routing use available desktop width without clipping table a
   assert.match(html, /\.outbound-table td code \{ max-width: 100%; \}/);
 });
 
+test('Routing policy names wrap instead of being truncated in a narrow column', () => {
+  assert.match(html, /\.routing-table:not\(\.outbound-table\) \{ table-layout: fixed; \}/);
+  assert.match(html, /\.routing-table:not\(\.outbound-table\) th:nth-child\(2\) \{ width: 25%; \}/);
+  assert.match(html, /\.routing-table:not\(\.outbound-table\) \.user-cell-name \{ white-space: normal; overflow: visible; overflow-wrap: anywhere; \}/);
+});
+
 function setup(overrides = {}) {
   const values = new Map();
   function element(key) {

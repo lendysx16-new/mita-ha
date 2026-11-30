@@ -411,6 +411,14 @@ dialog form.modal-form, dialog form.user-modal-form { display: block; padding: 0
 .routing-table td:first-child { white-space: nowrap; }
 .routing-table .row-actions { white-space: nowrap; }
 .routing-table .row-actions .btn + .btn { margin-left: 4px; }
+.routing-table:not(.outbound-table) { table-layout: fixed; }
+.routing-table:not(.outbound-table) th:nth-child(1) { width: 4%; }
+.routing-table:not(.outbound-table) th:nth-child(2) { width: 25%; }
+.routing-table:not(.outbound-table) th:nth-child(3) { width: 32%; }
+.routing-table:not(.outbound-table) th:nth-child(4) { width: 15%; }
+.routing-table:not(.outbound-table) th:nth-child(5) { width: 24%; }
+.routing-table:not(.outbound-table) .user-cell-name { white-space: normal; overflow: visible; overflow-wrap: anywhere; }
+.routing-table:not(.outbound-table) .row-actions { white-space: normal; }
 .list-preview { display: block; max-width: 360px; margin-top: 2px; color: var(--muted-foreground); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .target-badge { font-family: var(--mono); font-weight: 560; }
 .health { display: inline-flex; align-items: baseline; gap: 7px; color: var(--muted-foreground); }
