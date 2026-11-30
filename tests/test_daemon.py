@@ -25,7 +25,7 @@ class DaemonTests(unittest.TestCase):
                  mock.patch.object(daemon, "APPLIED", path / "mita-applied-outbounds.json"):
                 daemon.record_applied_config()
             marker = json.loads((path / "mita-applied-outbounds.json").read_text())
-            self.assertEqual(marker["outbounds"], ["nl"])
+            self.assertNotIn("outbounds", marker)
             self.assertTrue(marker["router"])
             self.assertEqual(marker["egress"], hashlib.sha256(
                 json.dumps(egress, sort_keys=True).encode()).hexdigest())

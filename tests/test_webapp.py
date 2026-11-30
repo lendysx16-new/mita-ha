@@ -106,6 +106,42 @@ class AdminAPITests(unittest.TestCase):
         users[0]["allow_loopback_ip"] = True
         self.assertFalse(app.build_mita_config(users, app.get_settings())["users"][0]["allowLoopbackIP"])
 
+    def test_login_page_cookie_session_and_logout(self):
+        def request(method, path, body=None, headers=None):
+            connection = http.client.HTTPConnection("127.0.0.1", self.server.server_port, timeout=10)
+            try:
+                connection.request(method, path, body=body, headers=headers or {})
+                response = connection.getresponse()
+                return response.status, dict(response.getheaders()), response.read()
+            finally:
+                connection.close()
+
+        status, headers, _ = request("GET", "/")
+        self.assertEqual((status, headers["Location"]), (303, "/login"))
+        status, headers, page = request("GET", "/login")
+        self.assertEqual(status, 200)
+        self.assertIn(b'form id="loginForm"', page)
+        self.assertIn(b'autocomplete="current-password"', page)
+        self.assertNotIn("WWW-Authenticate", headers)
+        options = {"Content-Type": "application/json"}
+        status, _, _ = request("POST", "/api/login", json.dumps({"password": "wrong"}), options)
+        self.assertEqual(status, 401)
+        status, headers, _ = request("POST", "/api/login", json.dumps({
+            "password": "test-admin-password-long-enough"}), options)
+        self.assertEqual(status, 200)
+        cookie = headers["Set-Cookie"]
+        self.assertIn("HttpOnly", cookie)
+        self.assertIn("SameSite=Strict", cookie)
+        session = cookie.split(";", 1)[0]
+        self.assertEqual(request("GET", "/api/state", headers={"Cookie": session})[0], 200)
+        self.assertEqual(request("GET", "/login", headers={"Cookie": session})[0], 303)
+        status, headers, _ = request("POST", "/api/logout", "{}", {**options, "Cookie": session})
+        self.assertEqual(status, 200)
+        self.assertIn("Max-Age=0", headers["Set-Cookie"])
+        self.assertFalse(app.valid_admin_session("mita_session=invalid", app.admin_password()))
+        self.assertFalse(app.valid_admin_session("mita_session=" + app.admin_session_token(
+            app.admin_password(), int(time.time()) - 1), app.admin_password()))
+
     def test_device_traffic_history_merges_protocol_buckets_for_that_device_only(self):
         users = app.get_users()
         device_id = "0123456789abcdef"
@@ -417,7 +453,7 @@ proxy-groups:
         result = self.add_outbound(name, node["config"])
         self.assertEqual(result["outbound"]["name"], name)
         self.assertEqual(app.get_settings()["outbounds"][0]["name"], name)
-        self.assertEqual(app.managed_egress(app.get_settings())["proxies"][1]["name"], name)
+        self.assertIn(name, [entry["name"] for entry in app.outbound_entries(app.get_settings())])
         path = "/api/outbounds/" + quote(name, safe="")
         self.assertEqual(self.call("PUT", path, {"config": node["config"]})[0], 200)
         self.assertEqual(self.call("POST", path + "/subscription", {})[0], 404)
@@ -780,13 +816,13 @@ proxy-groups:
 
         config = app.sing_box_config(settings)
         self.assertEqual([(i["tag"], i["listen_port"]) for i in config["inbounds"]],
-                         [("router", 1180), ("probe-0", 1081), ("via-0", 2081), ("probe-1", 1082), ("via-1", 2082)])
+                         [("router", 1180), ("probe-0", 1081), ("probe-1", 1082)])
         self.assertTrue(all(i["listen"] == "127.0.0.1" and i["users"][0]["password"] for i in config["inbounds"]))
         self.assertEqual([o["tag"] for o in config["outbounds"]], ["out-0", "out-1", "direct"])
         rules = config["route"]["rules"]
         self.assertEqual(rules[:3], [{"inbound": ["probe-0"], "outbound": "out-0"},
                                      {"inbound": ["probe-1"], "outbound": "out-1"},
-                                     {"inbound": ["router", "via-0", "via-1"], "action": "sniff"}])
+                                     {"inbound": ["router"], "action": "sniff"}])
         router = [r for r in rules[3:] if r["inbound"] == ["router"]]
         self.assertEqual(router, [
             {"inbound": ["router"], "domain_suffix": ["video.example"], "ip_cidr": ["198.51.100.0/24"], "outbound": "out-0"},
@@ -794,26 +830,22 @@ proxy-groups:
             {"inbound": ["router"], "domain_suffix": ["local.example"], "outbound": "direct"},
             {"inbound": ["router"], "outbound": "out-1"},  # Everything else -> de
         ])
-        via_nl = [r for r in rules if r["inbound"] == ["via-0"]]
-        self.assertEqual([r.get("outbound", r.get("action")) for r in via_nl], ["out-0", "reject", "direct", "out-0"],
-                         "an account's outbound replaces every outbound target, not direct or block")
-
         mita = app.build_mita_config(app.get_users(), settings)["egress"]
-        self.assertEqual([(p["name"], p["port"]) for p in mita["proxies"]], [("router", 1180), ("nl", 2081), ("de", 2082)])
+        self.assertEqual([(p["name"], p["port"]) for p in mita["proxies"]], [("router", 1180)])
         self.assertEqual(mita["rules"], [{"domainNames": ["*"], "ipRanges": ["*"], "action": "PROXY", "proxyNames": ["router"]}])
         self.assertEqual(mita["proxies"][0]["socks5Authentication"]["password"], settings["router_password"])
         _, state = self.call("GET", "/api/state")
         self.assertNotIn("router_password", state["settings"])
         self.assertEqual(state["sing_box_route"], config["route"])
-        self.assertEqual(state["proxy_outbounds"], ["de", "nl"])
+        self.assertNotIn("proxy_outbounds", state)
 
         # Without the sing-box binary Mita routes nothing.
         with mock.patch.object(app, "sing_box_available", return_value=False):
             self.assertNotIn("egress", app.build_mita_config(app.get_users(), settings))
 
-    def test_account_outbound_cannot_be_assigned(self):
+    def test_account_outbound_is_removed_and_no_longer_supported(self):
         self.routing()
-        self.addCleanup(setattr, app, "APPLIED_PROXY_OUTBOUNDS", app.APPLIED_PROXY_OUTBOUNDS)
+        self.addCleanup(setattr, app, "APPLIED_ROUTER", app.APPLIED_ROUTER)
         self.addCleanup(setattr, app, "APPLIED_EGRESS", app.APPLIED_EGRESS)
         users = app.get_users()
         device = {"mita_username": "dev_first", "password": "device-secret"}
@@ -826,8 +858,8 @@ proxy-groups:
         self.add_outbound("de", self.VLESS)
         app.load_applied_proxy_outbounds()  # only the web process restarted; Mita kept running
         _, state = self.call("GET", "/api/state")
-        self.assertEqual((state["proxy_outbounds"], state["pending_proxy_outbounds"]), (["nl"], ["de"]))
-        self.assertTrue(state["restart_pending"])
+        self.assertNotIn("proxy_outbounds", state)
+        self.assertFalse(state["restart_pending"], "adding a proxy behind the active router needs no restart")
         path = "/api/users/first"
         status, data = self.call("PATCH", path, {"proxy_outbound": "de"})
         self.assertEqual(status, 400)
@@ -838,18 +870,16 @@ proxy-groups:
         self.assertEqual(self.call("PATCH", path, {"device_limit": 3})[0], 200)
 
         users = app.get_users()
-        users[0]["proxy_outbound"] = "nl"  # Existing assignments can still be cleared.
+        users[0]["proxy_outbound"] = "nl"  # Legacy data must not affect routing.
         app.write_json(app.USERS_PATH, users)
         config = app.build_mita_config(app.get_users(), app.get_settings())
-        self.assertEqual({u["name"]: u["proxyOutbound"] for u in config["users"]}, {"first": "nl", "dev_first": "nl"})
+        self.assertTrue(all("proxyOutbound" not in u for u in config["users"]))
         users = app.get_users()
         self.assertEqual([app.subscription_yaml(users[0]), app.subscription_yaml(users[0], {**device, "username": "dev_first"})],
                          subscriptions)
-        self.reload_mock.side_effect = [(False, "reload failed"), (True, "")]
-        self.assertEqual(self.call("PATCH", path, {"proxy_outbound": ""})[0], 503)
+        self.assertEqual(self.call("PATCH", path, {"proxy_outbound": ""})[0], 400)
         self.assertEqual(app.get_users()[0]["proxy_outbound"], "nl")
-        self.reload_mock.side_effect = None
-        self.assertEqual(self.call("PATCH", path, {"proxy_outbound": ""})[0], 200)
+        app.migrate_users()
         self.assertNotIn("proxy_outbound", app.get_users()[0])
 
     def test_outbounds_from_share_links_run_through_sing_box(self):
@@ -915,14 +945,6 @@ proxy-groups:
         self.assertEqual(status, 400)
         self.assertIn("Everything else", data["error"])
         self.assertEqual(self.call("PUT", "/api/settings", {"routing_final": "direct"})[0], 200)
-        users = app.get_users()
-        users[0]["proxy_outbound"] = "nl"
-        app.write_json(app.USERS_PATH, users)
-        status, data = self.call("DELETE", "/api/outbounds/nl")
-        self.assertEqual(status, 400)
-        self.assertIn("still assigned to first", data["error"])
-        users[0].pop("proxy_outbound")
-        app.write_json(app.USERS_PATH, users)
         self.assertEqual(self.call("DELETE", "/api/outbounds/nl")[0], 200)
         self.assertEqual(app.get_settings()["outbounds"], [])
 
@@ -995,8 +1017,8 @@ proxy-groups:
 
     def test_restart_button_applies_saved_outbounds_without_container_restart(self):
         self.routing()
+        self.addCleanup(setattr, app, "APPLIED_ROUTER", app.APPLIED_ROUTER)
         self.addCleanup(setattr, app, "APPLIED_EGRESS", app.APPLIED_EGRESS)
-        self.addCleanup(setattr, app, "APPLIED_PROXY_OUTBOUNDS", app.APPLIED_PROXY_OUTBOUNDS)
         self.add_outbound("nl")
         app.record_applied_proxy_outbounds(persist=True)
         self.assertFalse(self.call("GET", "/api/state")[1]["restart_pending"])
@@ -1004,7 +1026,7 @@ proxy-groups:
         self.assertEqual(self.call("PUT", "/api/settings", {"egress": rules})[0], 200)
         self.assertFalse(self.call("GET", "/api/state")[1]["restart_pending"], "policy changes need only sing-box")
         self.add_outbound("de", self.VLESS)
-        self.assertTrue(self.call("GET", "/api/state")[1]["restart_pending"], "a new account proxy needs Mita")
+        self.assertFalse(self.call("GET", "/api/state")[1]["restart_pending"], "new outbounds only restart sing-box")
 
         done = app.subprocess.CompletedProcess([], 0, stdout="ok")
         with mock.patch.object(app.subprocess, "run", return_value=done) as run:
@@ -1019,7 +1041,7 @@ proxy-groups:
         self.assertIn("mita start failed: config invalid", data["error"])
         app.write_json(app.applied_outbounds_path(), ["nl"])
         app.load_applied_proxy_outbounds()
-        self.assertEqual((app.APPLIED_PROXY_OUTBOUNDS, app.APPLIED_EGRESS), ({"nl"}, None))
+        self.assertEqual(app.APPLIED_EGRESS, None)
 
     def test_postgres_can_connect_through_an_outbound(self):
         replace = self.routing()
@@ -1078,7 +1100,6 @@ proxy-groups:
         replace = self.routing()
         self.addCleanup(setattr, app, "APPLIED_ROUTER", app.APPLIED_ROUTER)
         self.addCleanup(setattr, app, "APPLIED_EGRESS", app.APPLIED_EGRESS)
-        self.addCleanup(setattr, app, "APPLIED_PROXY_OUTBOUNDS", app.APPLIED_PROXY_OUTBOUNDS)
         self.add_outbound("nl")
         app.record_applied_proxy_outbounds(persist=True)  # Mita now sends everything to the router
         self.assertTrue(app.APPLIED_ROUTER)
@@ -1915,7 +1936,7 @@ class RouterConfigRenderTests(unittest.TestCase):
             self.assertEqual(xhttp["transport"]["xmux"], {"max_concurrency": "16-32"})
             self.assertEqual(xhttp["transport"]["x_padding_bytes"], "100-1000")
             tags = {inbound["tag"] for inbound in config["inbounds"]}
-            self.assertTrue({"router", "probe-0", "via-0", "postgres"} <= tags)
+            self.assertTrue({"router", "probe-0", "postgres"} <= tags)
             rules = config["route"]["rules"]
             self.assertTrue(any(rule.get("action") == "sniff" for rule in rules))
             self.assertTrue(any(rule.get("action") == "reject" for rule in rules))

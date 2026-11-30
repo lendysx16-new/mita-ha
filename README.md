@@ -62,7 +62,7 @@ Run every step on the server as root, in order. Replace `vpn.example.com` with t
    ```
 
 8. **Open the admin panel** from your computer through an SSH tunnel, then browse to
-   http://127.0.0.1:8098 and sign in as `admin` with `MITA_ADMIN_PASSWORD`:
+   http://127.0.0.1:8098 and sign in on the login page with `MITA_ADMIN_PASSWORD`:
    ```sh
    ssh -L 8098:127.0.0.1:8098 root@vpn.example.com
    ```
@@ -119,7 +119,7 @@ All in the admin panel; changes apply without restarting the server unless the p
 In **Notifications → Telegram**, enter a bot token from [@BotFather](https://t.me/BotFather)
 and one or more chat IDs (one per line, including public channels' `@username`). Start the bot in each private
 chat or grant it permission to post in the target chat. Enable the alerts, save, then use
-**Send test to saved chats** to verify delivery. The backend needs HTTPS access to
+**Send test to saved chat** to verify delivery. The backend needs HTTPS access to
 `api.telegram.org`. If direct access is unavailable, select a saved outbound in
 **Connect via**. Telegram uses that outbound for both alerts and test messages.
 

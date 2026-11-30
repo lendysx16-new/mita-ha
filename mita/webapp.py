@@ -6,6 +6,7 @@ import contextlib
 import copy
 import html
 import hashlib
+import hmac
 import fcntl
 import io
 import mmap
@@ -734,6 +735,9 @@ def migrate_users():
     users = get_users()
     changed = False
     for user in users:
+        if "proxy_outbound" in user:
+            user.pop("proxy_outbound")
+            changed = True
         if "legacy_enabled" not in user:
             user["legacy_enabled"] = True
             changed = True
@@ -2499,7 +2503,6 @@ def geo_refresh_worker(stop_event=None):
 # that always uses it (health checks).
 ROUTER_NAME = "router"
 ROUTER_PORT = 1180
-VIA_PORT_OFFSET = 1000
 FINAL_TARGETS = ("direct", "block")
 
 
@@ -2583,20 +2586,12 @@ def validate_postgres_outbound(settings):
 
 
 def managed_egress(settings):
-    """The egress config Mita runs: everything to the router, plus one proxy per outbound."""
+    """The egress config Mita runs: everything goes to the sing-box router."""
     routing_policies(settings)
     routing_final(settings)
     validate_postgres_outbound(settings)
     proxies = [{"name": ROUTER_NAME, "protocol": "SOCKS5_PROXY_PROTOCOL", "host": "127.0.0.1", "port": ROUTER_PORT,
                 "socks5Authentication": {"user": "mita", "password": router_password(settings)}}]
-    for entry in outbound_entries(settings):
-        if entry["name"] in {proxy["name"] for proxy in proxies}:
-            raise ValueError(f"outbound name {entry['name']!r} is reserved or used twice")
-        proxies.append({
-            "name": entry["name"], "protocol": "SOCKS5_PROXY_PROTOCOL", "host": "127.0.0.1",
-            "port": entry["port"] + VIA_PORT_OFFSET,
-            "socks5Authentication": {"user": "mita", "password": entry["password"]},
-        })
     return {"proxies": proxies, "rules": [
         {"domainNames": ["*"], "ipRanges": ["*"], "action": "PROXY", "proxyNames": [ROUTER_NAME]}]}
 
@@ -2618,7 +2613,6 @@ def sing_box_config(settings):
     for i, entry in enumerate(entries):
         validate_sing_box_outbound(entry["outbound"])
         inbounds.append(loopback_socks(f"probe-{i}", entry["port"], entry["password"]))
-        inbounds.append(loopback_socks(f"via-{i}", entry["port"] + VIA_PORT_OFFSET, entry["password"]))
         outbound = dict(entry["outbound"], tag=f"out-{i}")
         if outbound["type"] in OUTBOUND_ENDPOINT_TYPES:
             if outbound["type"] == "awg":
@@ -2634,21 +2628,20 @@ def sing_box_config(settings):
         inbounds.append({"type": "direct", "tag": "postgres", "listen": "127.0.0.1", "listen_port": PG_FORWARD_PORT,
                          "network": "tcp", "override_address": host, "override_port": port})
         rules.append({"inbound": ["postgres"], "outbound": f"out-{index[via_db]}"})
-    groups = [("router", None)] + [(f"via-{i}", i) for i in range(len(entries))]
     # Clients may connect by IP; sniffing recovers the host name for domain rules.
-    rules.append({"inbound": [tag for tag, _ in groups], "action": "sniff"})
+    rules.append({"inbound": ["router"], "action": "sniff"})
 
-    def target(action, proxy, via):
+    def target(action, proxy):
         if action == "REJECT":
             return {"action": "reject"}
         if action == "DIRECT":
             return {"outbound": "direct"}
-        return {"outbound": f"out-{index[proxy] if via is None else via}"}
+        return {"outbound": f"out-{index[proxy]}"}
 
     final_action = "REJECT" if final == "block" else "DIRECT" if final == "direct" else "PROXY"
-    for inbound, via in groups:
+    for inbound in ("router",):
         for policy in policies:
-            action = target(policy["action"], (policy["proxyNames"] or [None])[0], via)
+            action = target(policy["action"], (policy["proxyNames"] or [None])[0])
             match = {}
             if policy["domainNames"]:
                 match["domain_suffix"] = policy["domainNames"]
@@ -2665,7 +2658,7 @@ def sing_box_config(settings):
                     tags.append(tag)
             if tags:
                 rules.append({"inbound": [inbound], "rule_set": tags, **action})
-        rules.append({"inbound": [inbound], **target(final_action, final, via)})
+        rules.append({"inbound": [inbound], **target(final_action, final)})
     config = {"log": {"level": "warn"}, "inbounds": inbounds, "outbounds": outbounds,
               "route": {"rules": rules, "final": "direct"}}
     if endpoints:
@@ -2692,23 +2685,10 @@ def apply_routing(updated, previous, persist=None):
                      persist or (lambda: write_json(SETTINGS_PATH, updated)))
 
 
-def proxy_outbound_names(egress):
-    """Outbounds an account can use (Mita proxies except the router)."""
-    return {proxy["name"] for proxy in egress["proxies"]} - {ROUTER_NAME}
-
-
-# Proxy outbounds of the egress config the running Mita process started with.
-# Mita applies egress changes only on restart, but `mita reload` does update the
-# per-user outbound choice, and the routing core rejects PROXY traffic for an
-# account whose outbound it does not know. `webapp.py --init` records the set right
-# before a local Mita start, or daemon.py records it after Mita starts in its
-# own container. This prevents a backend restart from treating unapplied settings
-# as live ones. None means "unknown"
-# (tests, one-shot commands) and treats every configured outbound as live.
-APPLIED_PROXY_OUTBOUNDS = None
-
-
+# Track the router mode the running Mita started with. Switching between direct
+# and sing-box routing requires a Mita restart; changes within sing-box do not.
 def applied_outbounds_path():
+    # Keep the existing marker filename so upgrades retain the running router state.
     return DATA_DIR / "mita-applied-outbounds.json"
 
 
@@ -2724,39 +2704,30 @@ def egress_fingerprint(settings):
 
 
 def record_applied_proxy_outbounds(persist=False):
-    global APPLIED_PROXY_OUTBOUNDS, APPLIED_EGRESS, APPLIED_ROUTER
+    global APPLIED_EGRESS, APPLIED_ROUTER
     settings = get_settings()
-    try:
-        APPLIED_PROXY_OUTBOUNDS = proxy_outbound_names(managed_egress(settings))
-    except (ValueError, StateError):
-        APPLIED_PROXY_OUTBOUNDS = set()
     APPLIED_EGRESS = egress_fingerprint(settings)
     APPLIED_ROUTER = routing_active(settings)
     if persist:
-        write_json(applied_outbounds_path(), {"outbounds": sorted(APPLIED_PROXY_OUTBOUNDS), "egress": APPLIED_EGRESS,
-                                              "router": APPLIED_ROUTER})
+        write_json(applied_outbounds_path(), {"egress": APPLIED_EGRESS, "router": APPLIED_ROUTER})
 
 
 def load_applied_proxy_outbounds():
     """Read what `--init` or the last restart recorded for the running Mita; unknown means nothing is live."""
-    global APPLIED_PROXY_OUTBOUNDS, APPLIED_EGRESS, APPLIED_ROUTER
+    global APPLIED_EGRESS, APPLIED_ROUTER
     value = load_json(applied_outbounds_path(), None)
-    if isinstance(value, list):  # written by older versions
-        value = {"outbounds": value}
-    names = value.get("outbounds") if isinstance(value, dict) else None
-    if isinstance(names, list) and all(isinstance(name, str) for name in names):
-        APPLIED_PROXY_OUTBOUNDS = set(names)
+    if isinstance(value, dict):
         APPLIED_EGRESS = value.get("egress") if isinstance(value.get("egress"), str) else None
         APPLIED_ROUTER = value.get("router") is True
     else:
-        APPLIED_PROXY_OUTBOUNDS, APPLIED_EGRESS, APPLIED_ROUTER = set(), None, False
+        APPLIED_EGRESS, APPLIED_ROUTER = None, False
 
 
 def restart_pending(settings):
-    """True when saved routing differs from what the running Mita started with."""
+    """Only turning the Mita-to-sing-box bridge on/off requires a restart."""
     if os.environ.get("MITA_CONTROL_SOCKET"):
         load_applied_proxy_outbounds()
-    return APPLIED_EGRESS is not None and egress_fingerprint(settings) != APPLIED_EGRESS
+    return APPLIED_EGRESS is not None and routing_active(settings) != APPLIED_ROUTER
 
 
 def restart_mita():
@@ -2799,24 +2770,6 @@ def restart_mita():
         if not sing_box_needed(get_settings()):
             SING_BOX.stop()  # Mita no longer routes through it
     return "\n".join(filter(None, output))
-
-
-def split_proxy_outbounds(settings):
-    """Return (assignable now, configured but waiting for a Mita restart)."""
-    if os.environ.get("MITA_CONTROL_SOCKET"):
-        load_applied_proxy_outbounds()
-    configured = proxy_outbound_names(managed_egress(settings))
-    if APPLIED_PROXY_OUTBOUNDS is None:
-        return configured, set()
-    return configured & APPLIED_PROXY_OUTBOUNDS, configured - APPLIED_PROXY_OUTBOUNDS
-
-
-def validate_outbound_assignments(users, egress):
-    names = proxy_outbound_names(egress)
-    for user in users:
-        outbound = user.get("proxy_outbound", "")
-        if outbound and outbound not in names:
-            raise ValueError(f"Outbound {outbound!r} is still assigned to {user['username']}")
 
 
 class SingBoxBridge:
@@ -3500,8 +3453,6 @@ def build_mita_config(users, settings):
             # The admin panel and sing-box listen on the host's loopback (host networking).
             "allowLoopbackIP": False,
         }
-        if user.get("proxy_outbound"):
-            access["proxyOutbound"] = user["proxy_outbound"]
         if user.get("legacy_enabled", True):
             mita_users.append({
                 "name": user["username"],
@@ -3925,7 +3876,7 @@ def hy2_accounts(users):
         records = [(user["username"], user["password"])] if user.get("legacy_enabled", True) else []
         records += [(device["mita_username"], device["password"]) for device in user.get("devices", [])]
         for name, password in records:
-            result[name] = (password, user.get("proxy_outbound", ""), bool(user.get("allow_private_ip")))
+            result[name] = (password, bool(user.get("allow_private_ip")))
     return result
 
 
@@ -3938,13 +3889,13 @@ HY2_PRIVATE = ('cidr("10.0.0.0/8")', 'cidr("172.16.0.0/12")',
 
 
 def hysteria2_config(settings, users):
-    """Hysteria 2.14+ ACL mirrors Mita's router and per-account outbound override."""
+    """Hysteria 2.14+ ACL mirrors Mita's router and private-IP permissions."""
     port = int(settings.get("hysteria2_port", 443))
     if not 1 <= port <= 65535:
         raise ValueError("invalid Hysteria 2 UDP port")
     accounts = hy2_accounts(users)
     rules = [{"outbound": "reject", "match": " || ".join(HY2_LOOPBACK)}]
-    allowed_lan = sorted(name for name, (_, _, allowed) in accounts.items() if allowed)
+    allowed_lan = sorted(name for name, (_, allowed) in accounts.items() if allowed)
     private_match = "(" + " || ".join(HY2_PRIVATE) + ")"
     if allowed_lan:
         private_match += " && !(auth.id in " + json.dumps(allowed_lan) + ")"
@@ -3955,16 +3906,6 @@ def hysteria2_config(settings, users):
             "addr": f"127.0.0.1:{ROUTER_PORT}", "username": "mita",
             "password": router_password(settings),
         }}]
-        entries = outbound_entries(settings)
-        for index, entry in enumerate(entries):
-            outbounds.append({"name": f"via-{index}", "type": "socks5", "socks5": {
-                "addr": f"127.0.0.1:{entry['port'] + VIA_PORT_OFFSET}",
-                "username": "mita", "password": entry["password"],
-            }})
-            ids = sorted(name for name, (_, outbound, _) in accounts.items() if outbound == entry["name"])
-            if ids:
-                rules.append({"outbound": f"via-{index}",
-                              "match": "auth.id in " + json.dumps(ids)})
         rules.append({"outbound": "router"})
     else:
         outbounds = [{"name": "direct", "type": "direct"}]
@@ -4311,7 +4252,6 @@ def public_user(user):
         "default_password": user.get("password") == PLACEHOLDER_PASSWORD,
         "device_limit": int(user.get("device_limit", 0) or 0),
         "devices": [public_device(d) for d in user.get("devices", [])],
-        "proxy_outbound": user.get("proxy_outbound", ""),
     }
 
 
@@ -4554,6 +4494,27 @@ def matches_admin_password(header, password):
     return secrets.compare_digest(credentials, f"admin:{password}".encode("utf-8"))
 
 
+ADMIN_SESSION_SECONDS = 12 * 60 * 60
+ADMIN_SESSION_COOKIE = "mita_session"
+
+
+def admin_session_token(password, expires):
+    payload = f"v1.{expires}"
+    signature = hmac.new(password.encode("utf-8"), payload.encode("ascii"), hashlib.sha256).hexdigest()
+    return f"{payload}.{signature}"
+
+
+def valid_admin_session(cookie, password):
+    value = next((part.strip().partition("=")[2] for part in cookie.split(";")
+                  if part.strip().startswith(ADMIN_SESSION_COOKIE + "=")), "")
+    match = re.fullmatch(r"v1\.(\d{10})\.([0-9a-f]{64})", value)
+    if not match:
+        return False
+    expires = int(match.group(1))
+    return int(time.time()) < expires <= int(time.time()) + ADMIN_SESSION_SECONDS and hmac.compare_digest(
+        value, admin_session_token(password, expires))
+
+
 class AdminHandler(CommonHandler):
     def do_GET(self):
         self.dispatch("GET")
@@ -4578,13 +4539,43 @@ class AdminHandler(CommonHandler):
         if not password:
             self.send_json(HTTPStatus.SERVICE_UNAVAILABLE, {"error": "admin password is not configured"})
             return
-        if not matches_admin_password(self.headers.get("Authorization", ""), password):
-            self.send_json(
-                HTTPStatus.UNAUTHORIZED, {"error": "admin credentials required"},
-                headers={"WWW-Authenticate": 'Basic realm="Mita", charset="UTF-8"'},
-            )
-            return
         path = urllib.parse.urlparse(self.path).path
+        if path == "/login" and method == "GET":
+            if self.is_admin_authenticated(password):
+                self.redirect_to("/")
+            else:
+                self.send_bytes(HTTPStatus.OK, "text/html; charset=utf-8",
+                                (WEB_DIR / "login.html").read_bytes(), headers=ADMIN_PAGE_HEADERS)
+            return
+        if path == "/api/login" and method == "POST":
+            if self.headers.get("Content-Type", "").split(";")[0].strip().lower() != "application/json":
+                self.send_json(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, {"error": "Content-Type must be application/json"})
+                return
+            try:
+                candidate = self.read_json(max_bytes=4096).get("password", "")
+            except ValueError as exc:
+                self.send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+                return
+            if not isinstance(candidate, str) or not secrets.compare_digest(candidate, password):
+                self.send_json(HTTPStatus.UNAUTHORIZED, {"error": "Incorrect password"})
+                return
+            expires = int(time.time()) + ADMIN_SESSION_SECONDS
+            self.send_json(HTTPStatus.OK, {"ok": True}, headers={"Set-Cookie":
+                f"{ADMIN_SESSION_COOKIE}={admin_session_token(password, expires)}; Path=/; HttpOnly; SameSite=Strict; Max-Age={ADMIN_SESSION_SECONDS}"})
+            return
+        if not self.is_admin_authenticated(password):
+            if path == "/" and method == "GET":
+                self.redirect_to("/login")
+            else:
+                self.send_json(HTTPStatus.UNAUTHORIZED, {"error": "admin credentials required"})
+            return
+        if path == "/api/logout" and method == "POST":
+            if self.headers.get("Content-Type", "").split(";")[0].strip().lower() != "application/json":
+                self.send_json(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, {"error": "Content-Type must be application/json"})
+                return
+            self.send_json(HTTPStatus.OK, {"ok": True}, headers={"Set-Cookie":
+                f"{ADMIN_SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0"})
+            return
         matches = [(m, r.fullmatch(path), name) for m, r, name in ADMIN_ROUTES]
         matches = [(m, match, name) for m, match, name in matches if match]
         route = next(((match, name) for m, match, name in matches if m == method), None)
@@ -4620,6 +4611,13 @@ class AdminHandler(CommonHandler):
                 status, payload = result
                 self.send_json(status, payload)
 
+    def is_admin_authenticated(self, password):
+        return (matches_admin_password(self.headers.get("Authorization", ""), password)
+                or valid_admin_session(self.headers.get("Cookie", ""), password))
+
+    def redirect_to(self, path):
+        self.send_bytes(HTTPStatus.SEE_OTHER, "text/plain; charset=utf-8", "", headers={"Location": path})
+
     # ----- read-only -----
     def route_page(self):
         page = (WEB_DIR / "admin.html").read_bytes()
@@ -4632,13 +4630,10 @@ class AdminHandler(CommonHandler):
 
     def route_get_state(self):
         settings = get_settings()
-        assignable, pending = split_proxy_outbounds(settings)
         return HTTPStatus.OK, {
             "users": [public_user(u) for u in get_users()],
             "settings": admin_settings(settings),
             "outbound_enabled": True,
-            "proxy_outbounds": sorted(assignable),
-            "pending_proxy_outbounds": sorted(pending),
             "sing_box_available": sing_box_available(),
             "sing_box_running": sing_box_available() and SING_BOX.running(),
             "outbound_health": dict(OUTBOUND_HEALTH),
@@ -4817,20 +4812,11 @@ class AdminHandler(CommonHandler):
             limit = parse_int(body, "device_limit", int(user.get("device_limit", 0) or 0), 0, 100)
             if limit > 0 and len(user.get("devices", [])) > limit:
                 raise ValueError("device_limit is lower than the number of registered devices")
-            previous_outbound = user.get("proxy_outbound", "")
-            outbound = body.get("proxy_outbound", previous_outbound)
             if "proxy_outbound" in body:
-                if not isinstance(outbound, str):
-                    raise ValueError("per-user outbound assignment is no longer supported")
-                if outbound and outbound != previous_outbound:
-                    raise ValueError("per-user outbound assignment is no longer supported")
-                if outbound:
-                    user["proxy_outbound"] = outbound
-                else:
-                    user.pop("proxy_outbound", None)
+                raise ValueError("per-user outbound assignment is no longer supported")
             user.update(after)
             user["device_limit"] = limit
-            if after != before or outbound != previous_outbound:
+            if after != before:
                 persist_and_reload(USERS_PATH, users, previous)
             else:
                 write_json(USERS_PATH, users)
@@ -4880,7 +4866,7 @@ class AdminHandler(CommonHandler):
         return body, outbound, suggested
 
     def apply_outbounds(self, settings, previous_settings):
-        validate_outbound_assignments(get_users(), managed_egress(settings))
+        managed_egress(settings)
         apply_routing(settings, previous_settings)
 
     def saved_subscription_entry(self, name):
@@ -4944,7 +4930,7 @@ class AdminHandler(CommonHandler):
             previous = outbound_entries(settings)
             if len(previous) >= SING_BOX_MAX_OUTBOUNDS:
                 raise ValueError(f"at most {SING_BOX_MAX_OUTBOUNDS} outbounds are supported")
-            if name in proxy_outbound_names(managed_egress(settings)):
+            if name in {entry["name"] for entry in previous} or name == ROUTER_NAME:
                 raise ValueError(f"an outbound named {name!r} already exists")
             entry = {"name": name, "outbound": outbound, "port": allocate_outbound_port(previous),
                      "password": secrets.token_urlsafe(24)}
@@ -4953,8 +4939,7 @@ class AdminHandler(CommonHandler):
             settings["outbounds"] = previous + [entry]
             self.apply_outbounds(settings, previous_settings)
             pending = restart_pending(settings)
-        # Policies can use it right away (sing-box routes); choosing it for an account
-        # needs a Mita restart, which learns the account proxy then.
+        # Policies can use it immediately once sing-box has applied its config.
         return HTTPStatus.CREATED, {"outbound": public_outbound(entry), "restart_required": pending,
                                     "health": check_outbound(name)}
 
@@ -5102,7 +5087,7 @@ class AdminHandler(CommonHandler):
                 key in body for key in ("egress", "geo_sources", "routing_final", "postgres_outbound")) or (
                 "postgres_dsn" in body and bool(settings.get("postgres_outbound")))
             if routing_changed:
-                validate_outbound_assignments(get_users(), managed_egress(settings))
+                managed_egress(settings)
 
             settings["public_mieru_host"] = host
             settings["public_mieru_port"] = port

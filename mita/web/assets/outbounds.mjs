@@ -23,15 +23,13 @@ export function outboundEndpoint(outbound) {
   return host ? host + (port ? ':' + port : '') : '—';
 }
 
-export function outboundUsage(name, rules = [], users = []) {
+export function outboundUsage(name, rules = []) {
   const policies = rules.filter(rule => rule.action === 'PROXY' && (rule.proxyNames || []).includes(name)).length;
-  const accounts = users.filter(user => user.proxy_outbound === name).length;
-  return {policies, accounts};
+  return {policies};
 }
 
-function usageLabel({policies, accounts}) {
-  return [policies && plural(policies, 'policy', 'policies'),
-    accounts && plural(accounts, 'account', 'accounts')].filter(Boolean).join(' · ') || '—';
+function usageLabel({policies}) {
+  return (policies && plural(policies, 'policy', 'policies')) || '—';
 }
 
 export function healthLabel(health) {
@@ -211,7 +209,7 @@ class OutboundsView extends Component {
     }
   }
 
-  render({outbounds, health, rules, users, available, services}, {editor: e, busy, testingName, testingServer}) {
+  render({outbounds, health, rules, available, services}, {editor: e, busy, testingName, testingServer}) {
     const groups = e && [...new Set(e.servers.flatMap(server => server.groups))];
     const servers = e && e.servers.map((server, index) => ({server, index}))
       .filter(({server}) => !e.group || server.groups.includes(Number(e.group)));
@@ -224,9 +222,9 @@ class OutboundsView extends Component {
       <div class="table-scroll"><table class="routing-table outbound-table">
         <thead><tr><th>Name</th><th>Protocol</th><th>Server</th><th>Status</th><th>Used by</th><th><span class="sr-only">Actions</span></th></tr></thead>
         <tbody>${outbounds.length ? outbounds.map(({name, outbound, subscription}) => {
-          const usage = outboundUsage(name, rules, users);
+          const usage = outboundUsage(name, rules);
           const status = health[name];
-          const used = usage.policies || usage.accounts;
+          const used = usage.policies;
           return html`<tr key=${name}>
             <td data-label="Name"><button type="button" class="link-button outbound-cell" onClick=${() => this.open(name)}>
               <span class=${'avatar avatar-tone-' + avatarTone(name)} aria-hidden="true">${String(name).slice(0, 1).toUpperCase()}</span>
@@ -247,7 +245,7 @@ class OutboundsView extends Component {
                 onClick=${() => this.test(name)}>${testingName === name ? 'Testing…' : 'Test'}<//>
               <${Button} variant="secondary" size="sm" onClick=${() => this.open(name)}>Edit<//>
               <${Button} variant="danger" size="sm" disabled=${!!used}
-                title=${used ? 'Move its policies and accounts to another outbound first' : 'Delete outbound'}
+                title=${used ? 'Move its policies to another outbound first' : 'Delete outbound'}
                 onClick=${() => this.remove(name)}>Delete<//>
             </td>
           </tr>`;
@@ -306,8 +304,8 @@ class OutboundsView extends Component {
 }
 
 export class MitaOutbounds extends PreactElement {
-  static properties = ['outbounds', 'health', 'rules', 'users', 'available', 'services'];
-  static defaults = {outbounds: [], health: {}, rules: [], users: [], available: false,
+  static properties = ['outbounds', 'health', 'rules', 'available', 'services'];
+  static defaults = {outbounds: [], health: {}, rules: [], available: false,
     services: {clock: FALLBACK_CLOCK, toast: () => {}}};
   #view = createRef();
 

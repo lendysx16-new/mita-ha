@@ -96,8 +96,6 @@ def record_applied_config():
     config = json.loads((DATA / "mita-server.json").read_text(encoding="utf-8"))
     egress = config.get("egress") or {}
     result = {
-        "outbounds": sorted(proxy["name"] for proxy in egress.get("proxies", [])
-                            if proxy["name"] != "router"),
         "egress": hashlib.sha256(json.dumps(egress, sort_keys=True).encode()).hexdigest(),
         "router": bool(egress),
     }
