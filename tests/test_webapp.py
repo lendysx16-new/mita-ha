@@ -106,6 +106,42 @@ class AdminAPITests(unittest.TestCase):
         users[0]["allow_loopback_ip"] = True
         self.assertFalse(app.build_mita_config(users, app.get_settings())["users"][0]["allowLoopbackIP"])
 
+    def test_login_page_cookie_session_and_logout(self):
+        def request(method, path, body=None, headers=None):
+            connection = http.client.HTTPConnection("127.0.0.1", self.server.server_port, timeout=10)
+            try:
+                connection.request(method, path, body=body, headers=headers or {})
+                response = connection.getresponse()
+                return response.status, dict(response.getheaders()), response.read()
+            finally:
+                connection.close()
+
+        status, headers, _ = request("GET", "/")
+        self.assertEqual((status, headers["Location"]), (303, "/login"))
+        status, headers, page = request("GET", "/login")
+        self.assertEqual(status, 200)
+        self.assertIn(b'form id="loginForm"', page)
+        self.assertIn(b'autocomplete="current-password"', page)
+        self.assertNotIn("WWW-Authenticate", headers)
+        options = {"Content-Type": "application/json"}
+        status, _, _ = request("POST", "/api/login", json.dumps({"password": "wrong"}), options)
+        self.assertEqual(status, 401)
+        status, headers, _ = request("POST", "/api/login", json.dumps({
+            "password": "test-admin-password-long-enough"}), options)
+        self.assertEqual(status, 200)
+        cookie = headers["Set-Cookie"]
+        self.assertIn("HttpOnly", cookie)
+        self.assertIn("SameSite=Strict", cookie)
+        session = cookie.split(";", 1)[0]
+        self.assertEqual(request("GET", "/api/state", headers={"Cookie": session})[0], 200)
+        self.assertEqual(request("GET", "/login", headers={"Cookie": session})[0], 303)
+        status, headers, _ = request("POST", "/api/logout", "{}", {**options, "Cookie": session})
+        self.assertEqual(status, 200)
+        self.assertIn("Max-Age=0", headers["Set-Cookie"])
+        self.assertFalse(app.valid_admin_session("mita_session=invalid", app.admin_password()))
+        self.assertFalse(app.valid_admin_session("mita_session=" + app.admin_session_token(
+            app.admin_password(), int(time.time()) - 1), app.admin_password()))
+
     def test_device_traffic_history_merges_protocol_buckets_for_that_device_only(self):
         users = app.get_users()
         device_id = "0123456789abcdef"

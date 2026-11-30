@@ -6,6 +6,7 @@ import contextlib
 import copy
 import html
 import hashlib
+import hmac
 import fcntl
 import io
 import mmap
@@ -4554,6 +4555,27 @@ def matches_admin_password(header, password):
     return secrets.compare_digest(credentials, f"admin:{password}".encode("utf-8"))
 
 
+ADMIN_SESSION_SECONDS = 12 * 60 * 60
+ADMIN_SESSION_COOKIE = "mita_session"
+
+
+def admin_session_token(password, expires):
+    payload = f"v1.{expires}"
+    signature = hmac.new(password.encode("utf-8"), payload.encode("ascii"), hashlib.sha256).hexdigest()
+    return f"{payload}.{signature}"
+
+
+def valid_admin_session(cookie, password):
+    value = next((part.strip().partition("=")[2] for part in cookie.split(";")
+                  if part.strip().startswith(ADMIN_SESSION_COOKIE + "=")), "")
+    match = re.fullmatch(r"v1\.(\d{10})\.([0-9a-f]{64})", value)
+    if not match:
+        return False
+    expires = int(match.group(1))
+    return int(time.time()) < expires <= int(time.time()) + ADMIN_SESSION_SECONDS and hmac.compare_digest(
+        value, admin_session_token(password, expires))
+
+
 class AdminHandler(CommonHandler):
     def do_GET(self):
         self.dispatch("GET")
@@ -4578,13 +4600,43 @@ class AdminHandler(CommonHandler):
         if not password:
             self.send_json(HTTPStatus.SERVICE_UNAVAILABLE, {"error": "admin password is not configured"})
             return
-        if not matches_admin_password(self.headers.get("Authorization", ""), password):
-            self.send_json(
-                HTTPStatus.UNAUTHORIZED, {"error": "admin credentials required"},
-                headers={"WWW-Authenticate": 'Basic realm="Mita", charset="UTF-8"'},
-            )
-            return
         path = urllib.parse.urlparse(self.path).path
+        if path == "/login" and method == "GET":
+            if self.is_admin_authenticated(password):
+                self.redirect_to("/")
+            else:
+                self.send_bytes(HTTPStatus.OK, "text/html; charset=utf-8",
+                                (WEB_DIR / "login.html").read_bytes(), headers=ADMIN_PAGE_HEADERS)
+            return
+        if path == "/api/login" and method == "POST":
+            if self.headers.get("Content-Type", "").split(";")[0].strip().lower() != "application/json":
+                self.send_json(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, {"error": "Content-Type must be application/json"})
+                return
+            try:
+                candidate = self.read_json(max_bytes=4096).get("password", "")
+            except ValueError as exc:
+                self.send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+                return
+            if not isinstance(candidate, str) or not secrets.compare_digest(candidate, password):
+                self.send_json(HTTPStatus.UNAUTHORIZED, {"error": "Incorrect password"})
+                return
+            expires = int(time.time()) + ADMIN_SESSION_SECONDS
+            self.send_json(HTTPStatus.OK, {"ok": True}, headers={"Set-Cookie":
+                f"{ADMIN_SESSION_COOKIE}={admin_session_token(password, expires)}; Path=/; HttpOnly; SameSite=Strict; Max-Age={ADMIN_SESSION_SECONDS}"})
+            return
+        if not self.is_admin_authenticated(password):
+            if path == "/" and method == "GET":
+                self.redirect_to("/login")
+            else:
+                self.send_json(HTTPStatus.UNAUTHORIZED, {"error": "admin credentials required"})
+            return
+        if path == "/api/logout" and method == "POST":
+            if self.headers.get("Content-Type", "").split(";")[0].strip().lower() != "application/json":
+                self.send_json(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, {"error": "Content-Type must be application/json"})
+                return
+            self.send_json(HTTPStatus.OK, {"ok": True}, headers={"Set-Cookie":
+                f"{ADMIN_SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0"})
+            return
         matches = [(m, r.fullmatch(path), name) for m, r, name in ADMIN_ROUTES]
         matches = [(m, match, name) for m, match, name in matches if match]
         route = next(((match, name) for m, match, name in matches if m == method), None)
@@ -4619,6 +4671,13 @@ class AdminHandler(CommonHandler):
             if result is not None:
                 status, payload = result
                 self.send_json(status, payload)
+
+    def is_admin_authenticated(self, password):
+        return (matches_admin_password(self.headers.get("Authorization", ""), password)
+                or valid_admin_session(self.headers.get("Cookie", ""), password))
+
+    def redirect_to(self, path):
+        self.send_bytes(HTTPStatus.SEE_OTHER, "text/plain; charset=utf-8", "", headers={"Location": path})
 
     # ----- read-only -----
     def route_page(self):

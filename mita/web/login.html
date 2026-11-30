@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Sign in · Mita</title>
+<style>
+:root { color-scheme:light; --bg:#fafafa; --card:#fff; --fg:#18181b; --muted:#71717a; --border:#e4e4e7; --input:#fff; --button:#18181b; --button-fg:#fff; --error:#dc2626; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Inter,system-ui,sans-serif; font-synthesis:none; }
+@media (prefers-color-scheme:dark) { :root { color-scheme:dark; --bg:#09090b; --card:#111113; --fg:#fafafa; --muted:#a1a1aa; --border:#303034; --input:#18181b; --button:#fafafa; --button-fg:#18181b; --error:#f87171; } }
+* { box-sizing:border-box; }
+body { margin:0; min-height:100vh; display:grid; place-items:center; background:var(--bg); color:var(--fg); padding:24px; }
+main { width:min(100%,420px); }
+.brand { display:flex; align-items:center; justify-content:center; gap:12px; margin-bottom:30px; font-size:22px; font-weight:700; letter-spacing:-.6px; }
+.mark { width:42px; height:42px; display:grid; place-items:center; border-radius:12px; background:var(--button); color:var(--button-fg); font-weight:750; }
+.panel { background:var(--card); border:1px solid var(--border); border-radius:14px; padding:32px; }
+h1 { margin:0 0 7px; font-size:25px; letter-spacing:-.7px; }
+.subtitle { margin:0 0 28px; color:var(--muted); font-size:14px; line-height:1.5; }
+label { display:block; font-size:13px; font-weight:600; margin-bottom:9px; }
+.password-row { position:relative; }
+input { width:100%; min-height:46px; border:1px solid var(--border); border-radius:8px; background:var(--input); color:var(--fg); padding:10px 68px 10px 13px; font:inherit; outline-offset:3px; }
+input:focus-visible, button:focus-visible { outline:2px solid var(--muted); outline-offset:2px; }
+.toggle { position:absolute; right:5px; top:5px; padding:8px; border:0; color:var(--muted); background:transparent; font:inherit; font-size:12px; }
+.submit { width:100%; min-height:46px; margin-top:20px; border:0; border-radius:8px; background:var(--button); color:var(--button-fg); font:inherit; font-weight:650; cursor:pointer; }
+.submit:disabled { opacity:.65; cursor:wait; }
+.error { margin:12px 0 0; color:var(--error); font-size:13px; }
+.hint { margin:22px 0 0; text-align:center; font-size:12px; color:var(--muted); line-height:1.6; }
+@media(max-width:480px) { .panel { padding:25px 20px; } }
+</style>
+</head>
+<body>
+<main>
+  <div class="brand"><span class="mark" aria-hidden="true">M</span>Mita</div>
+  <section class="panel" aria-labelledby="heading">
+    <h1 id="heading">Welcome back</h1>
+    <p class="subtitle">Sign in to manage your server.</p>
+    <form id="loginForm">
+      <label for="password">Admin password</label>
+      <div class="password-row">
+        <input id="password" name="password" type="password" autocomplete="current-password" required autofocus>
+        <button type="button" class="toggle" id="togglePassword" aria-label="Show password">Show</button>
+      </div>
+      <p class="error" id="error" role="alert" hidden></p>
+      <button class="submit" id="submit" type="submit">Sign in</button>
+    </form>
+  </section>
+  <p class="hint">Local administration · Use a secure connection or SSH tunnel.</p>
+</main>
+<script>
+'use strict';
+const form = document.getElementById('loginForm');
+const password = document.getElementById('password');
+const error = document.getElementById('error');
+const submit = document.getElementById('submit');
+const toggle = document.getElementById('togglePassword');
+toggle.addEventListener('click', () => {
+  const visible = password.type === 'password';
+  password.type = visible ? 'text' : 'password';
+  toggle.textContent = visible ? 'Hide' : 'Show';
+  toggle.setAttribute('aria-label', visible ? 'Hide password' : 'Show password');
+});
+form.addEventListener('submit', async event => {
+  event.preventDefault();
+  error.hidden = true;
+  submit.disabled = true;
+  submit.textContent = 'Signing in…';
+  try {
+    const response = await fetch('/api/login', {method:'POST', headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({password:password.value}), credentials:'same-origin'});
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(result.error || 'Unable to sign in. Try again.');
+    password.value = '';
+    location.replace('/');
+  } catch (reason) {
+    error.textContent = reason.message || 'Unable to sign in. Try again.';
+    error.hidden = false;
+    submit.disabled = false;
+    submit.textContent = 'Sign in';
+    password.focus();
+  }
+});
+</script>
+</body>
+</html>

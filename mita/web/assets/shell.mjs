@@ -44,6 +44,15 @@ export class MitaSidebar extends PreactElement {
     this.emit('navigate', {tab});
   }
 
+  async signOut() {
+    try {
+      await fetch('/api/logout', {method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: '{}', credentials: 'same-origin'});
+    } finally {
+      location.assign('/login');
+    }
+  }
+
   view({activeTab, outboundEnabled}) {
     const selected = activeTab === 'userDetailTab' ? 'usersTab' : activeTab;
     return html`<div class="brand"><span class="brand-mark">M</span><div>Mita<small>Server management</small></div></div>
@@ -55,7 +64,8 @@ export class MitaSidebar extends PreactElement {
           onClick=${event => this.navigate(event, item.tab)}>${navIcon(item.icon)}${item.label}</a>`)}
       </nav>
       <div class="sidebar-footer"><div class="connection"><span class="status-dot"></span>Local admin panel</div>
-        <small class="muted">Signed in as admin</small></div>`;
+        <small class="muted">Signed in as admin</small>
+        <button type="button" class="sign-out" onClick=${() => this.signOut()}>Sign out</button></div>`;
   }
 }
 
