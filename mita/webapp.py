@@ -4361,7 +4361,8 @@ class CommonHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "no-store")
         for name, value in (headers or {}).items():
-            self.send_header(name, str(value))
+            for item in (value if isinstance(value, (tuple, list)) else (value,)):
+                self.send_header(name, str(item))
         self.end_headers()
         self.wfile.write(data)
 
@@ -4570,8 +4571,10 @@ class AdminHandler(CommonHandler):
             if self.headers.get("Content-Type", "").split(";")[0].strip().lower() != "application/json":
                 self.send_json(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, {"error": "Content-Type must be application/json"})
                 return
-            self.send_json(HTTPStatus.OK, {"ok": True}, headers={"Set-Cookie":
-                f"{ADMIN_SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0"})
+            self.send_json(HTTPStatus.OK, {"ok": True}, headers={"Set-Cookie": [
+                f"{ADMIN_SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0",
+                f"{ADMIN_SESSION_COOKIE}=; Path=/admin; HttpOnly; SameSite=Strict; Max-Age=0",
+            ]})
             return
         matches = [(m, r.fullmatch(path), name) for m, r, name in ADMIN_ROUTES]
         matches = [(m, match, name) for m, match, name in matches if match]
