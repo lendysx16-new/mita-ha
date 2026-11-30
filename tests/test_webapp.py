@@ -116,8 +116,9 @@ class AdminAPITests(unittest.TestCase):
             finally:
                 connection.close()
 
-        status, headers, _ = request("GET", "/")
-        self.assertEqual((status, headers["Location"]), (303, "/login"))
+        status, headers, page = request("GET", "/")
+        self.assertEqual(status, 200)
+        self.assertIn(b'form id="loginForm"', page)
         status, headers, page = request("GET", "/login")
         self.assertEqual(status, 200)
         self.assertIn(b'form id="loginForm"', page)
