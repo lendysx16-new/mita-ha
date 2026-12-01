@@ -62,3 +62,21 @@ test('Preact renders setup controls and subscription actions', () => {
   assert.match(output, /Установить приложение/);
   render(null, container);
 });
+
+test('the app picker lists only apps for the chosen platform and restores them on switch', async () => {
+  const document = installDom();
+  const container = document.createElement('div');
+  document.body.appendChild(container);
+  render(h(SubscriptionView, {data: data(), browser: {userAgent: 'Mozilla/5.0 (iPhone)'}}), container);
+  const appOptions = () => container.querySelector('select').querySelectorAll('option').map(o => o.value);
+  const supported = os => catalog.filter(client => client.downloads.some(item => item.os === os)).map(client => client.id);
+  assert.deepEqual([...appOptions()].sort(), supported('ios').sort());
+  assert.ok(appOptions().length < catalog.length, 'iOS drops desktop-only apps instead of disabling them');
+  assert.equal(container.querySelector('select').querySelectorAll('option[disabled]').length, 0);
+  const platform = container.querySelectorAll('select')[1];
+  platform.value = 'windows';
+  platform.dispatchEvent(Object.assign(new CustomEvent('change', {bubbles: true}), {}));
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.deepEqual([...appOptions()].sort(), supported('windows').sort());
+  render(null, container);
+});

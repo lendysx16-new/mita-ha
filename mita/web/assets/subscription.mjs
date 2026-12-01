@@ -102,7 +102,10 @@ export class SubscriptionView extends Component {
     const downloads = downloadsFor(client, os);
     const link = os && supports(client, os) ? importUrl(data, client) : null;
     const command = client ? terminalCommand(client) : '';
-    const ordered = [...clients].sort((a, b) => Number(b.id === preferredClient(clients, os)) - Number(a.id === preferredClient(clients, os)));
+    // Native Safari pickers still list hidden or disabled options, so unsupported apps are left out entirely.
+    const preferred = preferredClient(clients, os);
+    const ordered = clients.filter(item => !os || supports(item, os))
+      .sort((a, b) => Number(b.id === preferred) - Number(a.id === preferred));
     return html`<main id="app">
       <div class="identity"><div class="logo" aria-hidden="true">M</div>
         <div><strong>Mita</strong><small>Подключение к Mieru</small></div></div>
@@ -113,8 +116,7 @@ export class SubscriptionView extends Component {
           <label class="choice-field" for="clientSelect">Приложение
             <select id="clientSelect" value=${clientId} onChange=${e => this.setState({clientId: e.currentTarget.value,
               copyFeedback: '', terminalFeedback: ''})}>
-              ${ordered.map(item => html`<option key=${item.id} value=${item.id} disabled=${!!os && !supports(item, os)}
-                hidden=${!!os && !supports(item, os)}>${item.name}</option>`)}
+              ${ordered.map(item => html`<option key=${item.id} value=${item.id}>${item.name}</option>`)}
             </select>
           </label>
           <label class="choice-field" for="platformSelect">Устройство
