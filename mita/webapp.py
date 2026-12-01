@@ -1876,14 +1876,16 @@ def parse_subscription_servers(text):
             continue
         name = name if isinstance(name, str) and name.strip() else outbound.get("server") or outbound["type"]
         servers.append({
-            "name": name[:160],
+            # The selector keeps hashing the raw name, so bindings saved earlier still match.
+            "name": display_name(name, 160) or outbound.get("server") or outbound["type"],
             "selector": hashlib.sha256(json.dumps([name, outbound["type"]]).encode()).hexdigest(),
             "groups": [index for index, children in enumerate(group_servers) if name in children],
             "config": outbound,
         })
     if not servers:
         raise ValueError("subscription contains no supported concrete servers")
-    return {"servers": servers, "groups": [name[:160] for name in group_names], "skipped": skipped}
+    return {"servers": servers, "groups": [display_name(name, 160) or name[:160] for name in group_names],
+            "skipped": skipped}
 
 
 SUBSCRIPTION_REFRESH_INTERVAL = 24 * 60 * 60
@@ -1908,7 +1910,7 @@ def subscription_binding(value):
     server_name = value.get("server_name")
     if server_name is not None:
         if (not isinstance(server_name, str) or not 1 <= len(server_name) <= 160
-                or server_name != server_name.strip() or not server_name.isprintable()):
+                or server_name != server_name.strip() or not is_display_text(server_name)):
             raise ValueError("subscription server name must be printable and at most 160 characters")
         binding["server_name"] = server_name
     return binding
@@ -2028,10 +2030,24 @@ def outbound_entries(settings):
     return settings.get("outbounds") or []
 
 
+# ZWNJ/ZWJ are not "printable" to Python, but emoji sequences (🏴‍☠️, 👨‍💻) and some scripts need them.
+DISPLAY_JOINERS = frozenset("\u200c\u200d")
+
+
+def is_display_text(value):
+    return all(char.isprintable() or char in DISPLAY_JOINERS for char in value)
+
+
+def display_name(value, limit):
+    """A provider's node name as shown and stored: one line, no control characters, trimmed."""
+    text = "".join(char if is_display_text(char) else " " for char in value)
+    return " ".join(text.split())[:limit].strip()
+
+
 def valid_outbound_name(name):
     """Provider node names are display names, not restricted account usernames."""
     return (isinstance(name, str) and 1 <= len(name) <= 64 and name == name.strip()
-            and all(char.isprintable() for char in name))
+            and is_display_text(name))
 
 
 def allocate_outbound_port(entries):

@@ -480,6 +480,26 @@ proxy-groups:
         self.assertEqual(app.get_settings()["outbounds"][0]["subscription"]["server_name"], "second")
         self.assertEqual((current["port"], current["password"]), (previous["port"], previous["password"]))
 
+    def test_subscription_names_with_spaces_or_emoji_joiners_can_be_saved(self):
+        self.routing()
+        raw_names = ["NL ", "\U0001F3F4\u200d\u2620\ufe0f Pirate", "  DE\t|  fast  "]
+        link = "\n".join(f"trojan://secret@n{i}.example:443#{quote(raw)}" for i, raw in enumerate(raw_names))
+        servers = app.parse_subscription_servers(link)["servers"]
+        self.assertEqual([s["name"] for s in servers], ["NL", "\U0001F3F4\u200d\u2620\ufe0f Pirate", "DE | fast"])
+        # The selector still hashes the raw name, so bindings saved before this change keep matching.
+        self.assertEqual(servers[0]["selector"],
+                         app.hashlib.sha256(app.json.dumps(["NL ", "trojan"]).encode()).hexdigest())
+        for server in servers:
+            with mock.patch.object(app, "fetch_outbound_subscription", return_value=link):
+                status, data = self.call("POST", "/api/outbounds", {
+                    "name": server["name"], "config": app.json.dumps(server["config"]),
+                    "subscription": {"url": "https://sub.example/list", "selector": server["selector"],
+                                     "server_name": server["name"]}})
+            self.assertEqual(status, 201, data)
+            self.assertEqual(data["outbound"]["subscription"]["server_name"], server["name"])
+        self.assertEqual(self.call("POST", "/api/outbounds", {
+            "name": "bad\u202ename", "config": self.HY2})[0], 400, "bidi overrides stay rejected")
+
     def test_cyrillic_subscription_name_is_saved_and_addressable(self):
         self.routing()
         name = "🇳🇱 Нидерланды"
