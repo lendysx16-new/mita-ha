@@ -318,6 +318,23 @@ class AdminAPITests(unittest.TestCase):
             "Mita: outbound Primary → 🇳🇱 Нидерланды — Премиум (nl.example:443) has recovered.",
         ])
 
+    def test_outage_alert_includes_probe_error_and_preserves_it_for_retry(self):
+        send = mock.Mock(side_effect=[OSError("Telegram unavailable"), None, None])
+        channel = app.OutboundAlertChannel(send)
+        channel.configure({"enabled": True}, {"nl": {"ok": True}})
+        bus = app.OutboundHealthEventBus()
+        bus.subscribe(channel.on_health)
+        bus.update({"nl": {"ok": False, "error": "TLS handshake timed out\nnew line"}})
+        with self.assertRaises(OSError):
+            channel.deliver()
+        bus.update({"nl": {"ok": True}})
+        channel.deliver()
+        self.assertEqual([call.args[1] for call in send.call_args_list], [
+            "Mita: outbound nl is down. Reason: TLS handshake timed out new line.",
+            "Mita: outbound nl is down. Reason: TLS handshake timed out new line.",
+            "Mita: outbound nl has recovered.",
+        ])
+
     def test_outbound_health_bus_publishes_transitions_and_channels_retry_independently(self):
         bus = app.OutboundHealthEventBus()
         telegram = mock.Mock(side_effect=[OSError(), None, None])
@@ -1825,6 +1842,68 @@ class OutboundProbeTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 app.probe_target()
         self.assertEqual(app.probe_target(), ("https", "www.gstatic.com", 443, "/generate_204"))
+
+    def test_fallback_probe_prevents_false_down_when_primary_fails(self):
+        bad = {"ok": False, "error": "HTTP 503", "latency_ms": None, "checked_at": "now"}
+        good = {"ok": True, "error": "", "latency_ms": 19, "checked_at": "now"}
+        with mock.patch.object(app, "probe_outbound", side_effect=[bad, good]) as probe, \
+                mock.patch("builtins.print") as output:
+            self.assertEqual(app.probe_outbound_with_fallback({"name": "nl"}), good)
+        self.assertEqual(probe.call_count, 2)
+        self.assertEqual(probe.call_args_list[1].kwargs["url"], app.FALLBACK_PROBE_URL)
+        self.assertIn("fallback succeeded", output.call_args.args[0])
+
+    def test_failed_primary_and_fallback_preserve_both_errors(self):
+        first = {"ok": False, "error": "connection refused", "latency_ms": None, "checked_at": "now"}
+        second = {"ok": False, "error": "timeout", "latency_ms": None, "checked_at": "now"}
+        with mock.patch.object(app, "probe_outbound", side_effect=[first, second]):
+            result = app.probe_outbound_with_fallback({"name": "nl"})
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["error"], "primary: connection refused; fallback: timeout")
+
+
+class OutboundHealthWorkerTests(unittest.TestCase):
+    GOOD = {"ok": True, "error": "", "latency_ms": 30, "checked_at": "now"}
+    BAD = {"ok": False, "error": "timeout", "latency_ms": None, "checked_at": "now"}
+
+    def test_transient_failure_is_not_reported_down(self):
+        stop = mock.Mock()
+        stop.wait.return_value = False
+        with mock.patch.object(app, "check_outbound", return_value=self.GOOD) as probe, \
+                mock.patch("builtins.print"):
+            result = app.confirm_outbound_failures({"nl": self.BAD}, set(), stop)
+        self.assertEqual(result, {"nl": self.GOOD})
+        probe.assert_called_once_with("nl")
+        stop.wait.assert_called_once_with(app.HEALTH_CONFIRM_DELAY)
+
+    def test_down_requires_two_extra_checks_and_shutdown_interrupts(self):
+        stop = mock.Mock()
+        stop.wait.return_value = False
+        with mock.patch.object(app, "check_outbound", return_value=self.BAD) as probe, \
+                mock.patch("builtins.print"):
+            self.assertEqual(app.confirm_outbound_failures({"nl": self.BAD}, set(), stop), {"nl": self.BAD})
+            self.assertEqual(app.confirm_outbound_failures({"nl": self.BAD}, {"nl"}, stop), {"nl": self.BAD})
+        self.assertEqual(probe.call_count, 2)
+        self.assertEqual(stop.wait.call_count, 2)
+
+        stop.wait.reset_mock(return_value=True)
+        stop.wait.return_value = True
+        with mock.patch("builtins.print"):
+            self.assertIsNone(app.confirm_outbound_failures({"nl": self.BAD}, set(), stop))
+        self.assertEqual(stop.wait.call_count, 1)
+
+    def test_health_worker_rechecks_down_after_30_seconds(self):
+        stop = mock.Mock()
+        stop.wait.side_effect = [False, False, False, False, True]
+        stop.is_set.return_value = False
+        with mock.patch.object(app, "check_all_outbounds", side_effect=[{"nl": self.BAD}, {"nl": self.GOOD}]), \
+                mock.patch.object(app, "check_outbound", return_value=self.BAD), \
+                mock.patch.object(app, "telegram_settings", return_value={"enabled": False}), \
+                mock.patch.object(app, "smtp_settings", return_value={"enabled": False}), \
+                mock.patch("builtins.print"):
+            app.outbound_health_worker(stop)
+        self.assertEqual([call.args[0] for call in stop.wait.call_args_list],
+                         [15, 5, 5, 30, 300])
 
 
 def _pb(field, value):

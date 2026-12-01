@@ -2888,8 +2888,12 @@ def supervise_sing_box(stop_event):
 # A probe goes through the outbound's own loopback SOCKS5 inbound, so it exercises
 # the same path as real traffic: sing-box, the provider server, and the Internet.
 DEFAULT_PROBE_URL = "https://www.gstatic.com/generate_204"
+FALLBACK_PROBE_URL = "https://cp.cloudflare.com/generate_204"
 PROBE_TIMEOUT = 8
 HEALTH_INTERVAL = 5 * 60
+HEALTH_DOWN_INTERVAL = 30
+HEALTH_CONFIRM_RETRIES = 2
+HEALTH_CONFIRM_DELAY = 5
 OUTBOUND_HEALTH = {}  # name -> last probe result; in memory, refreshed in the background
 SOCKS_REPLY_ERRORS = {
     1: "the outbound failed to connect", 2: "the connection was not allowed",
@@ -2899,11 +2903,12 @@ SOCKS_REPLY_ERRORS = {
 }
 
 
-def probe_target():
-    url = os.environ.get("MITA_OUTBOUND_PROBE_URL", "").strip() or DEFAULT_PROBE_URL
+def probe_target(url=None):
+    if url is None:
+        url = os.environ.get("MITA_OUTBOUND_PROBE_URL", "").strip() or DEFAULT_PROBE_URL
     parsed = urllib.parse.urlsplit(url)
     if parsed.scheme not in ("http", "https") or not parsed.hostname:
-        raise ValueError("MITA_OUTBOUND_PROBE_URL must be an http(s) URL")
+        raise ValueError("outbound probe URL must be an http(s) URL")
     port = parsed.port or (443 if parsed.scheme == "https" else 80)
     return parsed.scheme, parsed.hostname, port, (parsed.path or "/") + (f"?{parsed.query}" if parsed.query else "")
 
@@ -2945,9 +2950,9 @@ def connect_outbound(entry, host, port, timeout):
         raise
 
 
-def probe_outbound(entry, timeout=PROBE_TIMEOUT):
+def probe_outbound(entry, timeout=PROBE_TIMEOUT, url=None):
     """Fetch the probe URL through one outbound. Returns {ok, latency_ms, error, checked_at}."""
-    scheme, host, port, path = probe_target()
+    scheme, host, port, path = probe_target(url)
     started = time.monotonic()
     result = {"ok": False, "latency_ms": None, "error": "", "checked_at": utc_now()}
     try:
@@ -2978,12 +2983,37 @@ def probe_outbound(entry, timeout=PROBE_TIMEOUT):
     return result
 
 
+def concise_probe_error(error):
+    """Keep outbound diagnostics on one bounded line in logs and alerts."""
+    return " ".join(str(error or "unknown error").split())[:300]
+
+
+def probe_outbound_with_fallback(entry):
+    """Only mark an outbound unavailable if two independent probe sites fail."""
+    primary = probe_outbound(entry)
+    if primary["ok"]:
+        return primary
+    fallback_url = os.environ.get("MITA_OUTBOUND_PROBE_FALLBACK_URL", "").strip() or FALLBACK_PROBE_URL
+    primary_url = os.environ.get("MITA_OUTBOUND_PROBE_URL", "").strip() or DEFAULT_PROBE_URL
+    if fallback_url == primary_url:
+        return primary
+    fallback = probe_outbound(entry, url=fallback_url)
+    primary_error = concise_probe_error(primary["error"])
+    if fallback["ok"]:
+        print(f"[web] outbound {entry.get('name', '?')} primary probe failed ({primary_error}); "
+              "fallback succeeded", flush=True)
+        return fallback
+    fallback["error"] = (f"primary: {primary_error}; "
+                         f"fallback: {concise_probe_error(fallback['error'])}")
+    return fallback
+
+
 def check_outbound(name):
     with LOCK:
         entry = next((e for e in outbound_entries(get_settings()) if e["name"] == name), None)
     if entry is None:
         return None
-    result = probe_outbound(entry)
+    result = probe_outbound_with_fallback(entry)
     OUTBOUND_HEALTH[name] = result
     return result
 
@@ -3005,7 +3035,7 @@ def probe_unsaved_outbound(outbound):
     try:
         runner.check(config)
         runner.start(config)
-        return probe_outbound(entry)
+        return probe_outbound_with_fallback(entry)
     finally:
         runner.stop()
 
@@ -3209,7 +3239,7 @@ class OutboundHealthEventBus:
         down = {name for name, result in results.items() if not result["ok"]}
         for name in sorted((down ^ self.down) & results.keys()):
             for handler in self.subscribers:
-                handler(name, name in down)
+                handler(name, name in down, results[name])
         self.down = down
 
 
@@ -3246,23 +3276,26 @@ class OutboundAlertChannel:
             self.down.clear()
             for name, result in sorted(results.items()):
                 if not result["ok"]:
-                    self.on_health(name, True)
+                    self.on_health(name, True, result)
         self.down.intersection_update(results)
 
-    def on_health(self, name, down):
+    def on_health(self, name, down, result=None):
         if self.settings is None or down == (name in self.down):
             return
         if down:
             self.down.add(name)
         else:
             self.down.remove(name)
-        self.pending.append((name, down, None))
+        reason = concise_probe_error(result["error"]) if down and result and result.get("error") else ""
+        self.pending.append((name, down, reason, None))
 
     def deliver(self):
         while self.pending:
-            name, down, remaining = self.pending[0]
+            name, down, reason, remaining = self.pending[0]
             status = "is down" if down else "has recovered"
             message = f"Mita: outbound {outbound_alert_label(name)} {status}."
+            if down and reason:
+                message += f" Reason: {reason.rstrip('.')}."
             if "chat_ids" in self.settings and self.settings["chat_ids"]:
                 # Keep individual delivery progress so one blocked chat does not cause
                 # successful recipients to get duplicate alerts on the next check.
@@ -3273,11 +3306,35 @@ class OutboundAlertChannel:
                     except (OSError, ValueError):
                         failed.append(chat_id)
                 if failed:
-                    self.pending[0] = (name, down, failed)
+                    self.pending[0] = (name, down, reason, failed)
                     raise OSError("Telegram alert delivery failed for one or more recipients")
             else:
                 self.send(self.settings, message)
             self.pending.popleft()
+
+
+def confirm_outbound_failures(results, previously_down, stop_event):
+    """Ignore a transient failure unless two follow-up checks also fail."""
+    pending = {name for name, result in results.items()
+               if not result["ok"] and name not in previously_down}
+    for name in sorted(pending):
+        print(f"[web] outbound {name} probe failed; confirming: "
+              f"{concise_probe_error(results[name]['error'])}", flush=True)
+    for _ in range(HEALTH_CONFIRM_RETRIES):
+        if not pending:
+            break
+        if stop_event.wait(HEALTH_CONFIRM_DELAY):
+            return None
+        for name in sorted(pending):
+            latest = check_outbound(name)
+            if latest is None:
+                results.pop(name, None)
+                pending.remove(name)
+            else:
+                results[name] = latest
+                if latest["ok"]:
+                    pending.remove(name)
+    return results
 
 
 def outbound_health_worker(stop_event):
@@ -3293,9 +3350,16 @@ def outbound_health_worker(stop_event):
         delay = HEALTH_INTERVAL
         try:
             results = check_all_outbounds()
+            results = confirm_outbound_failures(results, bus.down, stop_event)
+            if results is None:
+                return
         except (StateError, ValueError, OSError) as exc:
             print(f"[web] outbound health check failed: {exc}", flush=True)
             continue
+        for name, result in results.items():
+            if not result["ok"]:
+                print(f"[web] outbound {name} health check failed: "
+                      f"{concise_probe_error(result['error'])}", flush=True)
         ready = []
         for name, load, channel in channels:
             try:
@@ -3305,6 +3369,7 @@ def outbound_health_worker(stop_event):
                 continue
             ready.append((name, channel))
         bus.update(results)
+        delay = HEALTH_DOWN_INTERVAL if bus.down else HEALTH_INTERVAL
         for name, channel in ready:
             if stop_event.is_set():
                 return
