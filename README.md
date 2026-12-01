@@ -127,10 +127,13 @@ In **Notifications → Email (SMTP)**, set the SMTP host, port, TLS mode, sender
 recipient. Supply a username and password if the server requires authentication.
 Save, then use **Send test email** to verify the saved settings.
 
-The outbound probe runs every five minutes. Each enabled channel sends a message when an
-outbound goes down and another when it recovers. Failed deliveries retry on the next
-check independently for each channel. Each channel holds up to 256 pending alerts in
-memory. An ongoing outage can be reported again after a backend restart.
+The outbound probe runs every five minutes while healthy, using Google and, only if that
+fails, a Cloudflare fallback through the same SOCKS5 outbound. A new outage requires
+two more failed probes five seconds apart. Confirmed outages are checked every 30
+seconds until recovery. Each enabled channel sends an outage alert with the last probe
+error and a recovery alert. Probe failures are also logged. Failed deliveries retry on
+the next check independently for each channel. Each channel holds up to 256 pending
+alerts in memory. An ongoing outage can be reported again after a backend restart.
 
 Compose can supply defaults through `MITA_TELEGRAM_ENABLED=true`,
 `MITA_TELEGRAM_BOT_TOKEN`, and `MITA_TELEGRAM_CHAT_IDS` (comma-separated) in `.env`.
@@ -211,6 +214,7 @@ Hysteria 2, add `COMPOSE_PROFILES=hysteria2` there so deployment updates it too.
 | `HYSTERIA_CERT_DIR` | no | host directory mounted at `/certs` for Hysteria (default `./hysteria/certs`) |
 | `MITA_HY2_TLS_CERT`, `MITA_HY2_TLS_KEY` | no | certificate/key paths inside `/certs` |
 | `MITA_OUTBOUND_PROBE_URL` | no | URL used to test outbounds (default `https://www.gstatic.com/generate_204`) |
+| `MITA_OUTBOUND_PROBE_FALLBACK_URL` | no | fallback URL used when the primary probe fails (default `https://cp.cloudflare.com/generate_204`) |
 | `MITA_DATA_VOLUME` | no | name of the data volume (default `mita-linux-data`) |
 
 ### Ports
