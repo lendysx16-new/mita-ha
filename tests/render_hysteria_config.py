@@ -1,14 +1,12 @@
 """Render a representative Hysteria ACL config for its real v2.14 parser."""
-import importlib.util
 import json
 import sys
 from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[1]
-SPEC = importlib.util.spec_from_file_location("hysteria_ci", ROOT / "mita" / "webapp.py")
-app = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(app)
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "mita"))
+from backend import hysteria  # noqa: E402
 
 settings = {
     "hysteria2_port": 8443,
@@ -27,5 +25,5 @@ users = [
 destination = Path(sys.argv[1])
 destination.mkdir(parents=True, exist_ok=True)
 (destination / "server.yaml").write_text(
-    json.dumps(app.hysteria2_config(settings, users), indent=2) + "\n", encoding="utf-8"
+    json.dumps(hysteria.hysteria2_config(settings, users), indent=2) + "\n", encoding="utf-8"
 )

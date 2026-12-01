@@ -1,5 +1,6 @@
 ## Unreleased
 
+- The Python backend is split from one 5,400-line `webapp.py` into the `mita/backend/` package, one module per concern (storage, outbounds, routing, geo, health, notifications, traffic, Hysteria, subscriptions, backups, admin and public HTTP APIs). `webapp.py` stays the entry point, so `run-backend.sh` and `--restore-postgres` are unchanged. Behaviour is unchanged; tests patch the module that defines a name.
 - The subscription page lists only the apps available for the selected device, because native Safari pickers still show hidden or disabled options (the intent of the closed PR #11, ported to the Preact page).
 - Subscription node names are trimmed and cleaned of control characters, and emoji joiners are allowed, so nodes such as `NL ` or `🏴‍☠️ Pirate` can be saved instead of failing with "subscription server name must be printable".
 - Outbound health alerts now require two confirmation probes, each five seconds apart, before reporting a new outage. A second Cloudflare probe protects against a single blocked test URL, down outbounds are rechecked every 30 seconds, and notification messages and logs include probe failure details.

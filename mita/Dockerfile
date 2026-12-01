@@ -68,6 +68,7 @@ COPY --from=mita-routed-builder /out/mita /usr/bin/mita
 COPY --from=awgm-box-downloader /usr/local/bin/awgm-box /usr/local/bin/awgm-box
 COPY run-backend.sh /run-backend.sh
 COPY webapp.py /app/webapp.py
+COPY backend/ /app/backend/
 COPY subscription.html /app/subscription.html
 COPY web/ /app/web/
 COPY clients.json /app/clients.json

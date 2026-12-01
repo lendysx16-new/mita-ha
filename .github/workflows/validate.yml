@@ -30,7 +30,7 @@ jobs:
             echo "image=true" >> "$GITHUB_OUTPUT"
           fi
       - name: Python syntax
-        run: python3 -m py_compile mita/webapp.py mita/daemon.py
+        run: python3 -m py_compile mita/webapp.py mita/daemon.py mita/backend/*.py
       - name: Backend regression tests
         run: python3 -m unittest discover -s tests -v
       - name: Shell syntax and offline Linux installer checks
@@ -73,11 +73,11 @@ jobs:
           import re
           from pathlib import Path
 
-          source = Path("mita/webapp.py").read_text(encoding="utf-8")
+          source = Path("mita/backend/http_base.py").read_text(encoding="utf-8")
           html = Path("mita/web/admin.html").read_text(encoding="utf-8")
           docker = Path("mita/Dockerfile").read_text(encoding="utf-8")
           compose = Path("compose.yaml").read_text(encoding="utf-8")
-          assert 'WEB_DIR = Path(__file__).with_name("web")' in source
+          assert 'WEB_DIR = Path(__file__).resolve().parent.parent / "web"' in source
           assert "COPY web/ /app/web/" in docker
           assert "./mita/web:/app/web:ro" in compose
           assert "COPY clients.json /app/clients.json" in docker
