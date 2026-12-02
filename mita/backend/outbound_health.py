@@ -1,9 +1,7 @@
-"""Outbound health probes, outage confirmation and alerts."""
 import os
 import re
 import secrets
 import socket
-import ssl
 import threading
 import time
 import urllib.error
@@ -11,12 +9,9 @@ import urllib.parse
 import urllib.request
 from collections import deque
 
-from . import notify, outbound_subscriptions, outbounds, routing, storage
+from . import helper, notify, outbound_subscriptions, outbounds, routing, storage
 
 
-# ---------- Outbound health ----------
-# A probe goes through the outbound's own loopback SOCKS5 inbound, so it exercises
-# the same path as real traffic: sing-box, the provider server, and the Internet.
 DEFAULT_PROBE_URL = "https://www.gstatic.com/generate_204"
 FALLBACK_PROBE_URL = "https://cp.cloudflare.com/generate_204"
 PROBE_TIMEOUT = 8
@@ -24,13 +19,7 @@ HEALTH_INTERVAL = 5 * 60
 HEALTH_DOWN_INTERVAL = 30
 HEALTH_CONFIRM_RETRIES = 2
 HEALTH_CONFIRM_DELAY = 5
-OUTBOUND_HEALTH = {}  # name -> last probe result; in memory, refreshed in the background
-SOCKS_REPLY_ERRORS = {
-    1: "the outbound failed to connect", 2: "the connection was not allowed",
-    3: "the network is unreachable through the outbound", 4: "the host is unreachable through the outbound",
-    5: "the connection was refused", 6: "the outbound timed out", 7: "the command is not supported",
-    8: "the address type is not supported",
-}
+OUTBOUND_HEALTH = {}
 
 
 def probe_target(url=None):
@@ -43,83 +32,20 @@ def probe_target(url=None):
     return parsed.scheme, parsed.hostname, port, (parsed.path or "/") + (f"?{parsed.query}" if parsed.query else "")
 
 
-def _recv_exact(sock, size):
-    data = b""
-    while len(data) < size:
-        chunk = sock.recv(size - len(data))
-        if not chunk:
-            raise ConnectionError("awgm-box closed the connection")
-        data += chunk
-    return data
-
-
-def connect_outbound(entry, host, port, timeout):
-    try:
-        sock = socket.create_connection(("127.0.0.1", entry["port"]), timeout=timeout)
-    except OSError as exc:
-        raise ConnectionError("awgm-box is not listening for this outbound") from exc
-    try:
-        sock.settimeout(timeout)
-        sock.sendall(b"\x05\x01\x02")  # SOCKS5, one method: username/password
-        if _recv_exact(sock, 2) != b"\x05\x02":
-            raise ConnectionError("awgm-box refused the local SOCKS5 login")
-        user, password = b"mita", entry["password"].encode()
-        sock.sendall(b"\x01" + bytes([len(user)]) + user + bytes([len(password)]) + password)
-        if _recv_exact(sock, 2)[1] != 0:
-            raise ConnectionError("awgm-box rejected the local SOCKS5 credentials")
-        name = host.encode("idna")
-        sock.sendall(b"\x05\x01\x00\x03" + bytes([len(name)]) + name + port.to_bytes(2, "big"))
-        reply = _recv_exact(sock, 4)
-        if reply[1] != 0:
-            raise ConnectionError(SOCKS_REPLY_ERRORS.get(reply[1], f"SOCKS5 error {reply[1]}"))
-        address_length = {1: 4, 4: 16}.get(reply[3])
-        _recv_exact(sock, (address_length if address_length else _recv_exact(sock, 1)[0]) + 2)
-        return sock
-    except Exception:
-        sock.close()
-        raise
-
-
 def probe_outbound(entry, timeout=PROBE_TIMEOUT, url=None):
-    """Fetch the probe URL through one outbound. Returns {ok, latency_ms, error, checked_at}."""
-    scheme, host, port, path = probe_target(url)
-    started = time.monotonic()
-    result = {"ok": False, "latency_ms": None, "error": "", "checked_at": storage.utc_now()}
-    try:
-        with connect_outbound(entry, host, port, timeout) as sock:
-            stream = sock
-            if scheme == "https":
-                stream = ssl.create_default_context().wrap_socket(sock, server_hostname=host)
-            stream.sendall(f"GET {path} HTTP/1.1\r\nHost: {host}\r\nUser-Agent: mita-outbound-check\r\n"
-                           f"Connection: close\r\n\r\n".encode())
-            status_line = b""
-            while not status_line.endswith(b"\r\n") and len(status_line) < 1024:
-                chunk = stream.recv(1)
-                if not chunk:
-                    break
-                status_line += chunk
-            parts = status_line.decode("latin-1").split()
-            if len(parts) < 2 or not parts[1].isdigit():
-                raise ConnectionError("the probe got no HTTP response")
-            if not 200 <= int(parts[1]) < 400:
-                raise ConnectionError(f"the probe URL answered HTTP {parts[1]}")
-        result.update(ok=True, latency_ms=round((time.monotonic() - started) * 1000))
-    except socket.timeout:
-        result["error"] = f"no answer within {timeout} s"
-    except ssl.SSLError as exc:
-        result["error"] = f"TLS to the probe URL failed ({exc.reason or exc})"
-    except (OSError, ConnectionError, ValueError) as exc:
-        result["error"] = str(exc) or exc.__class__.__name__
-    return result
+    if url is None:
+        url = os.environ.get("MITA_OUTBOUND_PROBE_URL", "").strip() or DEFAULT_PROBE_URL
+    probe_target(url)
+    return helper.run("outbound-probe", {"entry": {
+        "port": entry["port"], "password": entry["password"],
+    }, "timeout": timeout, "url": url})
 
 
 def concise_probe_error(error):
-    """Keep outbound diagnostics on one bounded line in logs and alerts."""
     return " ".join(str(error or "unknown error").split())[:300]
 
 
 def probe_outbound_with_fallback(entry):
-    """Only mark an outbound unavailable if two independent probe sites fail."""
     primary = probe_outbound(entry)
     if primary["ok"]:
         return primary
@@ -200,7 +126,6 @@ class OutboundHealthEventBus:
 
 
 def outbound_alert_label(name):
-    """Include the saved outbound, original subscription node name and endpoint."""
     entry = next((item for item in outbounds.outbound_entries(storage.get_settings()) if item["name"] == name), None)
     if entry is None:
         return name
@@ -218,7 +143,6 @@ def outbound_alert_label(name):
 
 
 def telegram_markdown_escape(value):
-    """Escape untrusted outbound names and errors for Telegram MarkdownV2."""
     return re.sub(r"([_*\[\]()~`>#+\-=|{}.!\\])", lambda match: "\\" + match.group(1), str(value))
 
 
@@ -272,8 +196,6 @@ class OutboundAlertChannel:
                 message += f" Reason: {reason.rstrip('.')}."
             if "chat_ids" in self.settings and self.settings["chat_ids"]:
                 message = telegram_outbound_alert(name, down, reason)
-                # Keep individual delivery progress so one blocked chat does not cause
-                # successful recipients to get duplicate alerts on the next check.
                 failed = []
                 for chat_id in remaining if remaining is not None else self.settings["chat_ids"]:
                     try:
@@ -290,7 +212,6 @@ class OutboundAlertChannel:
 
 
 def confirm_outbound_failures(results, previously_down, stop_event):
-    """Ignore a transient failure unless two follow-up checks also fail."""
     pending = {name for name, result in results.items()
                if not result["ok"] and name not in previously_down}
     for name in sorted(pending):
