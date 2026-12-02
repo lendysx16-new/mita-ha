@@ -1,4 +1,3 @@
-// Package store provides JSON persistence shared by the helper and future server.
 package store
 
 import (
@@ -30,8 +29,6 @@ func Read(path string, fallback json.RawMessage, strict bool) (json.RawMessage, 
 	return json.RawMessage(data), nil
 }
 
-// Write uses an exclusive temporary file in the same directory and an atomic
-// rename. The caller still owns the cross-operation transaction lock.
 func Write(path string, value json.RawMessage) error {
 	parsed, err := py.ParseValue(value)
 	if err != nil {

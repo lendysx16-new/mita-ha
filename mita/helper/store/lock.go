@@ -8,9 +8,6 @@ import (
 	"time"
 )
 
-// LockDirectory coordinates native Go operations with the Python transaction
-// adapter using the same Linux flock on the directory inode (no lock file).
-// Callers must not take it again while already holding the exclusive lease.
 func LockDirectory(ctx context.Context, path string, exclusive bool) (*os.File, error) {
 	file, err := os.Open(path)
 	if err != nil {
