@@ -11,6 +11,7 @@ import (
 	"mita/helper/adminapi"
 	"mita/helper/backup"
 	"mita/helper/catalog"
+	"mita/helper/database"
 	"mita/helper/egress"
 	"mita/helper/errs"
 	"mita/helper/geo"
@@ -28,7 +29,7 @@ func commands() map[string]Handler {
 	all := map[string]Handler{}
 	for _, group := range []map[string]Handler{
 		notify.Commands, egress.Commands, geo.Commands, settings.Commands, traffic.Commands,
-		catalog.Commands, publicapi.Commands, store.Commands, adminapi.Commands, outbound.Commands, backup.Commands,
+		catalog.Commands, publicapi.Commands, store.Commands, adminapi.Commands, outbound.Commands, backup.Commands, database.Commands,
 	} {
 		for name, handler := range group {
 			all[name] = handler
