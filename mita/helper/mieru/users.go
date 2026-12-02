@@ -125,3 +125,45 @@ func ReloadNative() (bool, string, error) {
 	result, err := Reload(context.Background(), "/usr/bin/mita")
 	return result.OK, result.Output, err
 }
+
+func ApplySettingsState(root string, users []object, updated, previous object, reload func() (bool, string, error)) (string, error) {
+	portsValue, exists := os.LookupEnv("MITA_MIERU_LISTEN_PORTS")
+	if !exists {
+		portsValue = "2022"
+	}
+	ports, err := Ports(portsValue)
+	if err != nil {
+		return "", err
+	}
+	available := syscall.Access("/usr/local/bin/awgm-box", 1) == nil
+	configs := map[string]json.RawMessage{}
+	for _, settings := range []object{previous, updated} {
+		managed, err := ManagedEgress(settings, available)
+		if err != nil {
+			return "", err
+		}
+		config, err := BuildConfig(users, settings, ports, managed)
+		if err != nil {
+			return "", err
+		}
+		configs[string(py.Marshal(settings))] = py.Marshal(config)
+	}
+	path := filepath.Join(root, "settings.json")
+	configPath := filepath.Join(root, "mita-server.json")
+	return PersistAndReload(transaction{Path: path, Updated: py.Marshal(updated), Previous: py.Marshal(previous)}, func() (outcome, error) {
+		raw, err := store.Read(path, nil, true)
+		if err != nil {
+			return outcome{}, err
+		}
+		settings := decodeObject(raw)
+		config, ok := configs[string(py.Marshal(settings))]
+		if !ok {
+			return outcome{}, errors.New("unexpected settings during Mieru reload")
+		}
+		if err := store.Write(configPath, config); err != nil {
+			return outcome{}, err
+		}
+		ok, output, err := reload()
+		return outcome{OK: ok, Output: output}, err
+	})
+}
