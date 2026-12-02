@@ -4,7 +4,8 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main]
+    # Validate the stacked Go migration before the Python refactor reaches main.
+    branches: [main, refactor/backend-modules]
   workflow_dispatch:
 
 jobs:
