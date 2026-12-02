@@ -19,7 +19,7 @@ export function sortedDevices(users, parseTime) {
 export function filterDevices(rows, query) {
   const needle = query.trim().toLowerCase();
   return needle ? rows.filter(({username, device}) =>
-    [username, device.name, device.hwid, device.os, device.os_version]
+    [username, device.name, device.hwid, device.os, device.os_version, ...(device.mita_ips || []), device.hy2_last_ip]
       .some(value => String(value || '').toLowerCase().includes(needle))) : rows;
 }
 
@@ -34,6 +34,16 @@ function DeviceIcon({os}) {
         stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8m-4-4v4"/>
       </svg>`;
+}
+
+export function ClientIps({device}) {
+  const mita = device.mita_ips || [];
+  const hy2 = device.hy2_last_ip;
+  return html`<div class="device-meta">
+    ${mita.length ? mita.map(ip => html`<div key=${ip}>Mieru: <code title=${ip}>${ip}</code></div>`) : ''}
+    ${hy2 && html`<div title="Address at the last successful authentication; not live">Hysteria2 (last auth): <code title=${hy2}>${hy2}</code></div>`}
+    ${!mita.length && !hy2 && '—'}
+  </div>`;
 }
 
 function DeviceRow({username, device, clock, now, onOpen}) {
@@ -52,6 +62,7 @@ function DeviceRow({username, device, clock, now, onOpen}) {
     </td>
     <td data-label="Owner"><button type="button" class="link-button device-owner" onClick=${() => onOpen(username)}>${username}</button></td>
     <td data-label="HWID"><code title=${device.hwid || ''}>${device.hwid || '—'}</code></td>
+    <td data-label="Client IP"><${ClientIps} device=${device}/></td>
     <td data-label="Last refresh"><span class="activity"><span class=${'activity-dot' + (recent ? ' active' : '')} aria-hidden="true"></span>
       <${TimeToggle} key=${username + ':' + device.id} value=${device.last_seen} clock=${clock}/>
     </span></td>
@@ -85,11 +96,11 @@ class DevicesView extends Component {
         </label></div>
       </div>
       <div class="table-scroll"><table class="device-directory-table">
-        <thead><tr><th>Device</th><th>Owner</th><th>HWID</th><th>Last refresh</th><th><span class="sr-only">Actions</span></th></tr></thead>
+        <thead><tr><th>Device</th><th>Owner</th><th>HWID</th><th>Client IP</th><th>Last refresh</th><th><span class="sr-only">Actions</span></th></tr></thead>
         <tbody>${visible.map(({username, device}) => html`<${DeviceRow}
           key=${username + ':' + device.id} username=${username} device=${device} clock=${services.clock}
           now=${Date.now()} onOpen=${onOpen}/>`)}
-        ${empty && html`<tr><td colspan="5" class="table-empty" role="status">${empty}</td></tr>`}</tbody>
+        ${empty && html`<tr><td colspan="6" class="table-empty" role="status">${empty}</td></tr>`}</tbody>
       </table></div>
     </section>`;
   }
