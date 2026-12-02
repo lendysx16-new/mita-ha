@@ -4321,7 +4321,78 @@ def subscription_page_headers(page):
     }
 
 
-def public_device(device):
+def client_ip_from_endpoint(value):
+    """Extract the peer IP from a server-observed IPv4 or bracketed IPv6 endpoint."""
+    if not isinstance(value, str) or len(value) > 128:
+        return None
+    host, sep, port = value.rpartition(":")
+    if not sep or not port.isascii() or not port.isdecimal() or not 1 <= int(port) <= 65535:
+        return None
+    if host.startswith("[") and host.endswith("]"):
+        host = host[1:-1]
+    elif ":" in host:
+        return None
+    if "%" in host:
+        return None
+    try:
+        addr = ipaddress.ip_address(host)
+    except ValueError:
+        return None
+    return str(getattr(addr, "ipv4_mapped", None) or addr)
+
+
+def get_mita_client_ips():
+    """Only authenticated, established Mieru sessions; never guess from shared IPs."""
+    try:
+        proc = subprocess.run(
+            ["/usr/bin/mita", "get", "connections", "json"],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=3,
+        )
+        if proc.returncode:
+            return {}
+        rows = json.loads(proc.stdout)
+    except (OSError, subprocess.SubprocessError, ValueError, TypeError):
+        return {}
+    if not isinstance(rows, dict):
+        return {}
+    return {
+        name: sorted({ip for endpoint in endpoints if (ip := client_ip_from_endpoint(endpoint))})
+        for name, endpoints in rows.items()
+        if isinstance(name, str) and isinstance(endpoints, list)
+    }
+
+
+# Only the latest successful Hysteria authentication address, in memory.
+# QUIC can migrate without authenticating again, so this is not a live peer list.
+HY2_CLIENT_IPS = {}
+HY2_CLIENT_IPS_LOCK = threading.Lock()
+
+
+def remember_hy2_client_ip(account, endpoint):
+    ip = client_ip_from_endpoint(endpoint)
+    if not account or not ip:
+        return
+    with HY2_CLIENT_IPS_LOCK:
+        HY2_CLIENT_IPS.pop(account, None)
+        HY2_CLIENT_IPS[account] = ip
+        if len(HY2_CLIENT_IPS) > 4096:
+            HY2_CLIENT_IPS.pop(next(iter(HY2_CLIENT_IPS)))
+
+
+def admin_client_ips(users, settings):
+    mita_ips = get_mita_client_ips()
+    active = {d.get("mita_username") for u in users for d in u.get("devices", [])}
+    with HY2_CLIENT_IPS_LOCK:
+        for name in list(HY2_CLIENT_IPS):
+            if name not in active or not settings.get("hysteria2_enabled"):
+                HY2_CLIENT_IPS.pop(name, None)
+        return {
+            name: {"mita_ips": mita_ips.get(name, []), "hy2_last_ip": HY2_CLIENT_IPS.get(name)}
+            for name in active if name
+        }
+
+
+def public_device(device, client_ips=None):
     return {
         "id": device.get("id", ""),
         "hwid": device.get("hwid", ""),
@@ -4332,10 +4403,11 @@ def public_device(device):
         "user_agent": device.get("user_agent", ""),
         "first_seen": device.get("first_seen", ""),
         "last_seen": device.get("last_seen", ""),
+        **((client_ips or {}).get(device.get("mita_username"), {})),
     }
 
 
-def public_user(user):
+def public_user(user, client_ips=None):
     base = get_settings().get("subscription_base_url", "").rstrip("/")
     return {
         "username": user["username"],
@@ -4345,7 +4417,7 @@ def public_user(user):
         "legacy_enabled": bool(user.get("legacy_enabled", True)),
         "default_password": user.get("password") == PLACEHOLDER_PASSWORD,
         "device_limit": int(user.get("device_limit", 0) or 0),
-        "devices": [public_device(d) for d in user.get("devices", [])],
+        "devices": [public_device(d, client_ips) for d in user.get("devices", [])],
     }
 
 
@@ -4745,8 +4817,10 @@ class AdminHandler(CommonHandler):
 
     def route_get_state(self):
         settings = get_settings()
+        users = get_users()
+        client_ips = admin_client_ips(users, settings)
         return HTTPStatus.OK, {
-            "users": [public_user(u) for u in get_users()],
+            "users": [public_user(u, client_ips) for u in users],
             "settings": admin_settings(settings),
             "outbound_enabled": True,
             "sing_box_available": sing_box_available(),
@@ -5368,6 +5442,8 @@ class HysteriaAuthHandler(CommonHandler):
                 raise ValueError("bad request size")
             data = json.loads(self.rfile.read(length))
             account_id = hy2_authenticate(data.get("auth") if isinstance(data, dict) else None)
+            if account_id:
+                remember_hy2_client_ip(account_id, data.get("addr"))
         except (ValueError, UnicodeDecodeError, StateError) as exc:
             account_id = None
         self.send_json(HTTPStatus.OK, {"ok": bool(account_id), "id": account_id or ""},
