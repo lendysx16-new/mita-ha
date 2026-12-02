@@ -180,26 +180,8 @@ def parse_share_link(link):
 
 
 def parse_outbound_config(value):
-    suggested = ""
-    if isinstance(value, str):
-        text = value.strip()
-        if len(text) > OUTBOUND_MAX_BYTES:
-            raise ValueError("the outbound configuration is too large")
-        if text.startswith("{"):
-            try:
-                value = json.loads(text)
-            except ValueError as exc:
-                raise ValueError("the outbound JSON is not valid") from exc
-        else:
-            value, suggested = parse_share_link(text)
-    if not isinstance(value, dict):
-        raise ValueError("provide a share link or one sing-box outbound JSON object")
-    outbound = {key: item for key, item in value.items() if key != "tag"}
-    if outbound.get("type") in ("awg", "amneziawg"):
-        outbound["type"] = "awg"
-        outbound.setdefault("useIntegratedTun", False)
-    validate_sing_box_outbound(outbound)
-    return outbound, suggested
+    result = helper.run("outbound-parse", {"value": value})
+    return result["outbound"], result["name"]
 
 
 def outbound_entries(settings):
