@@ -9,7 +9,7 @@ import secrets
 from http import HTTPStatus
 from pathlib import Path
 
-from . import client_catalog, hysteria, mita_server, storage
+from . import client_catalog, helper, hysteria, mita_server, storage
 
 
 SUBSCRIPTION_PAGE_PATH = Path("/app/subscription.html")
@@ -208,92 +208,58 @@ def _header(headers, name, max_len=256):
     return str(headers.get(name, "") or "").strip()[:max_len]
 
 
-def _new_device(user, hwid, headers):
-    device_id = secrets.token_hex(8)
-    return {
-        "id": device_id,
-        "hwid": hwid,
-        "mita_username": "dev_" + secrets.token_hex(12),
-        "password": secrets.token_urlsafe(24),
-        "os": _header(headers, "x-device-os", 80),
-        "os_version": _header(headers, "x-ver-os", 80),
-        "model": _header(headers, "x-device-model", 120),
-        "user_agent": _header(headers, "user-agent", 200),
-        "first_seen": storage.utc_now(),
-        "last_seen": storage.utc_now(),
-    }
-
-
 def resolve_subscription(token, headers):
     response_headers = {"x-hwid-active": "true"}
-    raw_hwid = _header(headers, "x-hwid", 128)
-    hwid = raw_hwid if storage.HWID_RE.fullmatch(raw_hwid) else ""
-
     with storage.LOCK:
         users = storage.get_users()
-        user = next(
-            (u for u in users if secrets.compare_digest(str(u.get("token", "")), token)),
-            None,
-        )
-        if not user:
+        # The Go plan needs only identity/limit metadata, never user passwords.
+        identities = [{
+            "token": str(user.get("token", "")),
+            "legacy_enabled": bool(user.get("legacy_enabled", True)),
+            "device_limit": int(user.get("device_limit", 0) or 0),
+            "devices": [{"hwid": str(d.get("hwid", ""))} for d in user.get("devices", [])],
+        } for user in users]
+        plan = helper.run("hwid-plan", {
+            "token": token,
+            "users": identities,
+            "headers": {name: _header(headers, name, limit) for name, limit in (
+                ("x-hwid", 128), ("x-device-os", 80), ("x-ver-os", 80),
+                ("x-device-model", 120), ("user-agent", 200),
+            )},
+        })
+        kind = plan["kind"]
+        if kind == "not-found":
             return None, None, {}, HTTPStatus.NOT_FOUND, "subscription not found"
-
-        if not hwid:
-            if user.get("legacy_enabled", True):
-                credential = {
-                    "username": user["username"],
-                    "password": user["password"],
-                    "label": user["username"],
-                }
-                return user, credential, response_headers, None, None
-
-            # Only advertise "HWID not supported" when HWID is actually
-            # required. Clash Mi treats this header pair as a hard error.
+        user = users[plan["user_index"]]
+        if kind == "legacy":
+            credential = {"username": user["username"], "password": user["password"],
+                          "label": user["username"]}
+            return user, credential, response_headers, None, None
+        if kind == "required":
             response_headers["x-hwid-not-supported"] = "true"
             return None, None, response_headers, HTTPStatus.NOT_FOUND, "HWID is required for this subscription"
-
-        devices = user.setdefault("devices", [])
-        device = next((d for d in devices if secrets.compare_digest(str(d.get("hwid", "")), hwid)), None)
-        if device:
-            changed = False
-            metadata = {
-                "os": _header(headers, "x-device-os", 80),
-                "os_version": _header(headers, "x-ver-os", 80),
-                "model": _header(headers, "x-device-model", 120),
-                "user_agent": _header(headers, "user-agent", 200),
-            }
-            for key, value in metadata.items():
-                if value and device.get(key) != value:
-                    device[key] = value
-                    changed = True
-            device["last_seen"] = storage.utc_now()
-            changed = True
-            if changed:
-                storage.write_json(storage.USERS_PATH, users)
-            credential = {
-                "username": device["mita_username"],
-                "password": device["password"],
-                "label": device_display_name(device),
-            }
-            return user, credential, response_headers, None, None
-
-        limit = int(user.get("device_limit", 0) or 0)
-        if limit > 0 and len(devices) >= limit:
+        if kind == "limit":
             response_headers["x-hwid-max-devices-reached"] = "true"
             response_headers["x-hwid-limit"] = "true"
             return None, None, response_headers, HTTPStatus.NOT_FOUND, "device limit reached"
-
-        previous = copy.deepcopy(users)
-        device = _new_device(user, hwid, headers)
-        devices.append(device)
-        try:
-            mita_server.persist_and_reload(storage.USERS_PATH, users, previous)
-        except mita_server.MitaReloadError as exc:
-            return None, None, response_headers, HTTPStatus.SERVICE_UNAVAILABLE, str(exc)
-
-        credential = {
-            "username": device["mita_username"],
-            "password": device["password"],
-            "label": device_display_name(device),
-        }
+        devices = user.setdefault("devices", [])
+        if kind == "existing":
+            device = devices[plan["device_index"]]
+            for key, value in plan["metadata"].items():
+                if value:
+                    device[key] = value
+            device["last_seen"] = plan["last_seen"]
+            storage.write_json(storage.USERS_PATH, users)
+        elif kind == "new":
+            previous = copy.deepcopy(users)
+            device = plan["device"]
+            devices.append(device)
+            try:
+                mita_server.persist_and_reload(storage.USERS_PATH, users, previous)
+            except mita_server.MitaReloadError as exc:
+                return None, None, response_headers, HTTPStatus.SERVICE_UNAVAILABLE, str(exc)
+        else:
+            raise RuntimeError("invalid HWID plan")
+        credential = {"username": device["mita_username"], "password": device["password"],
+                      "label": device_display_name(device)}
         return user, credential, response_headers, None, None
