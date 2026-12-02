@@ -1,13 +1,12 @@
 """Public HTTP endpoints: subscriptions and the Hysteria auth callback."""
 import json
-import re
 import secrets
 import urllib.error
 import urllib.parse
 import urllib.request
 from http import HTTPStatus
 
-from . import client_catalog, http_base, hysteria, storage, subscription_feed
+from . import client_catalog, helper, http_base, hysteria, storage, subscription_feed
 
 
 class SubscriptionHandler(http_base.CommonHandler):
@@ -23,14 +22,19 @@ class SubscriptionHandler(http_base.CommonHandler):
 
     def handle_subscription(self):
         parsed = urllib.parse.urlparse(self.path)
-        path = parsed.path
-
-        asset_match = re.fullmatch(
-            r"/sub/([A-Za-z0-9_-]{16,})/assets/(subscription\.mjs|vendor/(?:preact|htm)\.mjs)",
-            path,
-        )
-        if asset_match:
-            token, asset_name = asset_match.groups()
+        query = urllib.parse.parse_qs(parsed.query)
+        route = helper.run("public-route", {
+            "path": parsed.path,
+            "raw": query.get("raw", ["0"])[0] == "1",
+            "web": query.get("web", ["0"])[0] == "1",
+            "accept": self.headers.get("Accept", ""),
+            "fetchMode": self.headers.get("Sec-Fetch-Mode", ""),
+            "fetchDest": self.headers.get("Sec-Fetch-Dest", ""),
+        })
+        kind = route["kind"]
+        token = route.get("token")
+        if kind == "asset":
+            asset_name = route["asset"]
             if not subscription_feed.find_user_by_token(token):
                 self.send_json(HTTPStatus.NOT_FOUND, {"error": "subscription not found"})
                 return
@@ -44,12 +48,8 @@ class SubscriptionHandler(http_base.CommonHandler):
                             headers={"X-Content-Type-Options": "nosniff"})
             return
 
-        download_match = re.fullmatch(
-            r"/sub/([A-Za-z0-9_-]{16,})/download/([a-z0-9-]+)/([a-z0-9-]+)",
-            path,
-        )
-        if download_match:
-            token, client_id, target_id = download_match.groups()
+        if kind == "download":
+            client_id, target_id = route["client"], route["target"]
             if not subscription_feed.find_user_by_token(token):
                 self.send_json(HTTPStatus.NOT_FOUND, {"error": "subscription not found"})
                 return
@@ -68,33 +68,14 @@ class SubscriptionHandler(http_base.CommonHandler):
             self.end_headers()
             return
 
-        m = re.fullmatch(r"/sub/([A-Za-z0-9_-]{16,})", path)
-        if not m:
-            if self.headers.get("Sec-Fetch-Dest", "").lower() == "document":
+        if kind in ("not-found", "not-found-html"):
+            if kind == "not-found-html":
                 self.send_not_found_page()
             else:
                 self.send_json(HTTPStatus.NOT_FOUND, {"error": "not found"})
             return
 
-        token = m.group(1)
-        query = urllib.parse.parse_qs(parsed.query)
-        force_raw = query.get("raw", ["0"])[0] == "1"
-        force_web = query.get("web", ["0"])[0] == "1"
-        accept = self.headers.get("Accept", "").lower()
-        fetch_mode = self.headers.get("Sec-Fetch-Mode", "").lower()
-        fetch_dest = self.headers.get("Sec-Fetch-Dest", "").lower()
-
-        # Do not use Accept alone here. Many HTTP clients send */*, and some
-        # embedded clients may advertise text/html. Browser top-level
-        # navigations are much more reliably identified by Fetch Metadata.
-        browser_navigation = fetch_mode == "navigate" or fetch_dest == "document"
-        wants_html = force_web or (
-            not force_raw
-            and browser_navigation
-            and "text/html" in accept
-        )
-
-        if wants_html:
+        if kind == "html":
             user = subscription_feed.find_user_by_token(token)
             if not user:
                 self.send_not_found_page()
