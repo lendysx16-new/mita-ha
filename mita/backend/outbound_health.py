@@ -118,11 +118,11 @@ class OutboundHealthEventBus:
         self.subscribers.append(handler)
 
     def update(self, results):
-        down = {name for name, result in results.items() if not result["ok"]}
-        for name in sorted((down ^ self.down) & results.keys()):
+        state = helper.run("outbound-health-transition", {"previous": sorted(self.down), "results": results})
+        for event in state["events"]:
             for handler in self.subscribers:
-                handler(name, name in down, results[name])
-        self.down = down
+                handler(event["name"], event["down"], results[event["name"]])
+        self.down = set(state["down"])
 
 
 def outbound_alert_label(name):
@@ -166,26 +166,26 @@ class OutboundAlertChannel:
         self.down = set()
         self.pending = deque(maxlen=256)
 
+    def apply_state(self, action, **values):
+        state = helper.run("outbound-alert-state", {
+            "action": action, "active": self.settings is not None,
+            "state": {"down": sorted(self.down), "pending": [
+                {"name": name, "down": down, "reason": reason, "remaining": remaining}
+                for name, down, reason, remaining in self.pending
+            ]}, **values,
+        })
+        self.down = set(state.get("down") or [])
+        self.pending = deque(((item["name"], item["down"], item["reason"], item.get("remaining"))
+                              for item in state.get("pending") or []), maxlen=256)
+
     def configure(self, settings, results):
         active = settings if settings["enabled"] else None
-        if active != self.settings:
-            self.settings = active
-            self.pending.clear()
-            self.down.clear()
-            for name, result in sorted(results.items()):
-                if not result["ok"]:
-                    self.on_health(name, True, result)
-        self.down.intersection_update(results)
+        changed = active != self.settings
+        self.settings = active
+        self.apply_state("configure", changed=changed, results=results)
 
     def on_health(self, name, down, result=None):
-        if self.settings is None or down == (name in self.down):
-            return
-        if down:
-            self.down.add(name)
-        else:
-            self.down.remove(name)
-        reason = concise_probe_error(result["error"]) if down and result and result.get("error") else ""
-        self.pending.append((name, down, reason, None))
+        self.apply_state("event", name=name, down=down, reason=(result or {}).get("error") or "")
 
     def deliver(self):
         while self.pending:
@@ -235,7 +235,7 @@ def confirm_outbound_failures(results, previously_down, stop_event):
 
 
 def outbound_health_worker(stop_event):
-    delay = 15  # first check shortly after sing-box starts
+    delay = 15
     bus = OutboundHealthEventBus()
     channels = [
         ("Telegram", notify.telegram_settings, OutboundAlertChannel(notify.send_telegram_message)),
