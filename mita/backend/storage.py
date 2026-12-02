@@ -24,11 +24,74 @@ DEVICE_ID_RE = re.compile(r"^[A-Fa-f0-9]{16}$")
 PASSWORD_MAX_LENGTH = 256
 # Placeholder shipped in config.yaml. It is public, so it must never become a live credential.
 PLACEHOLDER_PASSWORD = "change-this-password"
-LOCK = threading.RLock()
-
-
 class StateError(RuntimeError):
     """Persisted state is unreadable; mutations must stop until it is restored."""
+
+
+class TransactionLock:
+    """Reentrant Python adapter to the same directory flock used by Go.
+
+    The lease covers the entire read/modify/write/reload sequence, not merely
+    individual helper calls. No lock file is added to backup/restore volumes.
+    """
+    def __init__(self):
+        self._threads = threading.RLock()
+        self._local = threading.local()
+
+    def acquire(self, blocking=True):
+        if not self._threads.acquire(blocking=blocking):
+            return False
+        depth = getattr(self._local, "depth", 0)
+        if depth:
+            self._local.depth = depth + 1
+            return True
+        descriptor = None
+        try:
+            DATA_DIR.mkdir(parents=True, exist_ok=True)
+            descriptor = os.open(DATA_DIR, os.O_RDONLY | os.O_DIRECTORY)
+            mode = fcntl.LOCK_EX | (0 if blocking else fcntl.LOCK_NB)
+            fcntl.flock(descriptor, mode)
+            self._local.descriptor = descriptor
+            self._local.depth = 1
+            return True
+        except BlockingIOError:
+            if descriptor is not None:
+                os.close(descriptor)
+            self._threads.release()
+            if not blocking:
+                return False
+            raise
+        except BaseException:
+            if descriptor is not None:
+                os.close(descriptor)
+            self._threads.release()
+            raise
+
+    def release(self):
+        depth = getattr(self._local, "depth", 0)
+        if not depth:
+            raise RuntimeError("transaction lock is not held")
+        try:
+            if depth == 1:
+                os.close(self._local.descriptor)
+                del self._local.descriptor
+        finally:
+            self._local.depth = depth - 1
+            self._threads.release()
+
+    @property
+    def descriptor(self):
+        return self._local.descriptor
+
+    def __enter__(self):
+        self.acquire()
+        return self
+
+    def __exit__(self, *_):
+        self.release()
+
+
+LOCK = TransactionLock()
 
 
 def load_json(path, default, strict=False):
@@ -52,15 +115,12 @@ def utc_now():
 
 @contextlib.contextmanager
 def data_directory_lock():
-    DATA_DIR.mkdir(parents=True, exist_ok=True)
-    descriptor = os.open(DATA_DIR, os.O_RDONLY | os.O_DIRECTORY)
+    if not LOCK.acquire(blocking=False):
+        raise StateError("another process is preparing the data directory")
     try:
-        fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        yield descriptor
-    except BlockingIOError as exc:
-        raise StateError("another process is preparing the data directory") from exc
+        yield LOCK.descriptor
     finally:
-        os.close(descriptor)
+        LOCK.release()
 
 
 def get_users():
