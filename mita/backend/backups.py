@@ -15,6 +15,7 @@ BACKUP_RETRY_SECONDS = 5 * 60
 BACKUP_ROUTE_RETRY_SECONDS = 5
 BACKUP_KEEP_COUNT = 30
 BACKUP_MAX_UNCOMPRESSED_BYTES = 64 * 1024 * 1024
+NATIVE_STATUS_PATH = None
 BACKUP_STATUS_LOCK = threading.RLock()
 BACKUP_STATUS = {
     "enabled": False,
@@ -32,6 +33,8 @@ def set_backup_status(**values):
 
 
 def get_backup_status():
+    if NATIVE_STATUS_PATH is not None:
+        return storage.load_json(NATIVE_STATUS_PATH, dict(BACKUP_STATUS))
     with BACKUP_STATUS_LOCK:
         return dict(BACKUP_STATUS)
 
@@ -153,24 +156,15 @@ def install_backup_archive(payload, dsn):
 
 
 def restore_postgres_backup(dsn, backup_id):
-    if postgres.psycopg2 is None:
-        raise RuntimeError("psycopg2 is not installed")
-    with contextlib.closing(postgres.pg_connect(dsn, direct=True)) as connection:
-        with connection.cursor() as cur:
-            cur.execute(
-                """
-                SELECT id, checksum_sha256, payload FROM mita_backups
-                WHERE (%s::bigint IS NULL OR id = %s)
-                ORDER BY created_at DESC, id DESC LIMIT 1
-                """,
-                (backup_id, backup_id),
-            )
-            record = cur.fetchone()
-    if record is None:
-        raise ValueError("no matching PostgreSQL backup")
-    identifier, checksum, payload = record
-    restore_backup_archive(bytes(payload), checksum, dsn)
-    return identifier
+    with tempfile.TemporaryDirectory(prefix="mita-db-restore-") as directory:
+        path = os.path.join(directory, "archive.tar.gz")
+        with open(path, "xb") as file:
+            os.fchmod(file.fileno(), 0o600)
+        record = helper.run("postgres-fetch-backup", {"dsn": dsn, "id": backup_id, "output": path})
+        with open(path, "rb") as file:
+            payload = file.read()
+        restore_backup_archive(payload, record["checksum"], dsn)
+    return record["id"]
 
 
 def backup_db_worker():
