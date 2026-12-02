@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"mita/helper/errs"
+	"mita/helper/py"
 )
 
 type ProbeEntry struct {
@@ -135,7 +136,7 @@ func Probe(req ProbeRequest) (ProbeResult, error) {
 		return ProbeResult{}, errs.Invalidf("invalid probe timeout")
 	}
 	started := time.Now()
-	result := ProbeResult{CheckedAt: started.UTC().Format("2006-01-02T15:04:05.000000Z")}
+	result := ProbeResult{CheckedAt: py.ISOTime(started)}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(req.Timeout*float64(time.Second)))
 	defer cancel()
 	failure := func(err error) (ProbeResult, error) {

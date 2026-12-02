@@ -10,7 +10,6 @@ import (
 	"net"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strconv"
 	"sync"
 	"syscall"
@@ -23,7 +22,6 @@ type Bridge struct {
 	binary string
 	cmd    *exec.Cmd
 	done   chan struct{}
-	dir    string
 }
 
 func (b *Bridge) Running() bool {
@@ -50,10 +48,6 @@ func (b *Bridge) Stop() {
 			}
 		}
 		b.cmd = nil
-	}
-	if b.dir != "" {
-		_ = os.RemoveAll(b.dir)
-		b.dir = ""
 	}
 }
 
@@ -103,17 +97,8 @@ func (b *Bridge) Start(config json.RawMessage) error {
 		listener.Close()
 		ports[port] = true
 	}
-	dir, err := os.MkdirTemp("", "mita-awgm-box-")
-	if err != nil {
-		return err
-	}
-	b.dir = dir
-	path := filepath.Join(dir, "config.json")
-	if err := os.WriteFile(path, config, 0600); err != nil {
-		b.Stop()
-		return err
-	}
-	cmd := exec.Command(b.binary, "run", "-c", path)
+	cmd := exec.Command(b.binary, "run", "-c", "/dev/stdin")
+	cmd.Stdin = bytes.NewReader(config)
 	cmd.SysProcAttr = proc.DieWithParent()
 	if err := cmd.Start(); err != nil {
 		b.Stop()

@@ -318,7 +318,7 @@ func Initialize(root string, available bool) ([]string, error) {
 			logs = append(logs, fmt.Sprintf("[init] WARNING: user '%s' still uses the public placeholder password; reset it in the admin UI", settingText(user, "username")))
 		}
 	}
-	users, changed, err := MigrateUsers(users, time.Now().UTC().Format("2006-01-02T15:04:05.000000Z"))
+	users, changed, err := MigrateUsers(users, py.ISOTime(time.Now()))
 	if err != nil {
 		return nil, err
 	}

@@ -17,7 +17,7 @@ func TestHWIDPlan(t *testing.T) {
 	if err != nil || plan.Kind != "new" || len(plan.Device["id"]) != 16 || len(plan.Device["password"]) != 32 || !strings.HasPrefix(plan.Device["mita_username"], "dev_") {
 		t.Fatalf("new device: %+v %v", plan, err)
 	}
-	if plan.Device["model"] != "Phone" || plan.Device["first_seen"] != "1970-01-01T00:01:40.000000Z" {
+	if plan.Device["model"] != "Phone" || plan.Device["first_seen"] != "1970-01-01T00:01:40Z" {
 		t.Fatal("metadata or timestamp changed")
 	}
 	if err := json.Unmarshal([]byte(`[{"HWID":"phone123456"}]`), &req.Users[0].Devices); err != nil {

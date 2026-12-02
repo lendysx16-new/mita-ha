@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"mita/helper/backup"
+	"mita/helper/py"
 	"mita/helper/store"
 )
 
@@ -73,7 +74,7 @@ func (w Worker) publish(name string, value any) {
 }
 
 func utcNow() *string {
-	stamp := time.Now().UTC().Format("2006-01-02T15:04:05.000000Z")
+	stamp := py.ISOTime(time.Now())
 	return &stamp
 }
 

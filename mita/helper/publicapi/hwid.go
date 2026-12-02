@@ -9,6 +9,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"mita/helper/py"
 )
 
 var hwidPattern = regexp.MustCompile("^[A-Za-z0-9=-]{10,64}$")
@@ -69,7 +71,7 @@ func PlanHWID(req HWIDRequest, now time.Time) (HWIDPlan, error) {
 		}
 		return plan, nil
 	}
-	plan.LastSeen = now.UTC().Format("2006-01-02T15:04:05.000000Z")
+	plan.LastSeen = py.ISOTime(now)
 	plan.Metadata = map[string]string{
 		"os":         header(req.Headers, "x-device-os", 80),
 		"os_version": header(req.Headers, "x-ver-os", 80),

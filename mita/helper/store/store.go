@@ -34,6 +34,11 @@ func Write(path string, value json.RawMessage) error {
 	if err != nil {
 		return errs.Invalidf("invalid JSON state: %v", err)
 	}
+	if existing, err := os.ReadFile(path); err == nil {
+		if previous, err := py.ParseValue(existing); err == nil {
+			parsed = py.AlignOrder(parsed, previous)
+		}
+	}
 	data := py.DumpIndented(parsed)
 	if !json.Valid(data) {
 		return errs.Invalidf("invalid JSON state")

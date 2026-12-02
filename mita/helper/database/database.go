@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"mita/helper/errs"
 	"mita/helper/py"
@@ -119,13 +120,8 @@ func LogLevel(line string) any {
 		return nil
 	}
 	level := line[:match[1]]
-	if len(line) > match[1] {
-		for _, next := range line[match[1]:] {
-			if unicode.IsLetter(next) || unicode.IsNumber(next) || next == '_' {
-				return nil
-			}
-			break
-		}
+	if next, _ := utf8.DecodeRuneInString(line[match[1]:]); unicode.IsLetter(next) || unicode.IsNumber(next) || next == '_' {
+		return nil
 	}
 	if level == "WARNING" {
 		return "WARN"

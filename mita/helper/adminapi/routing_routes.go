@@ -189,7 +189,7 @@ func (s *Server) routingRoute(w http.ResponseWriter, r *http.Request, match Matc
 		return
 	}
 	action := map[string]string{"add_outbound": "add", "update_outbound": "update", "delete_outbound": "delete"}[match.Name]
-	plan, err := outbound.PlanMutation(outbound.MutationRequest{Action: action, Name: name, Body: body, Settings: cfg, Now: time.Now().UTC().Format("2006-01-02T15:04:05.000000Z")})
+	plan, err := outbound.PlanMutation(outbound.MutationRequest{Action: action, Name: name, Body: body, Settings: cfg, Now: py.ISOTime(time.Now())})
 	if err != nil {
 		nativeError(w, err, 503)
 		return

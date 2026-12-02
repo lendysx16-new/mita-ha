@@ -290,11 +290,7 @@ func loadMeta(path string) datMeta {
 }
 
 func UTCNow() string {
-	t := now().UTC()
-	if t.Nanosecond()/1000 == 0 {
-		return t.Format("2006-01-02T15:04:05") + "Z"
-	}
-	return t.Format("2006-01-02T15:04:05.000000") + "Z"
+	return py.ISOTime(now())
 }
 
 func WriteJSON(path string, value py.Value) error {
