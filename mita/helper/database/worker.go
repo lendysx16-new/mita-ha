@@ -135,7 +135,11 @@ func (w Worker) save(ctx context.Context, cfg Config, reason string) (int, error
 	if err != nil {
 		return 0, err
 	}
-	defer tx.Rollback(context.Background())
+	defer func() {
+		rollback, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		_ = tx.Rollback(rollback)
+	}()
 	_, err = tx.Exec(ctx, "CREATE TABLE IF NOT EXISTS mita_backups (id BIGSERIAL PRIMARY KEY, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), reason TEXT NOT NULL, file_names JSONB NOT NULL, checksum_sha256 TEXT NOT NULL, payload BYTEA NOT NULL)")
 	if err != nil {
 		return 0, err
