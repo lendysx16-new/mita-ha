@@ -67,6 +67,7 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, "{\"error\":\"not found\"}")
 		return
 	}
+	data, bodyErr := io.ReadAll(io.LimitReader(r.Body, 8193))
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
 	lease, err := store.LockDirectory(ctx, s.Root, false)
@@ -87,8 +88,7 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := ""
-	data, err := io.ReadAll(io.LimitReader(r.Body, 8193))
-	if err == nil && len(data) > 0 && len(data) <= 8192 {
+	if bodyErr == nil && len(data) > 0 && len(data) <= 8192 {
 		var req struct{ Auth string }
 		if json.Unmarshal(data, &req) == nil {
 			id = Authenticate(req.Auth, users)
@@ -157,13 +157,14 @@ func MigrateTraffic(state object) (object, error) {
 		}
 		state = object{"hours": raw, "counters": json.RawMessage("{}")}
 	}
-	var old map[string]object
+	var old object
 	if json.Unmarshal(state["hours"], &old) != nil {
 		return nil, errs.Invalidf("invalid Hysteria traffic history")
 	}
 	history := map[string]object{}
-	for name, buckets := range old {
-		if buckets == nil {
+	for name, raw := range old {
+		var buckets object
+		if json.Unmarshal(raw, &buckets) != nil || buckets == nil {
 			continue
 		}
 		swapped := object{}
