@@ -506,64 +506,30 @@ class AdminHandler(http_base.CommonHandler):
         finally:
             outbound_health.PREVIEW_PROBE_LOCK.release()
 
+    def outbound_mutation(self, action, name="", body=None):
+        with storage.LOCK:
+            previous = storage.get_settings()
+            plan = helper.run("outbound-mutation", {
+                "action": action, "name": name, "body": body or {},
+                "settings": previous, "now": storage.utc_now(),
+            })
+            if plan.get("not_found"):
+                raise http_base.ApiError(HTTPStatus.NOT_FOUND, plan["not_found"])
+            settings = plan["settings"]
+            self.apply_outbounds(settings, previous)
+            return plan["entry"], routing.restart_pending(settings)
+
     def route_add_outbound(self):
         self.require_sing_box()
-        body, outbound, suggested = self.outbound_from_body()
-        name = body.get("name") or suggested
-        if not outbounds.valid_outbound_name(name.strip() if isinstance(name, str) else name):
-            raise ValueError("enter a name of up to 64 printable characters")
-        name = name.strip()
-        with storage.LOCK:
-            settings = storage.get_settings()
-            previous_settings = copy.deepcopy(settings)
-            previous = outbounds.outbound_entries(settings)
-            entry = helper.run("outbound-add", {"name": name, "entries": [
-                {"name": item["name"], "port": item["port"]} for item in previous
-            ]})
-            entry["outbound"] = outbound
-            if body.get("subscription") is not None:
-                entry["subscription"] = outbound_subscriptions.subscription_binding(body["subscription"])
-            settings["outbounds"] = previous + [entry]
-            self.apply_outbounds(settings, previous_settings)
-            pending = routing.restart_pending(settings)
+        body = self.read_json(max_bytes=outbounds.OUTBOUND_MAX_BYTES * 3)
+        entry, pending = self.outbound_mutation("add", body=body)
         return HTTPStatus.CREATED, {"outbound": public_outbound(entry), "restart_required": pending,
-                                    "health": outbound_health.check_outbound(name)}
+                                    "health": outbound_health.check_outbound(entry["name"])}
 
     def route_update_outbound(self, name):
         self.require_sing_box()
-        body, outbound, _ = self.outbound_from_body()
-        with storage.LOCK:
-            settings = storage.get_settings()
-            previous_settings = copy.deepcopy(settings)
-            previous = outbounds.outbound_entries(settings)
-            entry = next((e for e in previous if e["name"] == name), None)
-            if entry is None:
-                raise http_base.ApiError(HTTPStatus.NOT_FOUND, "outbound not found")
-            same_config = entry["outbound"] == outbound
-            entry = dict(entry, outbound=outbound)
-            selection = body.get("subscription")
-            if isinstance(selection, dict) and selection.get("stored") is True:
-                binding = entry.get("subscription")
-                if not binding:
-                    raise http_base.ApiError(HTTPStatus.NOT_FOUND, "saved subscription not found")
-                options = {key: selection[key] for key in ("selector", "server_name", "refresh") if key in selection}
-                updated = outbound_subscriptions.subscription_binding({**binding, **options})
-                if "selector" in options:
-                    if "server_name" not in options:
-                        updated.pop("server_name", None)
-                    entry["subscription"] = updated
-                elif same_config:
-                    entry["subscription"] = {**binding, "refresh": updated["refresh"]}
-                    if "server_name" in options:
-                        entry["subscription"]["server_name"] = updated["server_name"]
-                else:
-                    entry.pop("subscription")
-            elif selection is not None:
-                entry["subscription"] = outbound_subscriptions.subscription_binding(selection)
-            elif "subscription" in body or not same_config:
-                entry.pop("subscription", None)
-            settings["outbounds"] = [entry if e["name"] == name else e for e in previous]
-            self.apply_outbounds(settings, previous_settings)
+        body = self.read_json(max_bytes=outbounds.OUTBOUND_MAX_BYTES * 3)
+        entry, _ = self.outbound_mutation("update", name, body)
         return HTTPStatus.OK, {"outbound": public_outbound(entry), "restart_required": False,
                                "health": outbound_health.check_outbound(name)}
 
@@ -576,15 +542,7 @@ class AdminHandler(http_base.CommonHandler):
 
     def route_delete_outbound(self, name):
         self.require_sing_box()
-        with storage.LOCK:
-            settings = storage.get_settings()
-            previous_settings = copy.deepcopy(settings)
-            previous = outbounds.outbound_entries(settings)
-            if not any(e["name"] == name for e in previous):
-                raise http_base.ApiError(HTTPStatus.NOT_FOUND, "outbound not found")
-            settings["outbounds"] = [e for e in previous if e["name"] != name]
-            self.apply_outbounds(settings, previous_settings)
-            pending = routing.restart_pending(settings)
+        _, pending = self.outbound_mutation("delete", name)
         outbound_health.OUTBOUND_HEALTH.pop(name, None)
         return HTTPStatus.OK, {"deleted": name, "restart_required": pending}
 
