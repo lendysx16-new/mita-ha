@@ -3,6 +3,8 @@
 import argparse
 import os
 import signal
+import socket
+import subprocess
 import sys
 import tarfile
 import threading
@@ -11,20 +13,40 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from backend import (  # noqa: E402
-    admin_api, backups, geo, http_base, hysteria, log_forwarder, mita_server, outbound_health,
+    admin_api, backups, client_catalog, geo, helper, http_base, hysteria, log_forwarder, mita_server, outbound_health,
     outbound_subscriptions, outbounds, public_api, routing, storage,
 )
+
+
+def start_public_server(private_port):
+    # Bind in the parent and pass the listening socket to Go. The public
+    # address/port stay unchanged, and the private Python endpoint is loopback-only.
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
+        listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        listener.bind(("127.0.0.1", http_base.SUB_PORT))
+        listener.listen(64)
+        fd = listener.fileno()
+        env = {**os.environ,
+               "MITA_HTTP_LISTEN_FD": str(fd),
+               "MITA_HTTP_UPSTREAM": f"http://127.0.0.1:{private_port}",
+               "MITA_HTTP_DATA_DIR": str(storage.DATA_DIR),
+               "MITA_HTTP_USERS": str(storage.USERS_PATH),
+               "MITA_HTTP_WEB_DIR": str(http_base.WEB_DIR),
+               "MITA_HTTP_CATALOG": str(client_catalog.CLIENT_CATALOG_PATH)}
+        return subprocess.Popen([helper.helper_bin(), "serve-public"], pass_fds=(fd,), env=env)
 
 
 def serve():
     admin_host = "127.0.0.1"  # reach it through an SSH tunnel
     admin = http_base.Server((admin_host, http_base.ADMIN_PORT), admin_api.AdminHandler)
-    sub = http_base.Server(("127.0.0.1", http_base.SUB_PORT), public_api.SubscriptionHandler)
+    sub = http_base.Server(("127.0.0.1", 0), public_api.SubscriptionHandler)
     hy2_auth = http_base.Server(("127.0.0.1", hysteria.HY2_AUTH_PORT), public_api.HysteriaAuthHandler)
 
     stop_bridge = threading.Event()
     routing.load_applied_proxy_outbounds()
     hysteria.sync_hysteria2_config()
+    public = start_public_server(sub.server_port)
+    public_failed = threading.Event()
 
     def shutdown_handler(signum, frame):
         threading.Thread(target=admin.shutdown, daemon=True).start()
@@ -34,7 +56,15 @@ def serve():
     signal.signal(signal.SIGTERM, shutdown_handler)
     signal.signal(signal.SIGINT, shutdown_handler)
 
-    threading.Thread(target=sub.serve_forever, name="subscription-server", daemon=True).start()
+    def supervise_public():
+        code = public.wait()
+        if not stop_bridge.is_set():
+            print(f"[web] Go public HTTP server exited ({code})", flush=True)
+            public_failed.set()
+            admin.shutdown()
+
+    threading.Thread(target=sub.serve_forever, name="subscription-server-private", daemon=True).start()
+    threading.Thread(target=supervise_public, name="public-http-supervisor", daemon=True).start()
     threading.Thread(target=hy2_auth.serve_forever, name="hysteria2-auth", daemon=True).start()
     threading.Thread(target=hysteria.hysteria2_config_worker, args=(stop_bridge,), name="hysteria2-config", daemon=True).start()
     threading.Thread(target=hysteria.hysteria2_traffic_worker, args=(stop_bridge,), name="hysteria2-traffic", daemon=True).start()
@@ -51,11 +81,22 @@ def serve():
         admin.serve_forever()
     finally:
         stop_bridge.set()
+        if public.poll() is None:
+            public.terminate()
+            try:
+                public.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                public.kill()
+                public.wait()
+        sub.shutdown()
+        hy2_auth.shutdown()
         with storage.LOCK:
             routing.SING_BOX.stop()
         admin.server_close()
         sub.server_close()
         hy2_auth.server_close()
+    if public_failed.is_set():
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":
