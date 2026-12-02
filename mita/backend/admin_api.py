@@ -2,7 +2,6 @@
 import copy
 import os
 import re
-import secrets
 import subprocess
 import time
 import urllib.error
@@ -547,12 +546,10 @@ class AdminHandler(http_base.CommonHandler):
             settings = storage.get_settings()
             previous_settings = copy.deepcopy(settings)
             previous = outbounds.outbound_entries(settings)
-            if len(previous) >= outbounds.SING_BOX_MAX_OUTBOUNDS:
-                raise ValueError(f"at most {outbounds.SING_BOX_MAX_OUTBOUNDS} outbounds are supported")
-            if name in {entry["name"] for entry in previous} or name == routing.ROUTER_NAME:
-                raise ValueError(f"an outbound named {name!r} already exists")
-            entry = {"name": name, "outbound": outbound, "port": outbounds.allocate_outbound_port(previous),
-                     "password": secrets.token_urlsafe(24)}
+            entry = helper.run("outbound-add", {"name": name, "entries": [
+                {"name": item["name"], "port": item["port"]} for item in previous
+            ]})
+            entry["outbound"] = outbound
             if body.get("subscription") is not None:
                 entry["subscription"] = outbound_subscriptions.subscription_binding(body["subscription"])
             settings["outbounds"] = previous + [entry]
