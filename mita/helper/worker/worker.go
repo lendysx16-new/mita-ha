@@ -321,3 +321,32 @@ func Run(ctx context.Context, kind, root string, input io.Reader, output io.Writ
 		return errors.New("unknown background worker")
 	}
 }
+
+func Probe(ctx context.Context, raw json.RawMessage) (outbound.ProbeResult, error) {
+	return probe(ctx, raw)
+}
+
+func RunWithPublisher(ctx context.Context, kind, root string, callback func(context.Context, string, json.RawMessage) ([]string, error)) error {
+	publish := func(kind string, value any) (acknowledgement, error) {
+		raw, err := json.Marshal(value)
+		if err != nil {
+			return acknowledgement{}, err
+		}
+		down, err := callback(ctx, kind, raw)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "[web] %s update failed\n", kind)
+			return acknowledgement{OK: false}, nil
+		}
+		return acknowledgement{OK: true, Down: down}, nil
+	}
+	switch kind {
+	case "health":
+		return runHealth(ctx, root, publish)
+	case "geo":
+		return runGeo(ctx, root, publish)
+	case "subscriptions":
+		return runSubscriptions(ctx, root, publish)
+	default:
+		return errors.New("unknown background worker")
+	}
+}

@@ -29,6 +29,7 @@ type Server struct {
 	MitaCommand       func(context.Context, ...string) ([]byte, error)
 	FetchSubscription func(string, map[string]string) (string, error)
 	DBStatusDir       string
+	Routing           *RoutingController
 }
 
 func reply(w http.ResponseWriter, status int, value any) {
@@ -165,6 +166,15 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.page(w, "admin.html", 200, false)
 	case "asset":
 		s.page(w, filepath.Join("assets", match.Params["asset"]), 200, true)
+	case "get_state", "restart_mita", "add_outbound", "update_outbound", "delete_outbound", "test_outbound", "test_outbound_candidate":
+		if s.Routing != nil {
+			s.routingRoute(w, r, match)
+		} else if s.Backend != nil {
+			w.Header().Del("Cache-Control")
+			s.Backend.ServeHTTP(w, r)
+		} else {
+			fail(w, 503, "routing unavailable")
+		}
 	case "update_settings":
 		s.updateSettings(w, r)
 	case "get_traffic", "get_user_traffic", "get_device_traffic":
@@ -179,7 +189,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.notification(w, r, match.Name)
 	default:
 		w.Header().Del("Cache-Control")
-		s.Backend.ServeHTTP(w, r)
+		if s.Backend != nil {
+			s.Backend.ServeHTTP(w, r)
+		} else {
+			fail(w, 503, "operation unavailable")
+		}
 	}
 }
 
