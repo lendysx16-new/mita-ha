@@ -1,5 +1,4 @@
 import os
-import re
 import secrets
 import subprocess
 
@@ -7,30 +6,9 @@ from . import backups, geo, helper, outbounds, routing, storage
 
 
 def migrate_users():
-    users = storage.get_users()
-    changed = False
-    for user in users:
-        if "proxy_outbound" in user:
-            user.pop("proxy_outbound")
-            changed = True
-        if "legacy_enabled" not in user:
-            user["legacy_enabled"] = True
-            changed = True
-        if "device_limit" not in user:
-            user["device_limit"] = 0
-            changed = True
-        if "devices" not in user or not isinstance(user.get("devices"), list):
-            user["devices"] = []
-            changed = True
-        for device in user["devices"]:
-            if "first_seen" not in device:
-                device["first_seen"] = device.get("last_seen") or storage.utc_now()
-                changed = True
-            if "last_seen" not in device:
-                device["last_seen"] = device["first_seen"]
-                changed = True
-    if changed:
-        storage.write_json(storage.USERS_PATH, users)
+    result = helper.run("mieru-migrate-users", {"users": storage.get_users(), "now": storage.utc_now()})
+    if result["changed"]:
+        storage.write_json(storage.USERS_PATH, result["users"])
 
 
 def normalize_base_url(value):
@@ -59,13 +37,10 @@ def env_public_port():
 
 
 def mieru_listen_ports():
-    ports = {}
-    for value in os.environ.get("MITA_MIERU_LISTEN_PORTS", "2022").split(","):
-        value = value.strip()
-        if not re.fullmatch(r"[0-9]{1,5}", value) or not 1 <= int(value) <= 65535:
-            raise storage.StateError("MITA_MIERU_LISTEN_PORTS must be a comma-separated list of TCP ports")
-        ports[int(value)] = None
-    return ports.keys()
+    try:
+        return helper.run("mieru-ports", {"value": os.environ.get("MITA_MIERU_LISTEN_PORTS", "2022")})
+    except ValueError as exc:
+        raise storage.StateError(str(exc)) from exc
 
 
 def env_hysteria_port():
@@ -249,35 +224,10 @@ def migrate_legacy_sing_box(settings):
 
 
 def build_mita_config(users, settings):
-    dns_policy = "PREFER_IPv4" if settings.get("prefer_ipv4", True) else "USE_FIRST_IP"
-    mita_users = []
-    for user in users:
-        access = {
-            "allowPrivateIP": bool(user.get("allow_private_ip", False)),
-            "allowLoopbackIP": False,
-        }
-        if user.get("legacy_enabled", True):
-            mita_users.append({
-                "name": user["username"],
-                "password": user["password"],
-                **access,
-            })
-        for device in user.get("devices", []):
-            mita_users.append({
-                "name": device["mita_username"],
-                "password": device["password"],
-                **access,
-            })
-
-    config = {
-        "portBindings": [{"port": port, "protocol": "TCP"} for port in mieru_listen_ports()],
-        "users": mita_users,
-        "loggingLevel": settings.get("log_level", "INFO"),
-        "dns": {"dualStack": dns_policy},
-    }
-    if routing.routing_active(settings):
-        config["egress"] = routing.managed_egress(settings)
-    return config
+    return helper.run("mieru-build-config", {
+        "users": users, "settings": settings, "ports": list(mieru_listen_ports()),
+        "egress": routing.managed_egress(settings) if routing.routing_active(settings) else None,
+    })
 
 
 def rebuild_mita_config():
