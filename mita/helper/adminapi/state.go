@@ -109,6 +109,24 @@ func PublicSettings(settings object) (object, error) {
 }
 
 func init() {
+	Commands["admin-public-users"] = func(raw json.RawMessage) (any, error) {
+		var req struct {
+			Users    []object
+			Settings object
+		}
+		if err := json.Unmarshal(raw, &req); err != nil {
+			return nil, err
+		}
+		users := make([]object, 0, len(req.Users))
+		for _, user := range req.Users {
+			projected, err := PublicUser(user, req.Settings)
+			if err != nil {
+				return nil, err
+			}
+			users = append(users, projected)
+		}
+		return users, nil
+	}
 	Commands["admin-public-outbound"] = func(raw json.RawMessage) (any, error) {
 		var req struct{ Entry object }
 		if err := json.Unmarshal(raw, &req); err != nil {
