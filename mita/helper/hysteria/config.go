@@ -172,9 +172,9 @@ var Commands = map[string]func(json.RawMessage) (any, error){
 	"hy2-config": func(raw json.RawMessage) (any, error) {
 		var req struct {
 			Settings object
-			Users []User
-			Cert string
-			Key string
+			Users    []User
+			Cert     string
+			Key      string
 		}
 		if err := json.Unmarshal(raw, &req); err != nil {
 			return nil, err
@@ -183,7 +183,7 @@ var Commands = map[string]func(json.RawMessage) (any, error){
 	},
 	"hy2-authenticate": func(raw json.RawMessage) (any, error) {
 		var req struct {
-			Auth string
+			Auth  string
 			Users []User
 		}
 		if err := json.Unmarshal(raw, &req); err != nil {
