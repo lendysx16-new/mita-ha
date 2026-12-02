@@ -1,15 +1,12 @@
 import base64
 import json
 import os
-import re
-import secrets
 import time
 import urllib.error
-import urllib.parse
 import urllib.request
 from pathlib import Path
 
-from . import helper, routing, storage
+from . import helper, storage
 
 
 HY2_CONFIG_PATH = Path("/hysteria-config/hysteria2.yaml")
@@ -65,29 +62,10 @@ def hy2_credential(username, password):
 
 
 def hy2_authenticate(auth):
-    if not isinstance(auth, str) or len(auth) > 4096 or not re.fullmatch(r"[A-Za-z0-9_-]+", auth):
-        return None
-    try:
-        raw = base64.b64decode(auth + "=" * (-len(auth) % 4), altchars=b"-_", validate=True)
-        credentials = json.loads(raw)
-    except (ValueError, UnicodeDecodeError):
-        return None
-    if not (isinstance(credentials, list) and len(credentials) == 2
-            and all(isinstance(value, str) for value in credentials)):
-        return None
-    username, password = credentials
-    try:
-        username_bytes, password_bytes = username.encode("utf-8"), password.encode("utf-8")
-    except UnicodeError:
+    if not isinstance(auth, str):
         return None
     with storage.LOCK:
-        for user in storage.get_users():
-            if user.get("legacy_enabled", True) and secrets.compare_digest(username_bytes, user["username"].encode("utf-8")):
-                return username if secrets.compare_digest(password_bytes, user["password"].encode("utf-8")) else None
-            for device in user.get("devices", []):
-                if secrets.compare_digest(username_bytes, device.get("mita_username", "").encode("utf-8")):
-                    return username if secrets.compare_digest(password_bytes, device["password"].encode("utf-8")) else None
-    return None
+        return helper.run("hy2-authenticate", {"auth": auth, "users": storage.get_users()}) or None
 
 
 def hy2_accounts(users):
@@ -100,46 +78,12 @@ def hy2_accounts(users):
     return result
 
 
-HY2_LOOPBACK = ('cidr("127.0.0.0/8")', 'cidr("::1/128")',
-                'cidr("0.0.0.0/8")', 'cidr("::/128")',
-                'cidr("::ffff:127.0.0.0/104")')
-HY2_PRIVATE = ('cidr("10.0.0.0/8")', 'cidr("172.16.0.0/12")',
-               'cidr("192.168.0.0/16")', 'cidr("169.254.0.0/16")',
-               'cidr("100.64.0.0/10")', 'cidr("fc00::/7")', 'cidr("fe80::/10")')
-
-
 def hysteria2_config(settings, users):
-    port = int(settings.get("hysteria2_port", 443))
-    if not 1 <= port <= 65535:
-        raise ValueError("invalid Hysteria 2 UDP port")
-    accounts = hy2_accounts(users)
-    rules = [{"outbound": "reject", "match": " || ".join(HY2_LOOPBACK)}]
-    allowed_lan = sorted(name for name, (_, allowed) in accounts.items() if allowed)
-    private_match = "(" + " || ".join(HY2_PRIVATE) + ")"
-    if allowed_lan:
-        private_match += " && !(auth.id in " + json.dumps(allowed_lan) + ")"
-    rules.append({"outbound": "reject", "match": private_match})
-
-    if routing.routing_enabled(settings):
-        outbounds = [{"name": "router", "type": "socks5", "socks5": {
-            "addr": f"127.0.0.1:{routing.ROUTER_PORT}", "username": "mita",
-            "password": routing.router_password(settings),
-        }}]
-        rules.append({"outbound": "router"})
-    else:
-        outbounds = [{"name": "direct", "type": "direct"}]
-        rules.append({"outbound": "direct"})
-    return {
-        "listen": f":{port}",
-        "tls": {"cert": os.environ.get("MITA_HY2_TLS_CERT") or "/certs/fullchain.pem",
-                "key": os.environ.get("MITA_HY2_TLS_KEY") or "/certs/privkey.pem"},
-        "auth": {"type": "http", "http": {"url":
-            f"http://127.0.0.1:{HY2_AUTH_PORT}/auth/{settings['hysteria2_auth_secret']}"}},
-        "trafficStats": {"listen": f"127.0.0.1:{HY2_STATS_PORT}",
-                         "secret": settings["hysteria2_stats_secret"]},
-        "outbounds": outbounds,
-        "acl": {"rules": rules},
-    }
+    return helper.run("hy2-config", {
+        "settings": settings, "users": users,
+        "cert": os.environ.get("MITA_HY2_TLS_CERT") or "",
+        "key": os.environ.get("MITA_HY2_TLS_KEY") or "",
+    })
 
 
 HY2_LAST_ACCOUNTS = None
