@@ -282,7 +282,6 @@ def xray_subscription_entries(profiles):
 
 
 def parse_subscription_servers(text):
-    """Return concrete servers and membership of groups defined in the subscription."""
     text = text.strip()
     try:
         value = json.loads(text)
@@ -369,7 +368,6 @@ def parse_subscription_servers(text):
             continue
         name = name if isinstance(name, str) and name.strip() else outbound.get("server") or outbound["type"]
         servers.append({
-            # The selector keeps hashing the raw name, so bindings saved earlier still match.
             "name": outbounds.display_name(name, 160) or outbound.get("server") or outbound["type"],
             "selector": hashlib.sha256(json.dumps([name, outbound["type"]]).encode()).hexdigest(),
             "groups": [index for index, children in enumerate(group_servers) if name in children],
@@ -437,9 +435,8 @@ def subscription_refresh_due(binding, now):
     if not binding.get("refresh", True):
         return False
     if not binding.get("server_name") and not binding.get("error"):
-        return True  # Populate names for subscriptions stored before this field existed.
+        return True
     try:
-        # utc_now() writes "...Z"; fromisoformat only accepts "Z" from Python 3.11.
         checked = datetime.fromisoformat(str(binding["checked_at"]).replace("Z", "+00:00"))
         elapsed = now.timestamp() - checked.timestamp()
     except (ValueError, TypeError, KeyError, OverflowError):
@@ -488,7 +485,7 @@ def refresh_outbound_subscriptions(stop_event=None):
         for candidate in outbounds.outbound_entries(updated):
             result = results.get(candidate["name"])
             if result is None or result[0] != candidate:
-                continue  # The administrator changed or removed this outbound during the fetch.
+                continue
             _, server, error = result
             candidate["subscription"].update(error=error, checked_at=checked_at)
             if server is not None:
