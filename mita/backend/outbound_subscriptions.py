@@ -1,24 +1,17 @@
-"""Outbounds bound to a provider subscription (Clash, Xray and sing-box formats)."""
 import copy
 import hashlib
-import ipaddress
 import json
 import re
-import socket
-import ssl
 import time
-import urllib.error
 import urllib.parse
-import urllib.request
 from datetime import datetime, timezone
-from http.client import HTTPException, HTTPSConnection
 
 try:
     import yaml
 except ImportError:
     yaml = None
 
-from . import outbounds, routing, storage
+from . import helper, outbounds, routing, storage
 
 
 SUBSCRIPTION_MAX_BYTES = 2 * 1024 * 1024
@@ -26,61 +19,8 @@ SUBSCRIPTION_MAX_SERVERS = 512
 SUBSCRIPTION_MAX_GROUP_LINKS = 8192
 
 
-def public_subscription_address(host, port):
-    addresses = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
-    if not addresses:
-        raise ValueError("subscription host has no public address")
-    for address in addresses:
-        ip = ipaddress.ip_address(address[4][0])
-        ip = getattr(ip, "ipv4_mapped", None) or ip
-        if (not ip.is_global or ip.is_multicast or
-                (ip.version == 6 and (ip not in ipaddress.ip_network("2000::/3") or ip.sixtofour or ip.teredo))):
-            raise ValueError("subscription URL must resolve only to public addresses")
-    return addresses[0][4][0]
-
-
-class SubscriptionHTTPSConnection(HTTPSConnection):
-    def connect(self):
-        # Pin the checked address while retaining TLS validation for the URL's host.
-        address = public_subscription_address(self.host, self.port)
-        sock = socket.create_connection((address, self.port), self.timeout)
-        try:
-            self.sock = ssl.create_default_context().wrap_socket(sock, server_hostname=self.host)
-        except Exception:
-            sock.close()
-            raise
-
-
-SUBSCRIPTION_HEADER_LIMIT = 4096
-SUBSCRIPTION_RESERVED_HEADERS = {
-    "host", "connection", "proxy-connection", "keep-alive", "proxy-authenticate",
-    "proxy-authorization", "transfer-encoding", "te", "trailer", "upgrade",
-    "content-length", "accept-encoding", "expect",
-}
-
-
 def parse_subscription_headers(text):
-    if not isinstance(text, str) or len(text) > SUBSCRIPTION_HEADER_LIMIT:
-        raise ValueError("subscription headers must be text up to 4096 characters")
-    headers = {}
-    for number, line in enumerate(text.replace("\r\n", "\n").split("\n"), 1):
-        if not line.strip(" \t"):
-            continue
-        name, separator, value = line.partition(":")
-        if not separator or not re.fullmatch(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+", name):
-            raise ValueError(f"invalid subscription header name on line {number}")
-        name = name.lower()
-        if name in SUBSCRIPTION_RESERVED_HEADERS:
-            raise ValueError(f"subscription header on line {number} is managed by Mita")
-        if name in headers:
-            raise ValueError(f"duplicate subscription header on line {number}")
-        value = value.strip(" \t")
-        if any(ord(char) < 32 or 127 <= ord(char) < 160 or ord(char) > 255 for char in value):
-            raise ValueError(f"invalid subscription header value on line {number}")
-        headers[name] = value
-    if len(headers) > 32:
-        raise ValueError("provide at most 32 subscription headers")
-    return headers
+    return helper.run("subscription-parse-headers", {"text": text})
 
 
 def subscription_url_parts(url):
@@ -101,48 +41,8 @@ def subscription_url_parts(url):
 
 
 def fetch_outbound_subscription(url, headers=None):
-    request_headers = {"accept-encoding": "identity", "user-agent": "Mita-Outbound"}
-    custom_headers = headers or {}
-    previous_origin = None
-    deadline = time.monotonic() + 15
-    for _ in range(4):
-        parsed, host, port = subscription_url_parts(url)
-        origin = (host, port)
-        if previous_origin is not None and origin != previous_origin:
-            custom_headers = {}
-        previous_origin = origin
-        target = parsed.path or "/"
-        if parsed.query:
-            target += "?" + parsed.query
-        timeout = deadline - time.monotonic()
-        if timeout <= 0:
-            raise ValueError("subscription request timed out")
-        connection = SubscriptionHTTPSConnection(host, port, timeout=min(5, timeout))
-        try:
-            connection.request("GET", target, headers={**request_headers, **custom_headers})
-            response = connection.getresponse()
-            if response.status in (301, 302, 303, 307, 308):
-                location = response.getheader("Location")
-                if not location or len(location) > 4096:
-                    raise ValueError("invalid subscription redirect")
-                url = urllib.parse.urljoin(url, location)
-                continue
-            if response.status != 200:
-                raise ValueError(f"subscription endpoint returned HTTP {response.status}")
-            payload = bytearray()
-            while len(payload) <= SUBSCRIPTION_MAX_BYTES:
-                if time.monotonic() >= deadline:
-                    raise ValueError("subscription request timed out")
-                block = response.read1(min(65536, SUBSCRIPTION_MAX_BYTES + 1 - len(payload)))
-                if not block:
-                    return payload.decode("utf-8-sig")
-                payload.extend(block)
-        except (OSError, HTTPException, UnicodeError) as exc:
-            raise ValueError("could not read the HTTPS subscription") from exc
-        finally:
-            connection.close()
-        raise ValueError("subscription response exceeds 2 MiB")
-    raise ValueError("too many subscription redirects")
+    subscription_url_parts(url)
+    return helper.run("subscription-fetch", {"url": url, "headers": headers or {}})
 
 
 def clash_outbound(proxy):
@@ -565,7 +465,7 @@ def refresh_outbound_subscriptions(stop_event=None):
                 previews[source] = parse_subscription_servers(
                     fetch_outbound_subscription(source[0], parse_subscription_headers(source[1]))
                 )
-            except (ValueError, OSError, HTTPException):
+            except (ValueError, OSError):
                 previews[source] = None
         result = previews[source]
         if result is None:
