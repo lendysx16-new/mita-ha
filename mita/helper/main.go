@@ -62,6 +62,12 @@ func usage() {
 }
 
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "mieru-transaction" {
+		if err := mieru.ServeTransaction(os.Stdin, os.Stdout); err != nil {
+			os.Exit(1)
+		}
+		return
+	}
 	if len(os.Args) == 2 && os.Args[1] == "serve-mieru" {
 		ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 		defer cancel()
