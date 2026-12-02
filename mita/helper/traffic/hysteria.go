@@ -229,3 +229,11 @@ func init() {
 		return Checkpoint(req.State, req.Traffic, req.Generation, req.Now)
 	}
 }
+
+func HysteriaHistory(state object, account string, nowSeconds int64) [][]int64 {
+	rows := [][]int64{}
+	hourly(rawObject(rawObject(state["hours"])[account]), nowSeconds/3600, func(hour int64, counts [2]int64) {
+		rows = append(rows, []int64{hour * HourMS, HourMS, counts[0], counts[1]})
+	})
+	return rows
+}
