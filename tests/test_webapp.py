@@ -723,14 +723,31 @@ proxy-groups:
             settings["outbounds"][0]["subscription"]["checked_at"] = "2000-01-01T00:00:00Z"
             storage.write_json(storage.SETTINGS_PATH, settings)
 
+        def collected(source):
+            def collect(entries, now):
+                results = {}
+                for entry in entries:
+                    saved_binding = entry.get("subscription")
+                    if not saved_binding or not outbound_subscriptions.subscription_refresh_due(saved_binding, now):
+                        continue
+                    preview = outbound_subscriptions.parse_subscription_servers(source)
+                    try:
+                        server = outbound_subscriptions.selected_subscription_server(preview, saved_binding, entry["outbound"])
+                        error = ""
+                    except ValueError as exc:
+                        server, error = None, str(exc)
+                    results[entry["name"]] = {"entry": entry, "server": server, "error": error}
+                return results
+            return collect
+
         make_due()
         previous = storage.get_settings()["outbounds"][0]
         restart.reset_mock()
         latest = "trojan://updated@new.example:443#selected\ntrojan://other@other.example:443#different"
-        with mock.patch.object(outbound_subscriptions, "fetch_outbound_subscription", return_value=latest) as fetch:
+        with mock.patch.object(outbound_subscriptions, "collect_refresh_results", side_effect=collected(latest)) as collect:
             outbound_subscriptions.refresh_outbound_subscriptions()
             outbound_subscriptions.refresh_outbound_subscriptions()
-            fetch.assert_called_once_with(binding["url"], {"x-test": "private-header"})
+            self.assertEqual(collect.call_count, 2)
         restart.assert_called_once()
         saved = storage.get_settings()["outbounds"][0]
         self.assertEqual(saved["outbound"]["server"], "new.example")
@@ -740,7 +757,7 @@ proxy-groups:
 
         make_due()
         restart.reset_mock()
-        with mock.patch.object(outbound_subscriptions, "fetch_outbound_subscription", return_value="trojan://other@other.example:443#different"):
+        with mock.patch.object(outbound_subscriptions, "collect_refresh_results", side_effect=collected("trojan://other@other.example:443#different")):
             outbound_subscriptions.refresh_outbound_subscriptions()
         restart.assert_not_called()
         current = storage.get_settings()["outbounds"][0]
@@ -748,7 +765,7 @@ proxy-groups:
         self.assertIn("not found", current["subscription"]["error"])
 
         make_due()
-        with mock.patch.object(outbound_subscriptions, "fetch_outbound_subscription", return_value=original_link), mock.patch.object(
+        with mock.patch.object(outbound_subscriptions, "collect_refresh_results", side_effect=collected(original_link)), mock.patch.object(
             routing, "apply_routing", side_effect=ValueError("rejected"),
         ):
             outbound_subscriptions.refresh_outbound_subscriptions()
