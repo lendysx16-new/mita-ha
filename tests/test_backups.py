@@ -14,6 +14,11 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "mita"))
 from backend import backups, mita_server, postgres, storage  # noqa: E402
 
+from _helper_setup import ensure_helper
+
+
+setUpModule = ensure_helper
+
 
 class BackupTests(unittest.TestCase):
     def setUp(self):
