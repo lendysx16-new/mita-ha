@@ -1,5 +1,6 @@
 """Outbound health probes, outage confirmation and alerts."""
 import os
+import re
 import secrets
 import socket
 import ssl
@@ -216,6 +217,24 @@ def outbound_alert_label(name):
     return f"{label} ({endpoint})" if endpoint else label
 
 
+def telegram_markdown_escape(value):
+    """Escape untrusted outbound names and errors for Telegram MarkdownV2."""
+    return re.sub(r"([_*\[\]()~`>#+\-=|{}.!\\])", lambda match: "\\" + match.group(1), str(value))
+
+
+def telegram_outbound_alert(name, down, reason=""):
+    title = "🔴 *Outbound недоступен*" if down else "🟢 *Outbound восстановлен*"
+    lines = [title, "*Сервер:* " + telegram_markdown_escape(outbound_alert_label(name))]
+    if down and reason:
+        checks = re.fullmatch(r"primary:\s*(.*?);\s*fallback:\s*(.*)", reason, re.S)
+        if checks:
+            lines.append("*Google — основная проверка:* " + telegram_markdown_escape(checks.group(1)))
+            lines.append("*Cloudflare — резервная проверка:* " + telegram_markdown_escape(checks.group(2)))
+        else:
+            lines.append("*Причина:* " + telegram_markdown_escape(reason))
+    return "\n".join(lines)
+
+
 class OutboundAlertChannel:
     def __init__(self, send):
         self.send = send
@@ -252,12 +271,14 @@ class OutboundAlertChannel:
             if down and reason:
                 message += f" Reason: {reason.rstrip('.')}."
             if "chat_ids" in self.settings and self.settings["chat_ids"]:
+                message = telegram_outbound_alert(name, down, reason)
                 # Keep individual delivery progress so one blocked chat does not cause
                 # successful recipients to get duplicate alerts on the next check.
                 failed = []
                 for chat_id in remaining if remaining is not None else self.settings["chat_ids"]:
                     try:
-                        self.send({**self.settings, "chat_ids": [chat_id]}, message)
+                        self.send({**self.settings, "chat_ids": [chat_id],
+                                   "_parse_mode": "MarkdownV2"}, message)
                     except (OSError, ValueError):
                         failed.append(chat_id)
                 if failed:

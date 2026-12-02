@@ -99,9 +99,11 @@ def send_telegram_message(settings, message):
         conn = OutboundHTTPSConnection("api.telegram.org", entry, timeout=10) if via \
             else HTTPSConnection("api.telegram.org", timeout=5)
         try:
+            payload = {"chat_id": chat_id, "text": message}
+            if settings.get("_parse_mode") == "MarkdownV2":
+                payload["parse_mode"] = "MarkdownV2"
             conn.request("POST", f"/bot{settings['bot_token']}/sendMessage",
-                         json.dumps({"chat_id": chat_id, "text": message}),
-                         {"Content-Type": "application/json"})
+                         json.dumps(payload), {"Content-Type": "application/json"})
             response = conn.getresponse()
             payload = json.loads(response.read(65536)) if response.status == 200 else None
             if response.status != 200 or not isinstance(payload, dict) or payload.get("ok") is not True:
