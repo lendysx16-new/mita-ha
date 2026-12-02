@@ -267,12 +267,12 @@ func command(fn func(request) any) func(json.RawMessage) (any, error) {
 }
 
 var Commands = map[string]func(json.RawMessage) (any, error){
-	"traffic-parse-bytes": command(func(req request) any { return ParseBytes(req.Value) }),
+	"traffic-parse-bytes":  command(func(req request) any { return ParseBytes(req.Value) }),
 	"traffic-format-bytes": command(func(req request) any { return FormatBytes(req.Bytes) }),
-	"traffic-latest": command(func(req request) any { return Latest(req.Values) }),
-	"traffic-parse-users": command(func(req request) any { return ParseUsers(req.Output) }),
-	"traffic-summarize": command(func(req request) any { return Summarize(req.Rows) }),
-	"traffic-merge": command(func(req request) any { return Merge(req.Mieru, req.Hy2) }),
+	"traffic-latest":       command(func(req request) any { return Latest(req.Values) }),
+	"traffic-parse-users":  command(func(req request) any { return ParseUsers(req.Output) }),
+	"traffic-summarize":    command(func(req request) any { return Summarize(req.Rows) }),
+	"traffic-merge":        command(func(req request) any { return Merge(req.Mieru, req.Hy2) }),
 	"traffic-view": func(raw json.RawMessage) (any, error) {
 		var req struct {
 			Users []User
