@@ -1,4 +1,3 @@
-import hashlib
 import json
 import re
 import time
@@ -67,136 +66,17 @@ def xray_outbounds(proxy):
     return iter(helper.run("subscription-xray-outbounds", {"proxy": proxy}))
 
 
-def xray_subscription_entries(profiles):
-    entries = []
-    for profile in profiles:
-        if not isinstance(profile, dict) or not isinstance(profile.get("outbounds"), list):
-            entries.append(profile)
-            continue
-        name = profile.get("remarks") or profile.get("remark")
-        proxies = [
-            proxy for proxy in profile["outbounds"]
-            if not isinstance(proxy, dict) or proxy.get("protocol") not in ("freedom", "blackhole", "dns")
-        ]
-        for proxy in proxies:
-            try:
-                tag = proxy.get("tag")
-                label = name or tag
-                if name and tag and len(proxies) > 1:
-                    label = f"{name} · {tag}"
-                start = len(entries)
-                for outbound in xray_outbounds(proxy):
-                    entries.append({**outbound, "tag": label})
-                    if len(entries) > SUBSCRIPTION_MAX_SERVERS:
-                        break
-                if len(entries) == start:
-                    entries.append(None)
-                elif len(entries) - start > 1:
-                    for number, outbound in enumerate(entries[start:], 1):
-                        outbound["tag"] = f"{label or outbound['server']} · {number}"
-            except (ValueError, TypeError, AttributeError, LookupError):
-                entries.append(None)
-            if len(entries) > SUBSCRIPTION_MAX_SERVERS:
-                raise ValueError("subscription exceeds the limit of 512 servers or groups")
-    return entries
-
-
 def parse_subscription_servers(text):
     text = text.strip()
-    try:
-        value = json.loads(text)
-    except (ValueError, RecursionError):
-        value = None
-    if value is None and re.search(r"(?m)^proxies\s*:", text):
-        value = read_clash_subscription(text)
-    clash = isinstance(value, dict) and "proxies" in value
-    profiles = value if isinstance(value, list) else [value]
-    xray = not clash and any(
-        isinstance(profile, dict) and isinstance(profile.get("outbounds"), list) and any(
-            isinstance(proxy, dict) and "protocol" in proxy for proxy in profile["outbounds"]
-        ) for profile in profiles
-    )
-    if xray:
-        if len(profiles) > SUBSCRIPTION_MAX_SERVERS:
-            raise ValueError("subscription exceeds the limit of 512 profiles")
-        entries, groups = xray_subscription_entries(profiles), []
-    elif isinstance(value, dict):
-        entries = value.get("proxies") if clash else value.get("outbounds", [])
-        groups = value.get("proxy-groups", []) if clash else [
-            item for item in (entries if isinstance(entries, list) else []) if isinstance(item, dict)
-            and item.get("type") in ("selector", "urltest", "fallback")
-        ]
-        if not clash and isinstance(entries, list) and isinstance(value.get("endpoints"), list):
-            entries = entries + value["endpoints"]
-    elif isinstance(value, list):
-        entries, groups = value, []
-    else:
-        if "://" not in text:
-            try:
-                text = outbounds._b64decode(text)
-            except ValueError as exc:
-                raise ValueError("unsupported subscription format") from exc
-        entries, groups = text.splitlines(), []
-    if not isinstance(entries, list) or not isinstance(groups, list):
-        raise ValueError("subscription must contain a server list")
-    if len(entries) > SUBSCRIPTION_MAX_SERVERS or len(groups) > SUBSCRIPTION_MAX_SERVERS:
-        raise ValueError("subscription exceeds the limit of 512 servers or groups")
-
-    members = {}
-    for group in groups:
-        if not isinstance(group, dict):
-            continue
-        label = group.get("name" if clash else "tag")
-        children = group.get("proxies" if clash else "outbounds")
-        if isinstance(label, str) and label and isinstance(children, list):
-            members[label] = {child for child in children[:SUBSCRIPTION_MAX_SERVERS] if isinstance(child, str)}
-
-    if sum(map(len, members.values())) > SUBSCRIPTION_MAX_GROUP_LINKS:
-        raise ValueError("subscription contains too many group links")
-
-    def expand_group(name):
-        expanded, pending = set(), [name]
-        while pending:
-            child = pending.pop()
-            if child not in expanded:
-                expanded.add(child)
-                pending.extend(members.get(child, ()))
-        return expanded
-
-    group_names = list(members)
-    group_servers = [expand_group(name) for name in group_names]
-    servers, skipped = [], 0
-    for entry in entries:
-        if isinstance(entry, dict) and entry.get("type") in ("selector", "urltest", "fallback", "direct", "block", "dns"):
-            continue
-        if isinstance(entry, str) and (not entry.strip() or entry.lstrip().startswith("#")):
-            continue
+    decoded = None
+    if re.search(r"(?m)^proxies\s*:", text):
         try:
-            if clash:
-                if not isinstance(entry, dict):
-                    raise ValueError()
-                name = entry.get("name")
-                outbound = clash_outbound(entry)
-                outbounds.validate_sing_box_outbound(outbound)
-            else:
-                outbound, name = outbounds.parse_outbound_config(entry)
-                if isinstance(entry, dict):
-                    name = entry.get("tag")
-            validate_subscription_outbound(outbound)
-        except (ValueError, TypeError, AttributeError, OverflowError, RecursionError):
-            skipped += 1
-            continue
-        name = name if isinstance(name, str) and name.strip() else outbound.get("server") or outbound["type"]
-        servers.append({
-            "name": outbounds.display_name(name, 160) or outbound.get("server") or outbound["type"],
-            "selector": hashlib.sha256(json.dumps([name, outbound["type"]]).encode()).hexdigest(),
-            "groups": [index for index, children in enumerate(group_servers) if name in children],
-            "config": outbound,
-        })
-    if not servers:
-        raise ValueError("subscription contains no supported concrete servers")
-    return {"servers": servers, "groups": [outbounds.display_name(name, 160) or name[:160] for name in group_names],
-            "skipped": skipped}
+            value = json.loads(text)
+        except (ValueError, RecursionError):
+            value = None
+        if value is None:
+            decoded = read_clash_subscription(text)
+    return helper.run("subscription-parse", {"text": text, "decoded": decoded})
 
 
 SUBSCRIPTION_REFRESH_INTERVAL = 24 * 60 * 60
