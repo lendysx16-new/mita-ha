@@ -122,7 +122,6 @@ func Page(template string, user ProfileUser, cfg ProfileSettings, agent string, 
 		"platform": Platform(agent), "hwid_required": user.LegacyEnabled != nil && !*user.LegacyEnabled,
 		"clients": clients, "contact_email": email,
 	}
-	// Reuse Python-compatible formatting; escape closing tags before embedding.
 	value, err := py.ParseValue([]byte(jsonText(bootstrap)))
 	if err != nil {
 		return "", err

@@ -49,8 +49,6 @@ func randomBytes(n int) ([]byte, error) {
 	return data, err
 }
 
-// PlanHWID is pure with respect to persisted state. The caller must hold the
-// transaction lock until the plan is applied and Mieru accepts the new config.
 func PlanHWID(req HWIDRequest, now time.Time) (HWIDPlan, error) {
 	plan := HWIDPlan{Kind: "not-found", UserIndex: -1, DeviceIndex: -1}
 	for i, user := range req.Users {

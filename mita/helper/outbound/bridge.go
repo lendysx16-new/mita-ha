@@ -111,7 +111,6 @@ func (b *Bridge) Start(config json.RawMessage) error {
 	}
 	cmd := exec.Command(b.binary, "run", "-c", path)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL}
-	// The Go worker owns the child. No command output or credentials enter RPC stdout.
 	if err := cmd.Start(); err != nil {
 		b.Stop()
 		return err
@@ -140,8 +139,6 @@ func (b *Bridge) Start(config json.RawMessage) error {
 	return errors.New("awgm-box could not start its local SOCKS5 listeners")
 }
 
-// Replace validates before disruption, restores the old config on failure,
-// and leaves persistence to the transaction owner through an acknowledged callback.
 func (b *Bridge) Replace(updated, previous json.RawMessage, persist func() error) error {
 	if configured(updated) {
 		if err := b.Check(updated); err != nil {
@@ -183,8 +180,6 @@ type response struct {
 	Error   string `json:"error,omitempty"`
 }
 
-// ServeBridge is a private pipe protocol. EOF terminates the child process.
-// A replace request can emit a persist phase, followed by its final result.
 func ServeBridge(binary string, input io.Reader, output io.Writer) error {
 	bridge := &Bridge{binary: binary}
 	defer bridge.Stop()

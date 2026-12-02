@@ -22,8 +22,6 @@ import (
 	"mita/helper/store"
 )
 
-// Server serves public assets and cached downloads natively. During migration,
-// dynamic subscription responses still use the private Python transaction API.
 type Server struct {
 	DataDir  string
 	Users    string
@@ -93,8 +91,6 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	})
 	switch route.Kind {
 	case "html", "yaml":
-		// The Python endpoint still owns subscription rendering and transactional
-		// HWID persistence/reload. Never forward a public request to admin/auth.
 		w.Header().Del("Cache-Control")
 		s.Dynamic.ServeHTTP(w, r)
 	case "not-found-html":
@@ -145,8 +141,6 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// ServeInherited takes ownership of the already-bound public listener. The
-// Python parent retains lifecycle supervision; no additional public port opens.
 func ServeInherited() error {
 	fd, err := strconv.Atoi(os.Getenv("MITA_HTTP_LISTEN_FD"))
 	if err != nil || fd < 3 {
@@ -168,12 +162,11 @@ func ServeInherited() error {
 		return errors.New("invalid private subscription endpoint")
 	}
 	proxy := httputil.NewSingleHostReverseProxy(upstream)
-	proxy.ErrorLog = log.New(io.Discard, "", 0) // errors may contain credential paths
+	proxy.ErrorLog = log.New(io.Discard, "", 0)
 	proxy.ErrorHandler = func(w http.ResponseWriter, _ *http.Request, _ error) {
 		w.Header().Set("Cache-Control", "no-store")
 		respondJSON(w, http.StatusServiceUnavailable, "subscription service unavailable")
 	}
-	// The Python response already contains no-store; avoid duplicate values.
 	proxy.ModifyResponse = func(response *http.Response) error {
 		response.Header.Set("Cache-Control", "no-store")
 		return nil

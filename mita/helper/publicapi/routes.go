@@ -1,4 +1,3 @@
-// Package publicapi contains public subscription request classification.
 package publicapi
 
 import (

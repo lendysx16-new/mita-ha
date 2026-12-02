@@ -1,4 +1,3 @@
-// Package outbound handles awgm-box configuration validation and outbound mutations.
 package outbound
 
 import (
@@ -170,7 +169,6 @@ var Commands = map[string]func(json.RawMessage) (any, error){
 	},
 }
 
-// Keep error output free of arbitrary configuration dumps.
 func lastLine(value []byte) string {
 	lines := strings.Split(strings.TrimSpace(string(value)), "\n")
 	line := []rune(lines[len(lines)-1])
