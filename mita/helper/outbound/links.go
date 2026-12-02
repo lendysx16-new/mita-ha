@@ -3,7 +3,6 @@ package outbound
 import (
 	"encoding/base64"
 	"encoding/json"
-	"net/url"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -304,14 +303,14 @@ func attachTransport(out configObject, query map[string]string, defaultTLS bool)
 	return nil
 }
 
-func endpoint(u *url.URL) (string, int, error) {
-	host := strings.ToLower(u.Hostname())
-	if host == "" || u.Port() == "" || u.Port() == "0" {
-		return "", 0, errs.Invalidf("the link needs a server and a port")
-	}
-	port, err := strconv.Atoi(u.Port())
-	if err != nil || port < 1 || port > 65535 {
+func endpoint(u py.URL) (string, int, error) {
+	port, ok, err := u.Port()
+	if err != nil {
 		return "", 0, errs.Invalidf("the link has an invalid port")
+	}
+	host := u.Hostname()
+	if host == "" || !ok || port == 0 {
+		return "", 0, errs.Invalidf("the link needs a server and a port")
 	}
 	return host, port, nil
 }
@@ -345,21 +344,12 @@ func ParseShareLink(link string) (configObject, string, error) {
 			rest = decoded + rest[len(authority):]
 		}
 	}
-	u, err := url.Parse(scheme + "://" + rest)
+	u, err := py.SplitURL(scheme + "://" + rest)
 	if err != nil {
 		return nil, "", errs.Invalidf("the link has an invalid port")
 	}
-	query := map[string]string{}
-	for key, values := range u.Query() {
-		if len(values) > 0 {
-			query[key] = values[len(values)-1]
-		}
-	}
-	name, user, secret := u.Fragment, "", ""
-	if u.User != nil {
-		user = u.User.Username()
-		secret, _ = u.User.Password()
-	}
+	query := py.ParseQS(u.Query)
+	name, user, secret := py.Unquote(u.Fragment), py.Unquote(u.Username()), py.Unquote(u.Password())
 	host, port, err := endpoint(u)
 	if err != nil {
 		return nil, "", err

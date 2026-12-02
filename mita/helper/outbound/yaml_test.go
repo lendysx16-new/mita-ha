@@ -13,7 +13,6 @@ func TestNativeYAML(t *testing.T) {
 	}
 	for _, source := range []string{
 		"proxies: &a [*a]",
-		"proxies: [{name: A, name: B}]",
 		"proxies: [!unsafe x]",
 		"proxies: []\n---\nproxies: []",
 		"proxies: " + strings.Repeat("[", 70) + "0" + strings.Repeat("]", 70),
@@ -21,5 +20,12 @@ func TestNativeYAML(t *testing.T) {
 		if _, err := DecodeYAML(source); err == nil {
 			t.Fatal("invalid or unbounded YAML accepted")
 		}
+	}
+	decoded, err := DecodeYAML("updated: 2024-01-01\n1: one\nproxies: [{name: A, name: B, password: x, password: y}]\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(decoded) != "{\"1\":\"one\",\"proxies\":[{\"name\":\"B\",\"password\":\"y\"}],\"updated\":\"2024-01-01\"}\n" {
+		t.Fatalf("PyYAML-compatible decoding changed: %s", decoded)
 	}
 }

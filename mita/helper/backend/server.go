@@ -119,7 +119,7 @@ func Serve(ctx context.Context, root string) error {
 		return errors.New("invalid backend settings")
 	}
 	if err := router.Start(settings); err != nil {
-		fmt.Fprintln(os.Stderr, "[web] awgm-box unavailable at startup; retrying")
+		fmt.Fprintf(os.Stderr, "[web] awgm-box unavailable at startup: %v\n", err)
 	}
 	defer router.Stop()
 	ips := []string{"127.0.0.1", "::1"}

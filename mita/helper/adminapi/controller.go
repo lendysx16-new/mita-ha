@@ -345,7 +345,7 @@ func (c *RoutingController) applySubscriptions(ctx context.Context, raw json.Raw
 	if err != nil {
 		return err
 	}
-	plan := outbound.PlanRefresh(previous, results, time.Now().UTC().Format(time.RFC3339Nano))
+	plan := outbound.PlanRefresh(previous, results, time.Now().UTC().Format("2006-01-02T15:04:05.000000Z"))
 	if plan.Changed {
 		if err := c.Apply(plan.Settings, previous); err == nil {
 			return nil

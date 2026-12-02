@@ -189,7 +189,7 @@ func (s *Server) routingRoute(w http.ResponseWriter, r *http.Request, match Matc
 		return
 	}
 	action := map[string]string{"add_outbound": "add", "update_outbound": "update", "delete_outbound": "delete"}[match.Name]
-	plan, err := outbound.PlanMutation(outbound.MutationRequest{Action: action, Name: name, Body: body, Settings: cfg, Now: time.Now().UTC().Format(time.RFC3339Nano)})
+	plan, err := outbound.PlanMutation(outbound.MutationRequest{Action: action, Name: name, Body: body, Settings: cfg, Now: time.Now().UTC().Format("2006-01-02T15:04:05.000000Z")})
 	if err != nil {
 		nativeError(w, err, 503)
 		return
@@ -207,7 +207,7 @@ func (s *Server) routingRoute(w http.ResponseWriter, r *http.Request, match Matc
 		}
 	}
 	if err := c.Apply(plan.Settings, cfg); err != nil {
-		fail(w, 400, "could not apply outbound configuration")
+		nativeError(w, err, 503)
 		return
 	}
 	pending := restartRequired(s.DataDir, plan.Settings)

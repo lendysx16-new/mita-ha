@@ -211,11 +211,11 @@ func (s *Server) updateRoutingSettings(w http.ResponseWriter, r *http.Request, b
 		if err != nil {
 			if plan.RoutingChanged {
 				if rollback := s.Routing.Apply(previous, updated); rollback != nil {
-					fail(w, 503, "Mieru reload and routing rollback failed")
+					fail(w, 503, "Mieru reload and routing rollback failed: "+err.Error())
 					return
 				}
 			}
-			fail(w, 503, "Mieru settings reload failed")
+			fail(w, 503, "Mieru settings reload failed: "+err.Error())
 			return
 		}
 	} else if !plan.RoutingChanged {

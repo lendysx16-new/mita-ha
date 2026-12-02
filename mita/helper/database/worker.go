@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -72,7 +73,7 @@ func (w Worker) publish(name string, value any) {
 }
 
 func utcNow() *string {
-	stamp := time.Now().UTC().Format(time.RFC3339Nano)
+	stamp := time.Now().UTC().Format("2006-01-02T15:04:05.000000Z")
 	return &stamp
 }
 
@@ -122,15 +123,15 @@ func (w Worker) snapshot(ctx context.Context) ([]byte, backup.Snapshot, error) {
 }
 
 func (w Worker) save(ctx context.Context, cfg Config, reason string) (int, error) {
-	payload, snapshot, err := w.snapshot(ctx)
-	if err != nil {
-		return 0, err
-	}
 	conn, err := Connect(ctx, cfg.DSN, cfg.Outbound != "")
 	if err != nil {
 		return 0, err
 	}
 	defer closeConn(conn)
+	payload, snapshot, err := w.snapshot(ctx)
+	if err != nil {
+		return 0, err
+	}
 	tx, err := conn.Begin(ctx)
 	if err != nil {
 		return 0, err
@@ -207,7 +208,7 @@ func (w Worker) backups(ctx context.Context) {
 		} else {
 			status.Connected, status.LastError = false, safeDBError(err)
 			delay := 5 * time.Minute
-			if cfg.Outbound != "" {
+			if cfg.Outbound != "" && errors.Is(err, syscall.ECONNREFUSED) {
 				delay = 5 * time.Second
 			}
 			next = time.Now().Add(delay)
@@ -274,7 +275,10 @@ func (w Worker) logForwarder(ctx context.Context) {
 		if err == nil {
 			var batch Batch
 			batch, err = ReadBatch(filepath.Join(w.Root, "mita.log"), offset)
-			if err == nil && len(batch.Rows) > 0 {
+			if err == nil && len(batch.Rows) == 0 && batch.Offset != offset {
+				offset = batch.Offset
+				err = w.commitOffset(offset)
+			} else if err == nil && len(batch.Rows) > 0 {
 				_, err = conn.CopyFrom(job, pgx.Identifier{"mita_logs"}, []string{"level", "message"}, pgx.CopyFromRows(batch.Rows))
 				if err == nil {
 					offset, count = batch.Offset, len(batch.Rows)

@@ -71,11 +71,12 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
 	lease, err := store.LockDirectory(ctx, s.Root, false)
-	if err != nil {
+	if err == nil {
+		defer lease.Close()
+	} else if !errors.Is(err, context.DeadlineExceeded) {
 		w.WriteHeader(http.StatusServiceUnavailable)
 		return
 	}
-	defer lease.Close()
 	settings, users, err := s.state()
 	if err != nil {
 		w.WriteHeader(http.StatusServiceUnavailable)

@@ -62,7 +62,7 @@ func Authenticate(auth string, users []User) string {
 	}
 	username, uok := py.String(credentials[0])
 	password, pok := py.String(credentials[1])
-	if !uok || !pok || username == "" || strings.ContainsRune(username, utf8.RuneError) || strings.ContainsRune(password, utf8.RuneError) {
+	if !uok || !pok || username == "" || loneSurrogate(credentials[0]) || loneSurrogate(credentials[1]) {
 		return ""
 	}
 	for _, user := range users {
@@ -82,6 +82,55 @@ func Authenticate(auth string, users []User) string {
 		}
 	}
 	return ""
+}
+
+func loneSurrogate(raw json.RawMessage) bool {
+	pendingHigh := false
+	for i := 0; i < len(raw); i++ {
+		if raw[i] != '\\' {
+			if pendingHigh {
+				return true
+			}
+			continue
+		}
+		i++
+		if i >= len(raw) || raw[i] != 'u' || i+4 >= len(raw) {
+			if pendingHigh {
+				return true
+			}
+			continue
+		}
+		var code uint64
+		for _, c := range raw[i+1 : i+5] {
+			code <<= 4
+			switch {
+			case c >= '0' && c <= '9':
+				code |= uint64(c - '0')
+			case c >= 'a' && c <= 'f':
+				code |= uint64(c-'a') + 10
+			case c >= 'A' && c <= 'F':
+				code |= uint64(c-'A') + 10
+			}
+		}
+		i += 4
+		switch {
+		case code >= 0xD800 && code <= 0xDBFF:
+			if pendingHigh {
+				return true
+			}
+			pendingHigh = true
+		case code >= 0xDC00 && code <= 0xDFFF:
+			if !pendingHigh {
+				return true
+			}
+			pendingHigh = false
+		default:
+			if pendingHigh {
+				return true
+			}
+		}
+	}
+	return pendingHigh
 }
 
 func equal(a, b string) bool {

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"math"
 	"regexp"
 	"strings"
 
@@ -28,57 +29,9 @@ func DecodeYAML(source string) (json.RawMessage, error) {
 	if err := decoder.Decode(&extra); !errors.Is(err, io.EOF) {
 		return nil, errs.Invalidf("Clash subscription YAML is invalid")
 	}
-	type item struct {
-		node  *yaml.Node
-		depth int
-	}
-	pending := []item{{&root, 0}}
-	count := 0
-	for len(pending) > 0 {
-		entry := pending[len(pending)-1]
-		pending = pending[:len(pending)-1]
-		count++
-		if entry.depth > 64 || count > 100000 {
-			return nil, errs.Invalidf("Clash subscription YAML is too complex")
-		}
-		node := entry.node
-		if node.Kind == yaml.AliasNode || node.Anchor != "" || node.Tag == "!!merge" {
-			return nil, errs.Invalidf("Clash subscription cannot use YAML aliases")
-		}
-		switch node.Kind {
-		case yaml.DocumentNode:
-		case yaml.MappingNode:
-			if node.Tag != "!!map" {
-				return nil, errs.Invalidf("Clash subscription YAML is invalid")
-			}
-			keys := map[string]bool{}
-			for i := 0; i < len(node.Content); i += 2 {
-				key := node.Content[i]
-				if key.Kind != yaml.ScalarNode || key.Tag != "!!str" || keys[key.Value] {
-					return nil, errs.Invalidf("Clash subscription YAML is invalid")
-				}
-				keys[key.Value] = true
-			}
-		case yaml.SequenceNode:
-			if node.Tag != "!!seq" {
-				return nil, errs.Invalidf("Clash subscription YAML is invalid")
-			}
-		case yaml.ScalarNode:
-			switch node.Tag {
-			case "!!str", "!!int", "!!float", "!!bool", "!!null":
-			default:
-				return nil, errs.Invalidf("Clash subscription YAML is invalid")
-			}
-		default:
-			return nil, errs.Invalidf("Clash subscription YAML is invalid")
-		}
-		for _, child := range node.Content {
-			pending = append(pending, item{child, entry.depth + 1})
-		}
-	}
-	var value any
-	if err := root.Decode(&value); err != nil {
-		return nil, errs.Invalidf("Clash subscription YAML is invalid")
+	value, err := yamlValue(&root, 0)
+	if err != nil {
+		return nil, err
 	}
 	var out bytes.Buffer
 	encoder := json.NewEncoder(&out)
@@ -87,6 +40,69 @@ func DecodeYAML(source string) (json.RawMessage, error) {
 		return nil, errs.Invalidf("Clash subscription YAML is invalid")
 	}
 	return json.RawMessage(out.Bytes()), nil
+}
+
+func yamlValue(node *yaml.Node, depth int) (any, error) {
+	if depth > 64 {
+		return nil, errs.Invalidf("Clash subscription YAML is too complex")
+	}
+	if node.Kind == yaml.AliasNode || node.Anchor != "" || node.Tag == "!!merge" {
+		return nil, errs.Invalidf("Clash subscription cannot use YAML aliases")
+	}
+	if node.Kind != yaml.DocumentNode && !strings.HasPrefix(node.ShortTag(), "!!") {
+		return nil, errs.Invalidf("Clash subscription YAML is invalid")
+	}
+	switch node.Kind {
+	case yaml.DocumentNode:
+		if len(node.Content) == 0 {
+			return nil, nil
+		}
+		return yamlValue(node.Content[0], depth+1)
+	case yaml.MappingNode:
+		result := map[string]any{}
+		for i := 0; i+1 < len(node.Content); i += 2 {
+			key := node.Content[i]
+			if key.Kind == yaml.AliasNode || key.Anchor != "" || key.Tag == "!!merge" {
+				return nil, errs.Invalidf("Clash subscription cannot use YAML aliases")
+			}
+			if key.Kind != yaml.ScalarNode {
+				return nil, errs.Invalidf("Clash subscription YAML is invalid")
+			}
+			item, err := yamlValue(node.Content[i+1], depth+1)
+			if err != nil {
+				return nil, err
+			}
+			result[key.Value] = item
+		}
+		return result, nil
+	case yaml.SequenceNode:
+		result := make([]any, 0, len(node.Content))
+		for _, child := range node.Content {
+			item, err := yamlValue(child, depth+1)
+			if err != nil {
+				return nil, err
+			}
+			result = append(result, item)
+		}
+		return result, nil
+	case yaml.ScalarNode:
+		switch node.ShortTag() {
+		case "!!str", "!!int", "!!bool", "!!null":
+			var value any
+			if err := node.Decode(&value); err != nil {
+				return nil, errs.Invalidf("Clash subscription YAML is invalid")
+			}
+			return value, nil
+		case "!!float":
+			var value float64
+			if err := node.Decode(&value); err != nil || math.IsNaN(value) || math.IsInf(value, 0) {
+				return node.Value, nil
+			}
+			return value, nil
+		}
+		return node.Value, nil
+	}
+	return nil, errs.Invalidf("Clash subscription YAML is invalid")
 }
 
 func ParseDocument(source string) (Preview, error) {

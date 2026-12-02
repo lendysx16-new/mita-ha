@@ -78,3 +78,22 @@ func TestLinkOptions(t *testing.T) {
 		}
 	}
 }
+
+func TestShareLinksAreLenientLikeURLSplit(t *testing.T) {
+	_, name, err := ParseShareLink("vless://id@h.com:443?security=tls#50% off")
+	if err != nil || name != "50% off" {
+		t.Fatalf("stray percent in name: %q %v", name, err)
+	}
+	_, name, err = ParseShareLink("trojan://p%40ss%zz@h.com:443#Na%20me")
+	if err != nil || name != "Na me" {
+		t.Fatalf("stray percent in userinfo: %q %v", name, err)
+	}
+	cfg, _, err := ParseShareLink("vless://id@h.com:443?type=ws&path=/ws;ed=2048&security=tls#ws")
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(cfg["transport"])
+	if string(raw) != `{"path":"/ws;ed=2048","type":"ws"}` {
+		t.Fatalf("semicolon in query value: %s", raw)
+	}
+}

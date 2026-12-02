@@ -261,7 +261,7 @@ func (s *Supervisor) Run(ctx context.Context, state string) error {
 				failed <- err
 				return
 			}
-			s.handle(ctx, conn)
+			go s.handle(ctx, conn)
 		}
 	}()
 	ticker := time.NewTicker(time.Second)
