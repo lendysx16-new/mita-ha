@@ -217,7 +217,8 @@ def restart_mita():
 
 
 class SingBoxBridge:
-    def __init__(self):
+    def __init__(self, supervised=False):
+        self.supervised = supervised
         self.worker = None
         self.lock = threading.RLock()
 
@@ -229,7 +230,8 @@ class SingBoxBridge:
             self.worker = subprocess.Popen(
                 [helper.helper_bin(), "awgm-worker"],
                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1,
-                env={**os.environ, "MITA_AWGM_BINARY": str(outbounds.SING_BOX_BINARY)},
+                env={**os.environ, "MITA_AWGM_BINARY": str(outbounds.SING_BOX_BINARY),
+                     "MITA_AWGM_SUPERVISE": "1" if self.supervised else "0"},
             )
         return self.worker
 
@@ -269,6 +271,13 @@ class SingBoxBridge:
                 raise original
             return response
 
+    def worker_alive(self):
+        with self.lock:
+            return self.worker is not None and self.worker.poll() is None
+
+    def supervise(self, config):
+        self._call("supervise", config)
+
     def running(self):
         with self.lock:
             if self.worker is None or self.worker.poll() is not None:
@@ -303,7 +312,7 @@ class SingBoxBridge:
         self._call("replace", updated, previous, persist)
 
 
-SING_BOX = SingBoxBridge()
+SING_BOX = SingBoxBridge(supervised=True)
 
 
 def supervise_sing_box(stop_event):
@@ -313,11 +322,11 @@ def supervise_sing_box(stop_event):
             if stop_event.is_set():
                 return
             try:
-                config = sing_box_config_or_none(storage.get_settings())
-                if config and not SING_BOX.running():
-                    SING_BOX.start(config)
-                    print("[web] awgm-box restarted", flush=True)
+                if not SING_BOX.worker_alive():
+                    config = sing_box_config_or_none(storage.get_settings())
+                    if config:
+                        SING_BOX.supervise(config)
                 delay = 1
             except (ValueError, OSError, storage.StateError):
                 delay = min(delay * 2, 60)
-                print(f"[web] awgm-box unavailable; retrying in {delay}s", flush=True)
+                print(f"[web] awgm-box worker unavailable; retrying in {delay}s", flush=True)
