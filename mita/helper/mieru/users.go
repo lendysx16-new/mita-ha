@@ -136,8 +136,8 @@ func ApplySettingsState(root string, users []object, updated, previous object, r
 		return "", err
 	}
 	available := syscall.Access("/usr/local/bin/awgm-box", 1) == nil
-	configs := map[string]json.RawMessage{}
-	for _, settings := range []object{previous, updated} {
+	configs := []json.RawMessage{}
+	for _, settings := range []object{updated, previous} {
 		managed, err := ManagedEgress(settings, available)
 		if err != nil {
 			return "", err
@@ -146,20 +146,17 @@ func ApplySettingsState(root string, users []object, updated, previous object, r
 		if err != nil {
 			return "", err
 		}
-		configs[string(py.Marshal(settings))] = py.Marshal(config)
+		configs = append(configs, py.Marshal(config))
 	}
 	path := filepath.Join(root, "settings.json")
 	configPath := filepath.Join(root, "mita-server.json")
+	index := 0
 	return PersistAndReload(transaction{Path: path, Updated: py.Marshal(updated), Previous: py.Marshal(previous)}, func() (outcome, error) {
-		raw, err := store.Read(path, nil, true)
-		if err != nil {
-			return outcome{}, err
+		if index >= len(configs) {
+			return outcome{}, errors.New("unexpected Mieru reload attempt")
 		}
-		settings := decodeObject(raw)
-		config, ok := configs[string(py.Marshal(settings))]
-		if !ok {
-			return outcome{}, errors.New("unexpected settings during Mieru reload")
-		}
+		config := configs[index]
+		index++
 		if err := store.Write(configPath, config); err != nil {
 			return outcome{}, err
 		}
