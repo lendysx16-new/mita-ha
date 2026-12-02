@@ -22,6 +22,7 @@ type Server struct {
 	Password string
 	IPs      []string
 	WebDir   string
+	DataDir  string
 	Backend  http.Handler
 }
 
@@ -159,6 +160,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.page(w, "admin.html", 200, false)
 	case "asset":
 		s.page(w, filepath.Join("assets", match.Params["asset"]), 200, true)
+	case "get_notifications", "update_notifications", "test_notification", "get_smtp_notifications", "update_smtp_notifications", "test_smtp_notification":
+		s.notification(w, r, match.Name)
 	default:
 		w.Header().Del("Cache-Control")
 		s.Backend.ServeHTTP(w, r)
@@ -200,7 +203,7 @@ func ServeInherited() error {
 	server := &http.Server{
 		Handler: &Server{
 			Username: username, Password: os.Getenv("MITA_ADMIN_PASSWORD"), IPs: ips,
-			WebDir: os.Getenv("MITA_HTTP_WEB_DIR"), Backend: proxy,
+			WebDir: os.Getenv("MITA_HTTP_WEB_DIR"), DataDir: os.Getenv("MITA_HTTP_DATA_DIR"), Backend: proxy,
 		},
 		ReadHeaderTimeout: 5 * time.Second,
 		IdleTimeout:       60 * time.Second,
