@@ -1729,6 +1729,43 @@ class HysteriaFingerprintTests(unittest.TestCase):
         })
 
 
+class ClientIpTests(unittest.TestCase):
+    def test_extracts_only_valid_endpoints(self):
+        for endpoint, expected in [
+            ("8.8.8.8:443", "8.8.8.8"), ("[2001:4860::1]:123", "2001:4860::1"),
+            ("[::ffff:8.8.4.4]:443", "8.8.4.4"), ("example.com:443", None),
+            ("1.2.3.4:0", None), ("2001:4860::1", None), (None, None),
+        ]:
+            self.assertEqual(app.client_ip_from_endpoint(endpoint), expected)
+
+    def test_mieru_uses_authenticated_account_and_deduplicates(self):
+        proc = SimpleNamespace(returncode=0, stdout=json.dumps({
+            "device1": ["8.8.8.8:123", "8.8.8.8:456", "bad"],
+            "device2": ["[2001:4860::1]:123"],
+        }))
+        with mock.patch.object(app.subprocess, "run", return_value=proc) as run:
+            self.assertEqual(app.get_mita_client_ips(), {
+                "device1": ["8.8.8.8"], "device2": ["2001:4860::1"],
+            })
+            self.assertEqual(run.call_args.args[0], ["/usr/bin/mita", "get", "connections", "json"])
+        with mock.patch.object(app.subprocess, "run", side_effect=OSError):
+            self.assertEqual(app.get_mita_client_ips(), {})
+
+    def test_hysteria_keeps_only_last_auth_and_admin_projection(self):
+        device = {"id": "test", "mita_username": "device1"}
+        with mock.patch.object(app, "HY2_CLIENT_IPS", {}), mock.patch.object(
+                app, "get_mita_client_ips", return_value={"device1": ["8.8.8.8"]}):
+            app.remember_hy2_client_ip("device1", "1.1.1.1:123")
+            app.remember_hy2_client_ip("device1", "[2001:4860::1]:123")
+            app.remember_hy2_client_ip("deleted", "9.9.9.9:123")
+            app.remember_hy2_client_ip(None, "9.9.9.9:123")
+            ips = app.admin_client_ips([{"devices": [device]}], {"hysteria2_enabled": True})
+            self.assertEqual(app.public_device(device, ips)["hy2_last_ip"], "2001:4860::1")
+            self.assertEqual(app.public_device(device, ips)["mita_ips"], ["8.8.8.8"])
+            self.assertNotIn("hy2_last_ip", app.public_device(device))
+            self.assertEqual(app.HY2_CLIENT_IPS, {"device1": "2001:4860::1"})
+
+
 class PureHelpersTests(unittest.TestCase):
     def test_config_builder_only_includes_active_credentials(self):
         users = [{
