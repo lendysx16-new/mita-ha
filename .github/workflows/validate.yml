@@ -161,6 +161,18 @@ jobs:
           docker build --target native-runtime -t mita-native-ci mita
           docker run --rm --network none --entrypoint /bin/sh mita-native-ci -c 'test -x /usr/local/bin/mita-helper && ! command -v python3'
           docker run --rm --network none -e MITA_HTTP_DATA_DIR=/tmp/mita-native-init mita-native-ci /usr/local/bin/mita-helper init-backend
+          container=$(docker run -d --network none -e MITA_ADMIN_PASSWORD=mita-ci-admin-password-123456 mita-native-ci)
+          trap 'docker rm -f "$container" >/dev/null' EXIT
+          for attempt in $(seq 1 30); do
+            if docker exec "$container" /usr/local/bin/mita-helper healthcheck; then break; fi
+            sleep 1
+          done
+          if ! docker exec "$container" /usr/local/bin/mita-helper healthcheck; then
+            docker logs "$container"
+            exit 1
+          fi
+          docker rm -f "$container" >/dev/null
+          trap - EXIT
           docker run --rm --network none --entrypoint /bin/sh mita-server-ci -c 'test -x /usr/local/bin/mita-helper && ! command -v python3'
           docker build --target awgm-box-runtime -t awgm-box-ci mita
           docker run --rm --network none awgm-box-ci version
