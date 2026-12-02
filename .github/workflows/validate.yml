@@ -57,7 +57,7 @@ jobs:
           go build -o "$RUNNER_TEMP/mita-helper" .
           echo "MITA_HELPER_BIN=$RUNNER_TEMP/mita-helper" >> "$GITHUB_ENV"
       - name: Python syntax
-        run: python3 -m py_compile mita/webapp.py mita/daemon.py mita/backend/*.py
+        run: python3 -m py_compile mita/webapp.py mita/backend/*.py
       - name: Backend regression tests
         run: python3 -m unittest discover -s tests -v
       - name: Shell syntax and offline Linux installer checks
