@@ -82,7 +82,6 @@ func hourly(buckets object, now int64, visit func(int64, [2]int64)) {
 	}
 }
 
-// HysteriaRows computes rolling windows from the durable hourly history.
 func HysteriaRows(state object, nowSeconds int64) map[string]Row {
 	result := map[string]Row{}
 	now := nowSeconds / 3600
@@ -122,8 +121,6 @@ func HysteriaRows(state object, nowSeconds int64) map[string]Row {
 	return result
 }
 
-// Checkpoint returns the next state without writing it. The caller must hold
-// the storage lock and persist atomically, after checking the server generation.
 func Checkpoint(state, traffic object, generation string, sampledAt int64) (object, error) {
 	if state == nil || traffic == nil {
 		return nil, errs.Invalidf("Hysteria returned invalid traffic statistics")

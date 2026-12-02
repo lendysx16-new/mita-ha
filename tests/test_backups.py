@@ -1,4 +1,3 @@
-"""PostgreSQL backup snapshot, retention, and worker regression tests."""
 import hashlib
 import time
 import sys
@@ -160,8 +159,6 @@ class BackupTests(unittest.TestCase):
             saved.append(reason)
             return {"reason": reason, "count": len(saved)}
 
-        # Scheduler calls monotonic before/after the first snapshot,
-        # then before/after the next snapshot at the 24-hour mark.
         with (
             mock.patch.object(postgres, "psycopg2", object()),
             mock.patch.object(storage, "get_settings", return_value={"postgres_dsn": "postgresql://db"}),

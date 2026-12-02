@@ -1,4 +1,3 @@
-"""Hysteria 2 auth, subscription, ACL, and accounting regressions."""
 import base64
 import http.client
 import socket
@@ -42,7 +41,6 @@ class HysteriaTests(unittest.TestCase):
             patch = mock.patch.object(hysteria if name.startswith("HY2_") else storage, name, value)
             patch.start()
             self.addCleanup(patch.stop)
-        # The backend modules are shared by every test file; restart_mita() records what Mita runs.
         self.addCleanup(setattr, routing, "APPLIED_ROUTER", routing.APPLIED_ROUTER)
         self.addCleanup(setattr, routing, "APPLIED_EGRESS", routing.APPLIED_EGRESS)
         self.original_last = hysteria.HY2_LAST_ACCOUNTS
@@ -219,8 +217,6 @@ class HysteriaTests(unittest.TestCase):
         self.assertEqual(hysteria.hy2_traffic_rows()["alice"]["day_down"], "5.0KiB")
         self.assertEqual(hysteria.hy2_traffic_rows()["alice"]["day_up"], "1.5KiB")
 
-        # A fresh process can have higher counters than the old one already.
-        # Its generation marker still ensures those bytes are all accounted for.
         hysteria.HY2_GENERATION_PATH.write_text("server-2")
         with mock.patch.object(hysteria, "hy2_api", return_value={"alice": {"tx": 2048, "rx": 8192}}):
             hysteria.poll_hysteria2_traffic()
@@ -318,7 +314,7 @@ class HysteriaTests(unittest.TestCase):
         settings["hysteria2_enabled"] = True
         storage.write_json(storage.SETTINGS_PATH, settings)
 
-        status = fresh()  # enabled, but the backend has not written the config yet
+        status = fresh()
         self.assertFalse(status["running"])
         self.assertIn("hysteria-config volume", status["error"])
 
@@ -327,7 +323,7 @@ class HysteriaTests(unittest.TestCase):
             self.assertEqual(fresh(), {"enabled": True, "running": True, "online": 3, "error": ""})
             api.assert_called_once_with("/online", timeout=1.5)
             hysteria.hysteria2_status()
-            api.assert_called_once()  # cached for a few seconds
+            api.assert_called_once()
         with mock.patch.object(hysteria, "hy2_api", side_effect=urllib.error.URLError("refused")):
             status = fresh()
         self.assertFalse(status["running"])

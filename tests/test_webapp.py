@@ -1,4 +1,3 @@
-"""Regression tests for the Mita admin API, routing and subscription state."""
 import base64
 import contextlib
 import fcntl
@@ -227,9 +226,9 @@ class AdminAPITests(unittest.TestCase):
         now = datetime(2026, 11, 28, 12, tzinfo=timezone.utc)
         hour = int(now.timestamp() // 3600)
         hour_ms, day_ms = 3600 * 1000, 24 * 3600 * 1000
-        mieru = [[hour * hour_ms, hour_ms, 100, 20],               # same hour as a Hysteria bucket
-                 [(hour - 20 * 24) * hour_ms, day_ms, 7, 1],      # an older UTC day
-                 [(hour - 40 * 24) * hour_ms, day_ms, 999, 999]]  # outside the window
+        mieru = [[hour * hour_ms, hour_ms, 100, 20],
+                 [(hour - 20 * 24) * hour_ms, day_ms, 7, 1],
+                 [(hour - 40 * 24) * hour_ms, day_ms, 999, 999]]
         history = {"hours": {"first-device": {str(hour): [200, 30], str(hour - 24): [0, 4],
                                               str(hour + 1): [999, 999], "bad": [999, 999]},
                              "another-device": {str(hour): [900, 900]}}}
@@ -577,7 +576,6 @@ proxy-groups:
         link = "\n".join(f"trojan://secret@n{i}.example:443#{quote(raw)}" for i, raw in enumerate(raw_names))
         servers = outbound_subscriptions.parse_subscription_servers(link)["servers"]
         self.assertEqual([s["name"] for s in servers], ["NL", "\U0001F3F4\u200d\u2620\ufe0f Pirate", "DE | fast"])
-        # The selector still hashes the raw name, so bindings saved before this change keep matching.
         self.assertEqual(servers[0]["selector"],
                          hashlib.sha256(json.dumps(["NL ", "trojan"]).encode()).hexdigest())
         for server in servers:
@@ -889,13 +887,11 @@ proxy-groups:
              "&sni=www.example.com&fp=chrome&pbk=PUBKEY&sid=ab&flow=xtls-rprx-vision#DE")
 
     def persist_outbounds(self):
-        """Run SING_BOX.replace without a real sing-box: just save."""
         def replace(updated, previous, persist):
             persist()
         return mock.patch.object(routing.SING_BOX, "replace", side_effect=replace)
 
     def routing(self):
-        """Standalone routing with sing-box present but not actually run."""
         stack = contextlib.ExitStack()
         stack.enter_context(mock.patch.object(outbounds, "sing_box_available", return_value=True))
         replace = stack.enter_context(self.persist_outbounds())
@@ -974,7 +970,7 @@ proxy-groups:
             {"inbound": ["router"], "domain_suffix": ["video.example"], "ip_cidr": ["198.51.100.0/24"], "outbound": "out-0"},
             {"inbound": ["router"], "domain_suffix": ["ads.example"], "action": "reject"},
             {"inbound": ["router"], "domain_suffix": ["local.example"], "outbound": "direct"},
-            {"inbound": ["router"], "outbound": "out-1"},  # Everything else -> de
+            {"inbound": ["router"], "outbound": "out-1"},
         ])
         mita = mita_server.build_mita_config(storage.get_users(), settings)["egress"]
         self.assertEqual([(p["name"], p["port"]) for p in mita["proxies"]], [("router", 1180)])
@@ -985,7 +981,6 @@ proxy-groups:
         self.assertEqual(state["sing_box_route"], config["route"])
         self.assertNotIn("proxy_outbounds", state)
 
-        # Without the sing-box binary Mita routes nothing.
         with mock.patch.object(outbounds, "sing_box_available", return_value=False):
             self.assertNotIn("egress", mita_server.build_mita_config(storage.get_users(), settings))
 
@@ -999,10 +994,10 @@ proxy-groups:
         storage.write_json(storage.USERS_PATH, users)
         subscriptions = [subscription_feed.subscription_yaml(users[0]), subscription_feed.subscription_yaml(users[0], {**device, "username": "dev_first"})]
         self.add_outbound("nl")
-        routing.record_applied_proxy_outbounds(persist=True)  # `--init`, right before Mita starts
+        routing.record_applied_proxy_outbounds(persist=True)
         routing.load_applied_proxy_outbounds()
         self.add_outbound("de", self.VLESS)
-        routing.load_applied_proxy_outbounds()  # only the web process restarted; Mita kept running
+        routing.load_applied_proxy_outbounds()
         _, state = self.call("GET", "/api/state")
         self.assertNotIn("proxy_outbounds", state)
         self.assertFalse(state["restart_pending"], "adding a proxy behind the active router needs no restart")
@@ -1016,7 +1011,7 @@ proxy-groups:
         self.assertEqual(self.call("PATCH", path, {"device_limit": 3})[0], 200)
 
         users = storage.get_users()
-        users[0]["proxy_outbound"] = "nl"  # Legacy data must not affect routing.
+        users[0]["proxy_outbound"] = "nl"
         storage.write_json(storage.USERS_PATH, users)
         config = mita_server.build_mita_config(storage.get_users(), storage.get_settings())
         self.assertTrue(all("proxyOutbound" not in u for u in config["users"]))
@@ -1122,7 +1117,7 @@ proxy-groups:
         with serve_geo(lambda item: ip_set if "geoip" in item else changed):
             geo.refresh_geo_sources()
         self.assertEqual(self.rule_set(url), changed)
-        replace.assert_called_once()  # new content is a new file: sing-box restarts on it
+        replace.assert_called_once()
         replace.reset_mock()
         with serve_geo(ValueError("offline")):
             geo.refresh_geo_sources()
@@ -1210,7 +1205,7 @@ proxy-groups:
             driver.connect.assert_called_once_with(dsn, hostaddr="127.0.0.1", port=postgres.PG_FORWARD_PORT,
                                                    **postgres.PG_CONNECT_OPTIONS)
             driver.connect.reset_mock()
-            postgres.pg_connect(dsn, direct=True)  # restore runs before sing-box
+            postgres.pg_connect(dsn, direct=True)
             driver.connect.assert_called_once_with(dsn, **postgres.PG_CONNECT_OPTIONS)
 
         status, data = self.call("DELETE", "/api/outbounds/nl")
@@ -1220,7 +1215,6 @@ proxy-groups:
         status, data = self.call("PUT", "/api/settings", {"postgres_dsn": "postgresql://u:p@/m?host=/run/postgresql"})
         self.assertEqual(status, 400)
         self.assertIn("one TCP host", data["error"])
-        # Without a connection string the choice has no effect and does not block saving.
         self.assertEqual(self.call("PUT", "/api/settings", {"postgres_dsn": ""})[0], 200)
         self.assertNotIn("postgres", [i["tag"] for i in replace.call_args[0][0]["inbounds"]])
         self.assertEqual(self.call("PUT", "/api/settings", {"postgres_outbound": ""})[0], 200)
@@ -1245,7 +1239,7 @@ proxy-groups:
         self.addCleanup(setattr, routing, "APPLIED_ROUTER", routing.APPLIED_ROUTER)
         self.addCleanup(setattr, routing, "APPLIED_EGRESS", routing.APPLIED_EGRESS)
         self.add_outbound("nl")
-        routing.record_applied_proxy_outbounds(persist=True)  # Mita now sends everything to the router
+        routing.record_applied_proxy_outbounds(persist=True)
         self.assertTrue(routing.APPLIED_ROUTER)
         self.assertEqual(self.call("DELETE", "/api/outbounds/nl")[0], 200)
         self.assertFalse(routing.routing_active(storage.get_settings()), "Mita's next config routes directly")
@@ -1314,7 +1308,7 @@ proxy-groups:
         self.assertEqual(self.rule_set(url, settings), {"version": 2, "rules": [{"domain_suffix": ["geo.example"]}]})
         self.assertIn("router_password", settings)
         with mock.patch.object(outbounds, "sing_box_available", return_value=True):
-            routing.sing_box_config(settings)  # valid after migration
+            routing.sing_box_config(settings)
         self.assertFalse(mita_server.migrate_to_router(settings))
 
     def test_sing_box_supervisor_backs_off_and_resumes_quick_checks(self):
@@ -1717,7 +1711,6 @@ class ClientCatalogTests(unittest.TestCase):
                     if "url" in d:
                         self.assertTrue(d["url"].startswith("https://"))
                     if d["os"] == "linux" and "target" in d:
-                        # install-linux.sh derives linux-<arch>-<format> targets.
                         self.assertRegex(d["target"], r"^linux-(amd64|arm64)-(deb|rpm|appimage)$")
                 if client.get("scheme"):
                     self.assertRegex(client["scheme"], r"^[a-z][a-z0-9-]*$")
@@ -1890,7 +1883,6 @@ class InitializeDefaultsTests(unittest.TestCase):
 
 
 class OutboundProbeTests(unittest.TestCase):
-    """probe_outbound speaks SOCKS5 to sing-box's loopback inbound, then HTTP(S) to the probe URL."""
 
     def fake_sing_box(self, behavior="ok"):
         server = socket.create_server(("127.0.0.1", 0))
@@ -2032,7 +2024,6 @@ class OutboundHealthWorkerTests(unittest.TestCase):
 
 
 def _pb(field, value):
-    """Tiny protobuf encoder for building test geosite.dat / geoip.dat files."""
     def varint(n):
         out = b""
         while True:
@@ -2067,7 +2058,6 @@ class GeoSourceTests(unittest.TestCase):
 
 
 class RouterConfigRenderTests(unittest.TestCase):
-    """tests/render_router_config.py feeds `awgm-box check` in CI; keep it complete."""
 
     def test_rendered_config_covers_everything_mita_generates(self):
         spec = importlib.util.spec_from_file_location(

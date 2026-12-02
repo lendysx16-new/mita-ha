@@ -1,4 +1,3 @@
-"""Per-user traffic: Mieru counters, history buckets and the Traffic view."""
 import json
 import os
 import subprocess
@@ -45,12 +44,11 @@ def summarize_traffic_rows(rows):
 TRAFFIC_FIELDS = ("day_down", "day_up", "week_down", "week_up", "month_down", "month_up")
 
 
-TRAFFIC_HISTORY_DAYS = 32  # 30 calendar days plus room for any browser time zone
+TRAFFIC_HISTORY_DAYS = 32
 HOUR_MS = 3600 * 1000
 
 
 def get_mita_traffic_history(account):
-    """Mieru buckets for one account: [[start_ms, width_ms, down, up], ...] (hourly, then UTC days)."""
     proc = subprocess.run(
         ["/usr/bin/mita", "get", "users", "history", account],
         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=10,
@@ -67,7 +65,6 @@ def get_mita_traffic_history(account):
 
 
 def get_traffic_history(accounts, now=None):
-    """Merge protocol buckets without changing the existing on-disk history."""
     now = now if now is not None else datetime.now(timezone.utc)
     now_ms = int(now.timestamp() * 1000)
     hy2_hours = hysteria.hy2_traffic_state()["hours"]
@@ -80,7 +77,6 @@ def get_traffic_history(accounts, now=None):
 
 
 def user_traffic_accounts(user):
-    """The legacy account and every device account of a user."""
     return [user["username"]] + [d["mita_username"] for d in user.get("devices", []) if d.get("mita_username")]
 
 
@@ -93,7 +89,6 @@ def merge_protocol_traffic(mita_row, hy2_row):
 def get_traffic_view():
     raw_rows = get_mita_user_traffic()
     hy2_rows = hysteria.hy2_traffic_rows()
-    # The helper only needs display metadata, not passwords or subscription tokens.
     users = [{
         "username": user["username"],
         "devices": [{"id": d.get("id", ""), "account": d.get("mita_username", ""),

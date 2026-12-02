@@ -1,4 +1,3 @@
-// Package traffic implements the protocol-independent traffic calculations.
 package traffic
 
 import (

@@ -1,4 +1,3 @@
-"""Data directory paths, the global lock and JSON persistence of users and settings."""
 import contextlib
 import fcntl
 import os
@@ -22,20 +21,14 @@ USERNAME_RE = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
 HWID_RE = re.compile(r"^[A-Za-z0-9=-]{10,64}$")
 DEVICE_ID_RE = re.compile(r"^[A-Fa-f0-9]{16}$")
 PASSWORD_MAX_LENGTH = 256
-# Placeholder shipped in config.yaml. It is public, so it must never become a live credential.
 PLACEHOLDER_PASSWORD = "change-this-password"
 
 
 class StateError(RuntimeError):
-    """Persisted state is unreadable; mutations must stop until it is restored."""
+    pass
 
 
 class TransactionLock:
-    """Reentrant Python adapter to the same directory flock used by Go.
-
-    The lease covers the entire read/modify/write/reload sequence, not merely
-    individual helper calls. No lock file is added to backup/restore volumes.
-    """
     def __init__(self):
         self._threads = threading.RLock()
         self._local = threading.local()
@@ -97,7 +90,6 @@ LOCK = TransactionLock()
 
 
 def load_json(path, default, strict=False):
-    """Read JSON state. With strict=True a corrupt file raises instead of acting empty."""
     try:
         return helper.run("storage-read", {"path": str(path), "default": default, "strict": strict})
     except ValueError as exc:

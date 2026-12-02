@@ -1,4 +1,3 @@
-"""Build the Go helper once for local Python test runs."""
 import atexit
 import os
 import shutil

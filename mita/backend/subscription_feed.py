@@ -1,4 +1,3 @@
-"""Client subscriptions: the Clash profile, the public page and HWID devices."""
 import copy
 import json
 import secrets
@@ -114,7 +113,6 @@ def resolve_subscription(token, headers):
     response_headers = {"x-hwid-active": "true"}
     with storage.LOCK:
         users = storage.get_users()
-        # The Go plan needs only identity/limit metadata, never user passwords.
         identities = [{
             "token": str(user.get("token", "")),
             "legacy_enabled": bool(user.get("legacy_enabled", True)),
