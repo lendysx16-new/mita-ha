@@ -38,17 +38,22 @@ def serve():
     admin_host = "127.0.0.1"
     admin = http_base.Server((admin_host, 0), admin_api.AdminHandler)
     sub = http_base.Server(("127.0.0.1", 0), public_api.SubscriptionHandler)
-    hy2_auth = http_base.Server(("127.0.0.1", hysteria.HY2_AUTH_PORT), public_api.HysteriaAuthHandler)
 
     stop_bridge = threading.Event()
     routing.load_applied_proxy_outbounds()
-    hysteria.sync_hysteria2_config()
     public = start_go_http_server(sub.server_port, http_base.SUB_PORT, "serve-public")
     try:
         admin_front = start_go_http_server(admin.server_port, http_base.ADMIN_PORT, "serve-admin")
     except BaseException:
         public.terminate()
         public.wait()
+        raise
+    try:
+        hy2_auth = start_go_http_server(0, hysteria.HY2_AUTH_PORT, "serve-hysteria")
+    except BaseException:
+        for process in (public, admin_front):
+            process.terminate()
+            process.wait()
         raise
     db_status = tempfile.TemporaryDirectory(prefix="mita-db-status-")
     backups.NATIVE_STATUS_PATH = Path(db_status.name) / "backup.json"
@@ -58,7 +63,7 @@ def serve():
             **os.environ, "MITA_HTTP_DATA_DIR": str(storage.DATA_DIR), "MITA_DB_STATUS_DIR": db_status.name,
         })
     except BaseException:
-        for process in (public, admin_front):
+        for process in (public, admin_front, hy2_auth):
             process.terminate()
             process.wait()
         db_status.cleanup()
@@ -68,7 +73,6 @@ def serve():
     def shutdown_handler(signum, frame):
         threading.Thread(target=admin.shutdown, daemon=True).start()
         threading.Thread(target=sub.shutdown, daemon=True).start()
-        threading.Thread(target=hy2_auth.shutdown, daemon=True).start()
 
     signal.signal(signal.SIGTERM, shutdown_handler)
     signal.signal(signal.SIGINT, shutdown_handler)
@@ -81,12 +85,9 @@ def serve():
             admin.shutdown()
 
     threading.Thread(target=sub.serve_forever, name="subscription-server-private", daemon=True).start()
-    for process, label in ((public, "public"), (admin_front, "admin")):
+    for process, label in ((public, "public"), (admin_front, "admin"), (hy2_auth, "hysteria")):
         threading.Thread(target=supervise_http, args=(process, label),
                          name=f"{label}-http-supervisor", daemon=True).start()
-    threading.Thread(target=hy2_auth.serve_forever, name="hysteria2-auth", daemon=True).start()
-    threading.Thread(target=hysteria.hysteria2_config_worker, args=(stop_bridge,), name="hysteria2-config", daemon=True).start()
-    threading.Thread(target=hysteria.hysteria2_traffic_worker, args=(stop_bridge,), name="hysteria2-traffic", daemon=True).start()
     threading.Thread(target=supervise_http, args=(db_worker, "database-worker"),
                      name="database-worker-supervisor", daemon=True).start()
     if outbounds.sing_box_available():
@@ -101,7 +102,7 @@ def serve():
     finally:
         stop_bridge.set()
         db_worker.stdin.close()
-        for process in (public, admin_front, db_worker):
+        for process in (public, admin_front, hy2_auth, db_worker):
             if process.poll() is None:
                 process.terminate()
                 try:
@@ -110,12 +111,10 @@ def serve():
                     process.kill()
                     process.wait()
         sub.shutdown()
-        hy2_auth.shutdown()
         with storage.LOCK:
             routing.SING_BOX.stop()
         admin.server_close()
         sub.server_close()
-        hy2_auth.server_close()
         backups.NATIVE_STATUS_PATH = None
         log_forwarder.NATIVE_STATUS_PATH = None
         db_status.cleanup()
