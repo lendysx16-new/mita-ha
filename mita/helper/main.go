@@ -13,6 +13,7 @@ import (
 	"mita/helper/geo"
 	"mita/helper/notify"
 	"mita/helper/settings"
+	"mita/helper/traffic"
 )
 
 type Handler = func(json.RawMessage) (any, error)
@@ -20,7 +21,7 @@ type Handler = func(json.RawMessage) (any, error)
 func commands() map[string]Handler {
 	all := map[string]Handler{}
 	for _, group := range []map[string]Handler{
-		notify.Commands, egress.Commands, geo.Commands, settings.Commands,
+		notify.Commands, egress.Commands, geo.Commands, settings.Commands, traffic.Commands,
 	} {
 		for name, handler := range group {
 			all[name] = handler
