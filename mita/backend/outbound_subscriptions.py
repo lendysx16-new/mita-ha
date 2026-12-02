@@ -1,4 +1,3 @@
-import copy
 import hashlib
 import json
 import re
@@ -229,23 +228,7 @@ def subscription_binding(value):
 
 
 def selected_subscription_server(result, binding, current):
-    candidates = [server for server in result["servers"] if server["selector"] == binding["selector"]]
-    if not candidates:
-        raise ValueError("Selected server was not found in the subscription")
-    if len(candidates) == 1:
-        return candidates[0]
-    matching_config = [server for server in candidates if server["config"] == current]
-    if matching_config:
-        return matching_config[0]
-    endpoint = (current.get("server"), current.get("server_port"), current.get("peers"))
-    matching = [
-        server for server in candidates
-        if (server["config"].get("server"), server["config"].get("server_port"),
-            server["config"].get("peers")) == endpoint
-    ]
-    if len(matching) == 1:
-        return matching[0]
-    raise ValueError("Several subscription servers have the same name and protocol")
+    return helper.run("subscription-select-server", {"result": result, "binding": binding, "current": current})
 
 
 def selected_subscription_config(result, binding, current):
@@ -253,17 +236,7 @@ def selected_subscription_config(result, binding, current):
 
 
 def subscription_refresh_due(binding, now):
-    if not binding.get("refresh", True):
-        return False
-    if not binding.get("server_name") and not binding.get("error"):
-        return True
-    try:
-        checked = datetime.fromisoformat(str(binding["checked_at"]).replace("Z", "+00:00"))
-        elapsed = now.timestamp() - checked.timestamp()
-    except (ValueError, TypeError, KeyError, OverflowError):
-        return True
-    delay = SUBSCRIPTION_RETRY_INTERVAL if binding.get("error") else SUBSCRIPTION_REFRESH_INTERVAL
-    return elapsed >= delay
+    return helper.run("subscription-refresh-due", {"binding": binding, "now": now.timestamp()})
 
 
 def refresh_outbound_subscriptions(stop_event=None):
@@ -300,29 +273,20 @@ def refresh_outbound_subscriptions(stop_event=None):
         if stop_event is not None and stop_event.is_set():
             return
         previous = storage.get_settings()
-        updated = copy.deepcopy(previous)
-        changed = False
-        checked_at = storage.utc_now()
-        for candidate in outbounds.outbound_entries(updated):
-            result = results.get(candidate["name"])
-            if result is None or result[0] != candidate:
-                continue
-            _, server, error = result
-            candidate["subscription"].update(error=error, checked_at=checked_at)
-            if server is not None:
-                candidate["subscription"]["server_name"] = server["name"]
-            if server is not None and server["config"] != candidate["outbound"]:
-                candidate["outbound"] = server["config"]
-                changed = True
-        if changed:
+        plan = helper.run("subscription-refresh-plan", {
+            "previous": previous, "checked": storage.utc_now(),
+            "results": {name: {"entry": entry, "server": server, "error": error}
+                        for name, (entry, server, error) in results.items()},
+        })
+        updated = plan["settings"]
+        if plan["changed"]:
             try:
                 routing.apply_routing(updated, previous)
                 return
             except (ValueError, OSError, storage.StateError):
-                for candidate, old in zip(outbounds.outbound_entries(updated), outbounds.outbound_entries(previous)):
-                    if candidate["outbound"] != old["outbound"]:
-                        candidate["outbound"] = old["outbound"]
-                        candidate["subscription"]["error"] = "Could not apply the updated server configuration"
+                updated = helper.run("subscription-refresh-rollback", {
+                    "updated": updated, "previous": previous,
+                })
         if updated != previous:
             storage.write_json(storage.SETTINGS_PATH, updated)
 
