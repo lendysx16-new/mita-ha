@@ -28,6 +28,8 @@ type Server struct {
 	WebDir   string
 	Resolver *catalog.Resolver
 	Dynamic  http.Handler
+	Clients json.RawMessage
+	Reload func() (bool, string, error)
 }
 
 func (s *Server) tokenExists(ctx context.Context, token string) (bool, error) {
@@ -91,8 +93,12 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	})
 	switch route.Kind {
 	case "html", "yaml":
-		w.Header().Del("Cache-Control")
-		s.Dynamic.ServeHTTP(w, r)
+		if s.Clients == nil && s.Dynamic != nil {
+			w.Header().Del("Cache-Control")
+			s.Dynamic.ServeHTTP(w, r)
+			return
+		}
+		s.serveProfile(w, r, route.Kind, route.Token)
 	case "not-found-html":
 		page, err := os.ReadFile(filepath.Join(s.WebDir, "not-found.html"))
 		if err != nil {
@@ -179,6 +185,18 @@ func ServeInherited() error {
 	if err != nil {
 		return err
 	}
+	var catalogDocument struct{ Clients []map[string]json.RawMessage }
+	if err := json.Unmarshal(data, &catalogDocument); err != nil {
+		return err
+	}
+	clients, err := catalog.Public(catalogDocument.Clients)
+	if err != nil {
+		return err
+	}
+	encodedClients, err := json.Marshal(clients)
+	if err != nil {
+		return err
+	}
 	server := &http.Server{
 		Handler: &Server{
 			DataDir:  os.Getenv("MITA_HTTP_DATA_DIR"),
@@ -186,6 +204,7 @@ func ServeInherited() error {
 			WebDir:   os.Getenv("MITA_HTTP_WEB_DIR"),
 			Resolver: resolver,
 			Dynamic:  proxy,
+			Clients: encodedClients,
 		},
 		ReadHeaderTimeout: 5 * time.Second,
 		IdleTimeout:       60 * time.Second,
