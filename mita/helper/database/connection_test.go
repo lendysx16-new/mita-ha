@@ -4,6 +4,8 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -53,7 +55,28 @@ func TestPostgresBackupIntegration(t *testing.T) {
 		t.Fatal(safeDBError(err))
 	}
 	defer closeConn(conn)
-	if _, err := conn.Exec(ctx, "CREATE TEMP TABLE test_connection (id int)"); err != nil {
+	schema := fmt.Sprintf("mita_test_%d", time.Now().UnixNano())
+	if _, err := conn.Exec(ctx, "CREATE SCHEMA "+schema); err != nil {
+		t.Fatal(safeDBError(err))
+	}
+	defer func() {
+		cleanup, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_, _ = conn.Exec(cleanup, "DROP SCHEMA "+schema+" CASCADE")
+	}()
+	if strings.HasPrefix(dsn, "postgres://") || strings.HasPrefix(dsn, "postgresql://") {
+		u, err := url.Parse(dsn)
+		if err != nil {
+			t.Fatal("invalid test DSN")
+		}
+		query := u.Query()
+		query.Set("search_path", schema)
+		u.RawQuery = query.Encode()
+		dsn = u.String()
+	} else {
+		dsn += " search_path=" + schema
+	}
+	if _, err := conn.Exec(ctx, "SET search_path TO "+schema); err != nil {
 		t.Fatal(safeDBError(err))
 	}
 	worker := Worker{Root: root, Status: t.TempDir()}
