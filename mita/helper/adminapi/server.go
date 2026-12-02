@@ -165,6 +165,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.page(w, "admin.html", 200, false)
 	case "asset":
 		s.page(w, filepath.Join("assets", match.Params["asset"]), 200, true)
+	case "update_settings":
+		s.updateSettings(w, r)
 	case "get_traffic", "get_user_traffic", "get_device_traffic":
 		s.traffic(w, r, match)
 	case "outbound_subscription", "outbound_subscription_source":
