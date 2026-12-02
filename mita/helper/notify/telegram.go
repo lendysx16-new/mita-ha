@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"mita/helper/errs"
+	"mita/helper/py"
 	"net"
 	"net/http"
 	"reflect"
@@ -28,10 +29,11 @@ var (
 )
 
 type telegramSettings struct {
-	Enabled  bool
-	BotToken json.RawMessage
-	ChatIDs  json.RawMessage
-	Outbound string
+	Enabled   bool
+	BotToken  json.RawMessage
+	ChatIDs   json.RawMessage
+	Outbound  string
+	ParseMode string
 }
 
 func decodeTelegram(raw json.RawMessage) (telegramSettings, error) {
@@ -43,6 +45,9 @@ func decodeTelegram(raw json.RawMessage) (telegramSettings, error) {
 		Enabled:  truthy(fields["enabled"]),
 		BotToken: fields["bot_token"],
 		ChatIDs:  fields["chat_ids"],
+	}
+	if mode, ok := py.String(fields["_parse_mode"]); ok && mode == "MarkdownV2" {
+		settings.ParseMode = mode
 	}
 	if value, ok := fields["outbound"]; ok && string(value) != "null" {
 		if err := json.Unmarshal(value, &settings.Outbound); err != nil {
@@ -147,7 +152,7 @@ func sendTelegram(s telegramSettings, message string, via *outbound) error {
 	client := &http.Client{Transport: transport, Timeout: timeout}
 	var failures []string
 	for _, id := range ids {
-		if !postTelegram(client, token, id, message) {
+		if !postTelegram(client, token, id, message, s.ParseMode) {
 			failures = append(failures, id)
 		}
 	}
@@ -162,8 +167,12 @@ func sendTelegram(s telegramSettings, message string, via *outbound) error {
 	return nil
 }
 
-func postTelegram(client *http.Client, token, chatID, message string) bool {
-	body, _ := json.Marshal(map[string]string{"chat_id": chatID, "text": message})
+func postTelegram(client *http.Client, token, chatID, message, parseMode string) bool {
+	payload := map[string]string{"chat_id": chatID, "text": message}
+	if parseMode != "" {
+		payload["parse_mode"] = parseMode
+	}
+	body, _ := json.Marshal(payload)
 	response, err := client.Post(telegramAPI+"/bot"+token+"/sendMessage", "application/json", bytes.NewReader(body))
 	if err != nil {
 		return false
@@ -176,8 +185,8 @@ func postTelegram(client *http.Client, token, chatID, message string) bool {
 	if err != nil {
 		return false
 	}
-	var payload map[string]any
-	return json.Unmarshal(raw, &payload) == nil && payload["ok"] == true
+	var answer map[string]any
+	return json.Unmarshal(raw, &answer) == nil && answer["ok"] == true
 }
 
 func truthy(raw json.RawMessage) bool {

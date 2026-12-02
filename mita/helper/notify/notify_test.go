@@ -103,7 +103,11 @@ func telegramServer(t *testing.T, reject string) (*httptest.Server, *[]map[strin
 		var body map[string]string
 		_ = json.NewDecoder(r.Body).Decode(&body)
 		mu.Lock()
-		seen = append(seen, map[string]string{"path": r.URL.Path, "chat_id": body["chat_id"], "text": body["text"]})
+		entry := map[string]string{"path": r.URL.Path, "chat_id": body["chat_id"], "text": body["text"]}
+		if mode, ok := body["parse_mode"]; ok {
+			entry["parse_mode"] = mode
+		}
+		seen = append(seen, entry)
 		mu.Unlock()
 		_, _ = io.WriteString(w, `{"ok":`+strconv.FormatBool(body["chat_id"] != reject)+`}`)
 	}))
@@ -130,6 +134,24 @@ func TestSendTelegramDirect(t *testing.T) {
 	}
 	if !reflect.DeepEqual(*seen, want) {
 		t.Fatalf("requests: %v", *seen)
+	}
+}
+
+func TestSendTelegramMarkdownV2(t *testing.T) {
+	_, seen := telegramServer(t, "")
+	settings := telegram(t, map[string]any{"bot_token": "1:t", "chat_ids": []string{"-1"}, "_parse_mode": "MarkdownV2"})
+	if err := sendTelegram(settings, "*bold*", nil); err != nil {
+		t.Fatal(err)
+	}
+	plain := telegram(t, map[string]any{"bot_token": "1:t", "chat_ids": []string{"-1"}, "_parse_mode": "HTML"})
+	if err := sendTelegram(plain, "x", nil); err != nil {
+		t.Fatal(err)
+	}
+	if (*seen)[0]["parse_mode"] != "MarkdownV2" || (*seen)[0]["text"] != "*bold*" {
+		t.Fatalf("%v", (*seen)[0])
+	}
+	if _, ok := (*seen)[1]["parse_mode"]; ok {
+		t.Fatalf("only MarkdownV2 is passed on: %v", (*seen)[1])
 	}
 }
 

@@ -379,7 +379,28 @@ class AdminAPITests(unittest.TestCase):
         self.assertEqual([call.args[0]["chat_ids"] for call in telegram.call_args_list],
                          [["-1001"], ["-1002"], ["-1002"]])
         self.assertEqual([call.args[1] for call in telegram.call_args_list], [
-            "Mita: outbound 🇳🇱 Нидерланды (nl.example:443) is down."] * 3)
+            outbound_health.telegram_outbound_alert("🇳🇱 Нидерланды", True)] * 3)
+
+    def test_telegram_alert_explains_google_and_cloudflare_and_escapes_markdown(self):
+        storage.write_json(storage.SETTINGS_PATH, {**storage.get_settings(), "outbounds": [{
+            "name": "germany", "outbound": {"type": "trojan", "server": "84.32.208.8", "server_port": 443},
+            "subscription": {"server_name": "🇩🇪 Германия | Быстрый [1]"},
+        }]})
+        alert = outbound_health.telegram_outbound_alert("germany", True,
+            "primary: the outbound failed to connect; fallback: the outbound failed to connect")
+        self.assertIn("*Google — основная проверка:*", alert)
+        self.assertIn("*Cloudflare — резервная проверка:*", alert)
+        self.assertIn(r"84\.32\.208\.8:443", alert)
+        self.assertIn(r"Быстрый \[1\]", alert)
+        self.assertNotIn("primary:", alert)
+        self.assertNotIn("fallback:", alert)
+        self.assertIn("*Outbound восстановлен*", outbound_health.telegram_outbound_alert("germany", False))
+        settings = {"enabled": True, "bot_token": "123:token", "chat_ids": ["-100123"],
+                    "_parse_mode": "MarkdownV2"}
+        helper_patch, sent = capture_helper_sends("telegram-send")
+        with helper_patch:
+            notify.send_telegram_message(settings, alert)
+        self.assertEqual(sent, [("telegram-send", {"settings": settings, "message": alert})])
 
     def test_subscription_server_name_is_in_outage_and_recovery_alerts(self):
         storage.write_json(storage.SETTINGS_PATH, {**storage.get_settings(), "outbounds": [{
