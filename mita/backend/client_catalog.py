@@ -3,10 +3,9 @@ import json
 import re
 import threading
 import time
-import urllib.error
-import urllib.parse
-import urllib.request
 from pathlib import Path
+
+from . import helper
 
 
 RELEASE_CACHE_LOCK = threading.RLock()
@@ -46,20 +45,7 @@ GITHUB_DOWNLOADS = {
 
 def public_client_catalog():
     """Catalog for the browser: no regexes or repository internals."""
-    return [
-        {
-            "id": client["id"],
-            "name": client["name"],
-            "scheme": client.get("scheme"),
-            "hwid": bool(client.get("hwid")),
-            "xhwid_param": bool(client.get("xhwid_param")),
-            "downloads": [
-                {key: d[key] for key in ("os", "label", "note", "target", "url") if key in d}
-                for d in client["downloads"]
-            ],
-        }
-        for client in CLIENTS
-    ]
+    return helper.run("catalog-public", {"clients": CLIENTS})
 
 
 def resolve_github_download(client_id, target_id):
@@ -77,28 +63,17 @@ def resolve_github_download(client_id, target_id):
         if cached and now - cached["time"] < RELEASE_CACHE_TTL:
             assets = cached["assets"]
         else:
-            request = urllib.request.Request(
-                f"https://api.github.com/repos/{repo}/releases/latest",
-                headers={
-                    "Accept": "application/vnd.github+json",
-                    "User-Agent": "mita-admin",
-                },
-            )
             try:
-                with urllib.request.urlopen(request, timeout=10) as response:
-                    payload = json.load(response)
-            except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
-                raise RuntimeError(f"GitHub release lookup failed: {exc}") from exc
-
-            assets = {
-                str(asset.get("name", "")): str(asset.get("browser_download_url", ""))
-                for asset in payload.get("assets", [])
-                if asset.get("name") and asset.get("browser_download_url")
-            }
+                entries = helper.run("catalog-release", {"repo": repo})
+            except (OSError, ValueError) as exc:
+                raise RuntimeError(str(exc)) from exc
+            # Keep the existing first-seen asset ordering and cache lifetime.
+            assets = {entry["name"]: entry["browser_download_url"] for entry in entries}
             RELEASE_CACHE[repo] = {"time": now, "assets": assets}
 
-    regex = re.compile(pattern)
-    for name, url in assets.items():
-        if regex.fullmatch(name):
-            return url
-    raise RuntimeError("matching release asset not found")
+    try:
+        return helper.run("catalog-match", {"pattern": pattern, "assets": [
+            {"name": name, "browser_download_url": url} for name, url in assets.items()
+        ]})
+    except (OSError, ValueError) as exc:
+        raise RuntimeError(str(exc)) from exc
