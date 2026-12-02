@@ -29,6 +29,18 @@ jobs:
           else
             echo "image=true" >> "$GITHUB_OUTPUT"
           fi
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: mita/helper/go.mod
+          cache: false
+      - name: Go helper
+        working-directory: mita/helper
+        run: |
+          test -z "$(gofmt -l .)" || { gofmt -l .; echo "Run gofmt on mita/helper" >&2; exit 1; }
+          go vet ./...
+          go test -race ./...
+          go build -o "$RUNNER_TEMP/mita-helper" .
+          echo "MITA_HELPER_BIN=$RUNNER_TEMP/mita-helper" >> "$GITHUB_ENV"
       - name: Python syntax
         run: python3 -m py_compile mita/webapp.py mita/daemon.py mita/backend/*.py
       - name: Backend regression tests
@@ -128,6 +140,9 @@ jobs:
         run: |
           docker build -t mita-ci mita
           docker run --rm --network none --entrypoint /usr/local/bin/awgm-box mita-ci version
+          echo '{"chat_ids": "-100123, @alerts"}' \
+            | docker run --rm -i --network none --entrypoint /usr/local/bin/mita-helper mita-ci telegram-normalize \
+            | grep -F '{"result":["-100123","@alerts"]}'
           docker build --target mita-runtime -t mita-server-ci mita
           docker build --target awgm-box-runtime -t awgm-box-ci mita
           docker run --rm --network none awgm-box-ci version

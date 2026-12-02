@@ -1,9 +1,7 @@
 """Egress rules and the awgm-box router: its config, process and Mita restarts."""
 import hashlib
-import ipaddress
 import json
 import os
-import re
 import secrets
 import socket
 import subprocess
@@ -11,132 +9,14 @@ import tempfile
 import time
 from pathlib import Path
 
-from . import geo, mita_server, outbounds, postgres, storage
+from . import geo, helper, mita_server, outbounds, postgres, storage
 
 
-def normalize_egress_domain(value, wildcard=False):
-    if not isinstance(value, str):
-        raise ValueError("domain or proxy host must be a string")
-    if wildcard and value == "*":
-        return value
-    value = value.lower().removesuffix(".")
-    labels = value.split(".")
-    if len(value) > 253 or any(
-        not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", label)
-        for label in labels
-    ):
-        raise ValueError("invalid domain or proxy host (use ASCII or punycode)")
-    return value
-
-
-# Per-rule limit for admin-defined domain lists (each rule holds one list).
 EGRESS_RULE_DESTINATION_LIMIT = 4096
-EGRESS_RULE_NAME_MAX = 64
 
 
-def strip_domain_wildcard(value):
-    if isinstance(value, str):
-        value = value.strip()
-        if value.startswith("*."):
-            return value[2:]
-        if value.startswith(".") and len(value) > 1:
-            return value[1:]
-    return value
-
-
-def normalize_egress(value, *, destination_limit=EGRESS_RULE_DESTINATION_LIMIT, extra_proxy_names=()):
-    """Validate the supported subset of Mita's native egress schema.
-
-    Rules may carry an optional admin-facing "name"; build_mita_config strips it.
-    extra_proxy_names are outbounds defined elsewhere (the built-in sing-box) that
-    rules may reference.
-    """
-    def object_fields(item, allowed, label):
-        if not isinstance(item, dict) or set(item) - allowed:
-            raise ValueError(f"{label}: invalid object or unknown field")
-
-    def items(item, key, limit):
-        values = item.get(key, [])
-        if not isinstance(values, list) or len(values) > limit:
-            raise ValueError(f"{key} must be an array with at most {limit} entries")
-        return values
-
-    object_fields(value, {"proxies", "rules"}, "Outbound")
-    proxies = []
-    names = set()
-    for proxy in items(value, "proxies", 32):
-        object_fields(proxy, {"name", "protocol", "host", "port", "socks5Authentication"}, "Proxy")
-        name = proxy.get("name")
-        if not outbounds.valid_outbound_name(name) or name in names:
-            raise ValueError("proxy names must be valid and unique")
-        names.add(name)
-        protocol = "SOCKS5_PROXY_PROTOCOL"
-        if proxy.get("protocol", protocol) != protocol:
-            raise ValueError("Mita outbound supports only SOCKS5")
-        port = proxy.get("port")
-        if type(port) is not int or not 1 <= port <= 65535:
-            raise ValueError("proxy port must be an integer between 1 and 65535")
-        host = proxy.get("host")
-        if not isinstance(host, str):
-            raise ValueError("proxy host must be a string")
-        try:
-            host = str(ipaddress.ip_address(host))
-        except ValueError:
-            host = normalize_egress_domain(host)
-        entry = {"name": name, "protocol": protocol, "host": host, "port": port}
-        if "socks5Authentication" in proxy:
-            auth = proxy["socks5Authentication"]
-            object_fields(auth, {"user", "password"}, "SOCKS5 authentication")
-            for key in ("user", "password"):
-                field = auth.get(key)
-                if not isinstance(field, str) or not field or len(field.encode("utf-8", errors="replace")) > 255 or any(
-                    ord(char) < 32 or ord(char) == 127 or 0xD800 <= ord(char) <= 0xDFFF for char in field
-                ):
-                    raise ValueError("SOCKS5 credentials must be 1 to 255 UTF-8 bytes without control characters")
-            entry["socks5Authentication"] = auth.copy()
-        proxies.append(entry)
-
-    rules = []
-    for rule in items(value, "rules", 128):
-        object_fields(rule, {"name", "domainNames", "ipRanges", "geoUrls", "action", "proxyNames"}, "Rule")
-        rule_name = rule.get("name", "")
-        if not isinstance(rule_name, str) or len(rule_name.strip()) > EGRESS_RULE_NAME_MAX or any(
-            ord(char) < 32 or ord(char) == 127 for char in rule_name
-        ):
-            raise ValueError(f"list names must be at most {EGRESS_RULE_NAME_MAX} characters without control characters")
-        rule_name = rule_name.strip()
-        # A domain already covers its subdomains, so "*.ru" and ".ru" mean the same as "ru".
-        domains = list(dict.fromkeys(
-            normalize_egress_domain(strip_domain_wildcard(v), wildcard=True)
-            for v in items(rule, "domainNames", destination_limit)))
-        ranges = []
-        for value in items(rule, "ipRanges", destination_limit):
-            if not isinstance(value, str) or (value != "*" and "/" not in value):
-                raise ValueError("IP ranges must be CIDR strings or *")
-            ranges.append("*" if value == "*" else str(ipaddress.ip_network(value, strict=False)))
-        geo_urls = geo.normalize_geo_urls(rule["geoUrls"]) if "geoUrls" in rule else []
-        if not domains and not ranges and not geo_urls:
-            raise ValueError("each rule needs a domain, an IP range or a GitHub list")
-        action = rule.get("action")
-        if action not in ("PROXY", "DIRECT", "REJECT"):
-            raise ValueError("rule action must be PROXY, DIRECT, or REJECT")
-        references = items(rule, "proxyNames", 32)
-        if action == "PROXY":
-            if not references:
-                raise ValueError("PROXY rule must reference defined proxies")
-            for ref in references:
-                if not isinstance(ref, str) or (ref not in names and ref not in extra_proxy_names):
-                    label = f" {rule_name!r}" if rule_name else ""
-                    raise ValueError(f"rule{label} uses outbound {ref!r}, which is not defined")
-        elif references:
-            raise ValueError("only PROXY rules may reference proxies")
-        entry = {"domainNames": domains, "ipRanges": ranges, "action": action, "proxyNames": references}
-        if geo_urls:
-            entry["geoUrls"] = geo_urls
-        if rule_name:
-            entry = {"name": rule_name, **entry}
-        rules.append(entry)
-    return {"proxies": proxies, "rules": rules}
+def normalize_egress(value, *, extra_proxy_names=()):
+    return helper.run("egress-normalize", {"egress": value, "outbound_names": list(extra_proxy_names)})
 
 
 # ---------- sing-box routing ----------
@@ -157,26 +37,12 @@ def egress_extra_proxy_names(settings):
 
 def routing_policies(settings):
     """Validated routing policies (stored as egress rules for compatibility)."""
-    egress = settings.get("egress") or {}
-    if egress.get("proxies"):
-        raise ValueError("SOCKS5 proxies are added in the Outbounds tab now (socks5:// link)")
-    rules = normalize_egress({"rules": egress.get("rules", [])},
-                             extra_proxy_names=egress_extra_proxy_names(settings))["rules"]
-    for rule in rules:
-        label = f" {rule['name']!r}" if rule.get("name") else ""
-        if "*" in rule["domainNames"] or "*" in rule["ipRanges"]:
-            raise ValueError(f"policy{label}: use 'Everything else' instead of *")
-        if rule["action"] == "PROXY" and len(rule["proxyNames"]) != 1:
-            raise ValueError(f"policy{label} must use exactly one outbound")
-    return rules
+    return helper.run("egress-policies", {"egress": settings.get("egress") or {},
+                                          "outbound_names": list(egress_extra_proxy_names(settings))})
 
 
 def normalize_routing_final(value, settings):
-    if value is None or value == "":
-        value = "direct"
-    if not isinstance(value, str) or (value not in FINAL_TARGETS and value not in egress_extra_proxy_names(settings)):
-        raise ValueError("'Everything else' must be direct, block or a saved outbound")
-    return value
+    return helper.run("egress-final", {"value": value, "outbound_names": list(egress_extra_proxy_names(settings))})
 
 
 def routing_final(settings):

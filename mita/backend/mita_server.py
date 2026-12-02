@@ -3,11 +3,8 @@ import os
 import re
 import secrets
 import subprocess
-import urllib.error
-import urllib.parse
-import urllib.request
 
-from . import backups, geo, outbounds, routing, storage
+from . import backups, geo, helper, outbounds, routing, storage
 
 
 def migrate_users():
@@ -38,50 +35,11 @@ def migrate_users():
 
 
 def normalize_base_url(value):
-    value = str(value or "").strip().rstrip("/")
-    parsed = urllib.parse.urlsplit(value)
-    if (
-        parsed.scheme not in ("http", "https")
-        or not parsed.hostname
-        or parsed.username is not None
-        or parsed.password is not None
-        or parsed.query
-        or parsed.fragment
-        or any(character.isspace() for character in value)
-    ):
-        raise ValueError("subscription_base_url must be an http(s) URL without credentials, query or fragment")
-    try:
-        _ = parsed.port  # Reject malformed port values before persisting.
-    except ValueError as exc:
-        raise ValueError("invalid subscription_base_url port") from exc
-    return value
+    return helper.run("base-url", {"value": value})
 
 
 def normalize_contact_email(value):
-    """Validate the optional public contact address before saving or displaying it."""
-    if not isinstance(value, str):
-        raise ValueError("invalid contact_email")
-    address = value.strip()
-    if not address:
-        return ""
-    if len(address) > 254 or not storage.CONTACT_EMAIL_RE.fullmatch(address):
-        raise ValueError("invalid contact_email")
-    local, domain = address.rsplit("@", 1)
-    if (
-        len(local) > 64
-        or local.startswith(".")
-        or local.endswith(".")
-        or ".." in local
-        or len(domain) > 253
-    ):
-        raise ValueError("invalid contact_email")
-    labels = domain.split(".")
-    if len(labels) < 2 or any(
-        not label or len(label) > 63 or label.startswith("-") or label.endswith("-")
-        for label in labels
-    ) or not labels[-1].isalpha() or len(labels[-1]) < 2:
-        raise ValueError("invalid contact_email")
-    return address
+    return helper.run("contact-email", {"value": value})
 
 
 def initialize():

@@ -2,13 +2,12 @@
 import base64
 import contextlib
 import http.client
+import http.server
 import importlib.util
 import hashlib
-import ipaddress
 import os
-import smtplib
+import shutil
 import subprocess
-import urllib
 from datetime import datetime, timezone
 import sys
 import io
@@ -27,7 +26,70 @@ from unittest import mock
 
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "mita"))
-from backend import admin_api, backups, client_catalog, geo, http_base, hysteria, log_forwarder, mita_server, notify, outbound_health, outbound_subscriptions, outbounds, postgres, routing, storage, subscription_feed, traffic_stats  # noqa: E402
+from backend import admin_api, backups, client_catalog, geo, helper, http_base, hysteria, log_forwarder, mita_server, notify, outbound_health, outbound_subscriptions, outbounds, postgres, routing, storage, subscription_feed, traffic_stats  # noqa: E402
+
+
+HELPER_SOURCE = Path(__file__).resolve().parents[1] / "mita" / "helper"
+
+
+def setUpModule():
+    if os.environ.get("MITA_HELPER_BIN"):
+        return
+    go = shutil.which("go")
+    if go is None:
+        raise RuntimeError("Install Go or set MITA_HELPER_BIN to a built mita/helper binary")
+    out = tempfile.mkdtemp(prefix="mita-helper-")
+    binary = os.path.join(out, "mita-helper")
+    subprocess.run([go, "build", "-o", binary, "."], cwd=HELPER_SOURCE, check=True)
+    os.environ["MITA_HELPER_BIN"] = binary
+
+
+def capture_helper_sends(*commands):
+    real = helper.run
+    sent = []
+
+    def run(command, payload):
+        if command in commands:
+            sent.append((command, payload))
+            return None
+        return real(command, payload)
+    return mock.patch.object(helper, "run", side_effect=run), sent
+
+
+@contextlib.contextmanager
+def serve_geo(json_list=None, dat=None):
+    calls = SimpleNamespace(json=mock.Mock(side_effect=json_list), dat=mock.Mock(side_effect=dat))
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_GET(self):
+            url = "https://" + self.path.lstrip("/")
+            try:
+                if url.endswith(".dat"):
+                    body, kind = calls.dat(url), "application/octet-stream"
+                else:
+                    body, kind = json.dumps(calls.json(url)).encode(), "application/json"
+                status = 200
+            except ValueError as exc:
+                body, kind, status = str(exc).encode(), "text/plain", 404 if "404" in str(exc) else 503
+            self.send_response(status)
+            self.send_header("Content-Type", kind)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    origin = f"http://127.0.0.1:{server.server_address[1]}"
+    try:
+        with mock.patch.dict(os.environ, {"MITA_HELPER_TEST_GEO_ORIGIN": origin}):
+            yield calls
+    finally:
+        server.shutdown()
+        server.server_close()
 
 
 class AdminAPITests(unittest.TestCase):
@@ -273,20 +335,33 @@ class AdminAPITests(unittest.TestCase):
         settings = {"enabled": True, "bot_token": "123:example-token", "chat_ids": ["-100123", "@alerts"],
                     "outbound": "nl"}
         entry = {"name": "nl", "port": 1081, "password": "local"}
-        with mock.patch.object(outbounds, "outbound_entries", return_value=[entry]) as entries, \
-                mock.patch.object(notify, "OutboundHTTPSConnection") as proxy, \
-                mock.patch.object(notify, "HTTPSConnection") as direct:
-            response = proxy.return_value.getresponse.return_value
-            response.status = 200
-            response.read.return_value = b'{"ok":true}'
+        helper, sent = capture_helper_sends("telegram-send")
+        with mock.patch.object(outbounds, "outbound_entries", return_value=[entry]) as entries, helper:
             notify.send_telegram_message(settings, "test")
-            self.assertEqual(proxy.call_count, 2)
-            self.assertEqual([json.loads(call.args[2])["chat_id"] for call in
-                              proxy.return_value.request.call_args_list], ["-100123", "@alerts"])
+            self.assertEqual(sent, [("telegram-send", {"settings": settings, "message": "test",
+                                                       "outbound": {"port": 1081, "password": "local"}})])
             entries.return_value = []
             with self.assertRaisesRegex(OSError, "no longer exists"):
                 notify.send_telegram_message(settings, "test")
-            direct.assert_not_called()
+            self.assertEqual(len(sent), 1)
+
+    def test_notification_helper_errors_map_to_python_exceptions(self):
+        with self.assertRaisesRegex(ValueError, "^invalid Telegram bot token$"):
+            notify.validate_telegram_settings({"enabled": True, "bot_token": "bad", "chat_ids": [], "outbound": ""})
+        with self.assertRaisesRegex(ValueError, "a Telegram bot token and at least one chat ID are required"):
+            notify.send_telegram_message({"enabled": True, "bot_token": "", "chat_ids": [], "outbound": ""}, "x")
+        with self.assertRaisesRegex(OSError, "^SMTP delivery failed"):
+            notify.send_smtp_message({**notify.SMTP_DEFAULTS, "host": "127.0.0.1", "port": 1,
+                                      "sender": "a@example.com", "recipient": "b@example.com"}, "x")
+        with mock.patch.dict(os.environ, {"MITA_HELPER_BIN": "/nonexistent/mita-notify"}), \
+                self.assertRaisesRegex(OSError, "Mita helper did not run"):
+            notify.normalize_telegram_chat_ids(["-1"])
+        broken = Path(self.temp.name) / "broken-helper"
+        broken.write_text("#!/bin/sh\necho panic >&2\nexit 2\n")
+        broken.chmod(0o755)
+        with mock.patch.dict(os.environ, {"MITA_HELPER_BIN": str(broken)}), \
+                self.assertRaisesRegex(OSError, "Mita helper failed"):
+            notify.normalize_telegram_chat_ids(["-1"])
 
     def test_telegram_alerts_retry_only_failed_chats_and_name_the_server(self):
         channel = outbound_health.OutboundAlertChannel(mock.Mock())
@@ -374,8 +449,10 @@ class AdminAPITests(unittest.TestCase):
         body = {"enabled": True, "host": "smtp.example.com", "port": 587, "security": "starttls",
                 "sender": "mita@example.com", "recipient": "admin@example.com",
                 "username": "mita", "password": "smtp-secret"}
-        with mock.patch.object(notify, "NOTIFICATIONS_PATH", path), mock.patch.object(smtplib, "SMTP") as smtp:
-            self.assertEqual(self.call("PUT", smtp_path, {**body, "recipient": "bad-address"})[0], 400)
+        helper, sent = capture_helper_sends("smtp-send")
+        with mock.patch.object(notify, "NOTIFICATIONS_PATH", path), helper:
+            self.assertEqual(self.call("PUT", smtp_path, {**body, "recipient": "bad-address"}),
+                             (400, {"error": "enter a single valid email address for recipient"}))
             status, public = self.call("PUT", smtp_path, body)
             self.assertEqual(status, 200)
             self.assertNotIn("password", public)
@@ -385,11 +462,7 @@ class AdminAPITests(unittest.TestCase):
             })[0], 200)
             self.assertEqual(self.call("GET", smtp_path), (200, public))
             self.assertEqual(self.call("POST", smtp_path + "/test", {}), (200, {"sent": True}))
-            smtp.assert_called_once_with("smtp.example.com", 587, timeout=5)
-            client = smtp.return_value
-            self.assertEqual([call[0] for call in client.method_calls], ["starttls", "login", "send_message", "close"])
-            client.login.assert_called_once_with("mita", "smtp-secret")
-            self.assertEqual(client.send_message.call_args.args[0]["To"], "admin@example.com")
+            self.assertEqual(sent, [("smtp-send", {"settings": body, "message": "Mita: SMTP test notification."})])
 
     @unittest.skipUnless(outbound_subscriptions.yaml, "PyYAML is required for Clash YAML import tests")
     def test_subscription_preview_requires_auth_and_imports_grouped_clash_servers(self):
@@ -1016,11 +1089,11 @@ proxy-groups:
         policy = {"name": "Geo", "geoUrls": [url.replace("raw.githubusercontent.com/owner/repo/main",
                                                          "github.com/owner/repo/blob/main"), "geoip:telegram"], "action": "REJECT"}
         ip_set = {"version": 2, "rules": [{"ip_cidr": ["149.154.160.0/20"]}]}
-        with mock.patch.object(geo, "fetch_geo_json", side_effect=lambda item: ip_set if "geoip" in item else rule_set) as fetch:
+        with serve_geo(lambda item: ip_set if "geoip" in item else rule_set) as fetch:
             self.assertEqual(self.call("PUT", "/api/settings", {"egress": {"rules": [policy]}})[0], 200)
-            self.assertEqual(fetch.call_count, 2)
+            self.assertEqual(fetch.json.call_count, 2)
             self.assertEqual(self.call("PUT", "/api/settings", {"egress": {"rules": [policy]}})[0], 200)
-            self.assertEqual(fetch.call_count, 2, "stored lists are not downloaded again")
+            self.assertEqual(fetch.json.call_count, 2, "stored lists are not downloaded again")
         settings = storage.get_settings()
         self.assertEqual(self.rule_set(url), rule_set, "nothing is dropped")
         config = routing.sing_box_config(settings)
@@ -1033,19 +1106,18 @@ proxy-groups:
 
         replace.reset_mock()
         changed = {"version": 2, "rules": [{"domain_suffix": ["new.example"]}]}
-        with mock.patch.object(geo, "fetch_geo_json", side_effect=lambda item: ip_set if "geoip" in item else changed):
+        with serve_geo(lambda item: ip_set if "geoip" in item else changed):
             geo.refresh_geo_sources()
         self.assertEqual(self.rule_set(url), changed)
         replace.assert_called_once()  # new content is a new file: sing-box restarts on it
         replace.reset_mock()
-        with mock.patch.object(geo, "fetch_geo_json", side_effect=ValueError("offline")):
+        with serve_geo(ValueError("offline")):
             geo.refresh_geo_sources()
         replace.assert_not_called()
         other = dict(policy, geoUrls=["geosite:nope"])
-        with mock.patch.object(geo, "fetch_geo_json", side_effect=ValueError("could not download geosite:nope: HTTP 404")):
+        with serve_geo(ValueError("HTTP 404")):
             status, data = self.call("PUT", "/api/settings", {"egress": {"rules": [other]}})
-        self.assertEqual(status, 400)
-        self.assertIn("geosite:nope", data["error"])
+        self.assertEqual((status, data["error"]), (400, "could not download geosite:nope: HTTP 404 (no such category?)"))
         self.assertEqual(self.call("PUT", "/api/settings", {"egress": {"rules": []}})[0], 200)
         self.assertEqual(storage.get_settings()["geo_snapshots"], {})
 
@@ -1055,24 +1127,23 @@ proxy-groups:
         dat.write_bytes(geosite_dat([("RU-BLOCKED", [(2, "blocked.example", []), (1, "^re$", [])])]))
         source = "https://github.com/runetfreedom/russia-v2ray-rules-dat/releases/latest/download/geosite.dat"
         policy = {"name": "RU", "geoUrls": ["geosite:ru-blocked"], "action": "REJECT"}
-        with mock.patch.object(geo, "fetch_geo_dat", return_value=dat) as fetch, \
-                mock.patch.object(geo, "fetch_geo_json") as json_download:
+        with serve_geo(dat=lambda url: dat.read_bytes()) as fetch:
             status, data = self.call("PUT", "/api/settings", {"geo_sources": {"geosite": source}, "egress": {"rules": [policy]}})
             self.assertEqual(status, 200, data)
-            fetch.assert_called_once_with("geosite", source)
-            json_download.assert_not_called()
+            fetch.dat.assert_called_once_with(source)
+            fetch.json.assert_not_called()
         key = geo.policy_geo_urls(storage.get_settings())[0]
         self.assertEqual(self.rule_set(key),
                          {"version": 2, "rules": [{"domain_suffix": ["blocked.example"], "domain_regex": ["^re$"]}]})
         self.assertEqual(storage.get_settings()["geo_snapshots"][key]["source"], source)
         missing = dict(policy, geoUrls=["geosite:nope"])
-        with mock.patch.object(geo, "fetch_geo_dat", return_value=dat):
+        with serve_geo(dat=lambda url: dat.read_bytes()):
             status, data = self.call("PUT", "/api/settings", {"egress": {"rules": [missing]}})
         self.assertEqual(status, 400)
         self.assertIn("geosite:nope: no category 'nope' in geosite.dat", data["error"])
-        with mock.patch.object(geo, "fetch_geo_json", return_value={"version": 2, "rules": [{"domain_suffix": ["m.example"]}]}) as json_download:
+        with serve_geo(lambda item: {"version": 2, "rules": [{"domain_suffix": ["m.example"]}]}) as fetch:
             self.assertEqual(self.call("PUT", "/api/settings", {"geo_sources": {}})[0], 200)
-            json_download.assert_called_once()
+            fetch.json.assert_called_once()
         self.assertEqual(storage.get_settings()["geo_snapshots"][key]["source"], "json")
 
     def test_restart_button_applies_saved_outbounds_without_container_restart(self):
@@ -1259,10 +1330,6 @@ proxy-groups:
                 geo.normalize_geo_urls([bad])
         with self.assertRaisesRegex(ValueError, "up to 8"):
             geo.normalize_geo_urls([f"geosite:c{i}" for i in range(9)])
-        missing = urllib.error.HTTPError(base + "geosite/nope.json", 404, "Not Found", {}, None)
-        with mock.patch.object(urllib.request.OpenerDirector, "open", side_effect=missing):
-            with self.assertRaisesRegex(ValueError, r"could not download geosite:nope: HTTP 404 \(no such category\?\)"):
-                geo.fetch_geo_json("geosite:nope")
 
     def test_github_geo_urls_and_rule_set_validation(self):
         self.assertEqual(geo.normalize_geo_urls([
@@ -1274,9 +1341,6 @@ proxy-groups:
                     "https://github.com/owner/repo/blob/main/%2e%2e/list.json"):
             with self.assertRaises(ValueError):
                 geo.normalize_geo_urls([url])
-        for bad in ({"rules": []}, {"version": 9, "rules": [{}]}, {"version": 2, "rules": "x"}, []):
-            with self.assertRaises(ValueError):
-                geo.validate_rule_set(bad, "x")
         self.assertEqual(geo.rule_set_counts({"version": 2, "rules": [
             {"domain": ["a"], "domain_suffix": "b", "ip_cidr": ["1.0.0.0/8", "2.0.0.0/8"]},
             {"type": "logical", "rules": [{"domain_keyword": ["k"]}]}]}), {"domains": 3, "ip_ranges": 2})
@@ -1953,50 +2017,8 @@ def geosite_dat(categories):
         for kind, value, attrs in domains)) for code, domains in categories)
 
 
-def geoip_dat(categories):
-    return b"".join(_pb(1, _pb(1, code) + b"".join(
-        _pb(2, _pb(1, ipaddress.ip_address(ip).packed) + _pb(2, prefix)) for ip, prefix in cidrs)
-        + (_pb(3, 1) if reverse else b"")) for code, cidrs, reverse in categories)
-
-
-class GeoDatTests(unittest.TestCase):
-    def setUp(self):
-        self.temp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.temp.cleanup)
-        self.dir = Path(self.temp.name)
-
-    def write(self, name, data):
-        path = self.dir / name
-        path.write_bytes(data)
-        return path
-
-    def test_read_geosite_and_geoip_categories(self):
-        site = self.write("geosite.dat", geosite_dat([
-            ("CN", [(2, "baidu.com", [])]),
-            ("RU-BLOCKED", [(2, "Blocked.example", []), (3, "Exact.example", []), (0, "keyword", []),
-                            (1, "^re$", []), (2, "cn-only.example", ["cn"])]),
-        ]))
-        self.assertEqual(geo.read_dat_category(site, "geosite", "ru-blocked"), {"version": 2, "rules": [{
-            "domain_keyword": ["keyword"], "domain_regex": ["^re$"],
-            "domain_suffix": ["blocked.example", "cn-only.example"], "domain": ["exact.example"]}]})
-        self.assertEqual(geo.read_dat_category(site, "geosite", "ru-blocked@cn"),
-                         {"version": 2, "rules": [{"domain_suffix": ["cn-only.example"]}]})
-        with self.assertRaisesRegex(ValueError, "no category 'missing'"):
-            geo.read_dat_category(site, "geosite", "missing")
-        ip = self.write("geoip.dat", geoip_dat([
-            ("RU-BLOCKED", [("198.51.100.7", 24), ("2001:db8::", 32), ("0.0.0.0", 0)], False),
-            ("REV", [("10.0.0.0", 8)], True),
-        ]))
-        self.assertEqual(geo.read_dat_category(ip, "geoip", "ru-blocked"),
-                         {"version": 2, "rules": [{"ip_cidr": ["198.51.100.0/24", "2001:db8::/32"]}]})
-        with self.assertRaisesRegex(ValueError, "reverse-match"):
-            geo.read_dat_category(ip, "geoip", "rev")
-        with self.assertRaisesRegex(ValueError, "corrupt|empty"):
-            geo.read_dat_category(self.write("bad.dat", b"\x0a\xff\xff\xff\xff\x0f"), "geosite", "x")
-        with self.assertRaisesRegex(ValueError, "empty"):
-            geo.read_dat_category(self.write("empty.dat", b""), "geosite", "x")
-
-    def test_geo_sources_validation_and_redirects(self):
+class GeoSourceTests(unittest.TestCase):
+    def test_geo_sources_validation(self):
         url = "https://github.com/runetfreedom/russia-v2ray-rules-dat/releases/latest/download/geosite.dat"
         self.assertEqual(geo.normalize_geo_sources({"geosite": f" {url} ", "geoip": ""}), {"geosite": url})
         for bad in ("http://github.com/a/b/geosite.dat", "https://evil.example/geosite.dat",
@@ -2006,38 +2028,6 @@ class GeoDatTests(unittest.TestCase):
                 geo.normalize_geo_sources({"geosite": bad})
         with self.assertRaises(ValueError):
             geo.normalize_geo_sources({"other": url})
-        handler = geo.GeoDatRedirects()
-        request = urllib.request.Request(url)
-        self.assertIsNone(handler.redirect_request(request, None, 302, "Found", {}, "https://evil.example/x.dat"))
-        self.assertIsNotNone(handler.redirect_request(
-            request, None, 302, "Found", {}, "https://release-assets.githubusercontent.com/x"))
-
-    def test_fetch_geo_dat_caches_daily_and_redownloads_on_change(self):
-        payloads = []
-
-        class Response(io.BytesIO):
-            def __enter__(self):
-                return self
-
-        class Opener:
-            def open(self, request, timeout):
-                payloads.append(request.full_url)
-                return Response(b"DATA-" + str(len(payloads)).encode())
-
-        with mock.patch.object(storage, "DATA_DIR", self.dir), \
-                mock.patch.object(urllib.request, "build_opener", return_value=Opener()):
-            url = "https://github.com/o/r/releases/latest/download/geosite.dat"
-            path = geo.fetch_geo_dat("geosite", url)
-            self.assertEqual(path.read_bytes(), b"DATA-1")
-            geo.fetch_geo_dat("geosite", url)
-            self.assertEqual(len(payloads), 1, "cached copy is reused within a day")
-            self.assertEqual(geo.fetch_geo_dat("geosite", url, force=True).read_bytes(), b"DATA-2")
-            geo.fetch_geo_dat("geosite", url.replace("o/r", "o/other"))
-            self.assertEqual(len(payloads), 3, "a different URL is downloaded")
-            self.assertEqual(geo.geo_dat_status()["geosite"]["bytes"], 6)
-            with mock.patch.object(geo, "GEO_DAT_MAX_BYTES", 3), self.assertRaisesRegex(ValueError, "exceeds"):
-                geo.fetch_geo_dat("geoip", "https://github.com/o/r/releases/latest/download/geoip.dat")
-            self.assertFalse((self.dir / "geo-cache" / "geoip.dat").exists())
 
 
 class RouterConfigRenderTests(unittest.TestCase):

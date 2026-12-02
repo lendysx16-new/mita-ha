@@ -14,7 +14,7 @@ import urllib.parse
 import urllib.request
 from http import HTTPStatus
 
-from . import backups, geo, http_base, hysteria, log_forwarder, mita_server, notify, outbound_health, outbound_subscriptions, outbounds, routing, storage, subscription_feed, traffic_stats, validation
+from . import backups, geo, helper, http_base, hysteria, log_forwarder, mita_server, notify, outbound_health, outbound_subscriptions, outbounds, routing, storage, subscription_feed, traffic_stats, validation
 
 
 def public_outbound(entry):
@@ -661,93 +661,18 @@ class AdminHandler(http_base.CommonHandler):
 
     def route_update_settings(self):
         body = self.read_json(max_bytes=4 * 1024 * 1024)  # domain lists can be large
-        downloaded = {}
-        if "egress" in body or "geo_sources" in body:
-            # Download lists that are new or whose source changed before taking the lock;
-            # a large geosite.dat can take a while.
-            current = storage.get_settings()
-            sources = geo.normalize_geo_sources(body["geo_sources"]) if "geo_sources" in body \
-                else current.get("geo_sources") or {}
-            if "egress" in body:
-                rules = (body["egress"].get("rules") if isinstance(body["egress"], dict) else None) or []
-                items = geo.policy_geo_urls({"egress": {"rules": [
-                    dict(rule, geoUrls=geo.normalize_geo_urls(rule["geoUrls"]))
-                    for rule in rules if isinstance(rule, dict) and "geoUrls" in rule
-                ]}})
-            else:
-                items = geo.policy_geo_urls(current)
-            for item in geo.stale_geo_snapshots(items, current.get("geo_snapshots", {}), sources):
-                downloaded[item] = geo.download_geo_snapshot(item, sources)
+        downloaded = geo.prefetch_geo_snapshots(body, storage.get_settings())
         with storage.LOCK:
             settings = storage.get_settings()
             previous = copy.deepcopy(settings)
-            host = body.get("public_mieru_host", settings.get("public_mieru_host", ""))
-            host = host.strip() if isinstance(host, str) else ""
-            if not host or "/" in host or any(c.isspace() for c in host) or len(host) > 253:
-                raise ValueError("invalid public_mieru_host")
-            port = validation.parse_int(body, "public_mieru_port", int(settings.get("public_mieru_port", 8443)), 1, 65535)
-            base = mita_server.normalize_base_url(body.get("subscription_base_url", settings.get("subscription_base_url", "")))
             old_log_level = str(settings.get("log_level", "INFO"))
-            if "log_level" in body:
-                log_level = str(body["log_level"]).upper().strip()
-                if log_level not in {"FATAL", "ERROR", "WARN", "INFO", "DEBUG", "TRACE"}:
-                    raise ValueError("invalid log_level")
-                settings["log_level"] = log_level
-            if "postgres_dsn" in body:
-                postgres_dsn = body["postgres_dsn"]
-                if postgres_dsn is None:
-                    postgres_dsn = ""
-                if not isinstance(postgres_dsn, str):
-                    raise ValueError("postgres_dsn must be a string")
-                postgres_dsn = postgres_dsn.strip()
-                if len(postgres_dsn) > 4096:
-                    raise ValueError("postgres_dsn is too long")
-                settings["postgres_dsn"] = postgres_dsn
-            if "contact_email" in body:
-                settings["contact_email"] = mita_server.normalize_contact_email(body["contact_email"])
-            if "hysteria2_enabled" in body:
-                if not isinstance(body["hysteria2_enabled"], bool):
-                    raise ValueError("hysteria2_enabled must be a boolean")
-                settings["hysteria2_enabled"] = body["hysteria2_enabled"]
-            if "hysteria2_host" in body or "hysteria2_sni" in body:
-                for key in ("hysteria2_host", "hysteria2_sni"):
-                    value = body.get(key, settings.get(key, ""))
-                    if not isinstance(value, str) or len(value) > 253 or any(c.isspace() for c in value) or "/" in value:
-                        raise ValueError(f"invalid {key}")
-                    settings[key] = value.strip()
-            if "hysteria2_port" in body:
-                settings["hysteria2_port"] = validation.parse_int(body, "hysteria2_port", 443, 1, 65535)
-            if "postgres_outbound" in body:
-                via = body["postgres_outbound"] or ""
-                if not isinstance(via, str):
-                    raise ValueError("postgres_outbound must be an outbound name or empty")
-                settings["postgres_outbound"] = via
-
-            if "geo_sources" in body:
-                settings["geo_sources"] = geo.normalize_geo_sources(body["geo_sources"])
-                snapshots = {**settings.get("geo_snapshots", {}), **downloaded}
-                if geo.stale_geo_snapshots(geo.policy_geo_urls(settings), snapshots, settings["geo_sources"]):
-                    raise ValueError("a Geo list changed while saving; save again")
-                settings["geo_snapshots"] = snapshots
-            if "egress" in body:
-                settings["egress"] = routing.normalize_egress(
-                    body["egress"], extra_proxy_names=routing.egress_extra_proxy_names(settings))
-                used = set(geo.policy_geo_urls(settings))
-                snapshots = {**settings.get("geo_snapshots", {}), **downloaded}
-                if geo.stale_geo_snapshots(used, snapshots, settings.get("geo_sources") or {}):
-                    raise ValueError("a Geo list changed while saving; save again")
-                settings["geo_snapshots"] = {url: snap for url, snap in snapshots.items() if url in used}
-            if "routing_final" in body:
-                settings["routing_final"] = routing.normalize_routing_final(body["routing_final"], settings)
-            routing_changed = any(
-                key in body for key in ("egress", "geo_sources", "routing_final", "postgres_outbound")) or (
-                "postgres_dsn" in body and bool(settings.get("postgres_outbound")))
+            names = routing.egress_extra_proxy_names(settings) if "egress" in body or "routing_final" in body else ()
+            update = helper.run("settings-update", {
+                "body": body, "settings": settings, "downloaded": downloaded, "outbound_names": list(names),
+                "data_dir": str(storage.DATA_DIR)})
+            settings, routing_changed = update["settings"], update["routing_changed"]
             if routing_changed:
                 routing.managed_egress(settings)
-
-            settings["public_mieru_host"] = host
-            settings["public_mieru_port"] = port
-            settings["subscription_base_url"] = base
             reload_output = ""
             if routing_changed:
                 # Policies live in sing-box: restart it with the new rules (Mita keeps running).

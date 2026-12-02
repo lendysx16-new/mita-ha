@@ -27,6 +27,13 @@ RUN patch --batch --fuzz=0 -p1 < /tmp/traffic-history.patch \
     && go test ./pkg/cli -run TestWriteUserTrafficHistory \
     && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/mita ./cmd/mita
 
+FROM golang:1.25-bookworm AS helper-builder
+WORKDIR /src
+COPY helper/ ./
+RUN go vet ./... \
+    && go test ./... \
+    && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/mita-helper .
+
 FROM debian:bookworm-slim AS awgm-box-downloader
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates curl \
@@ -66,6 +73,7 @@ RUN apt-get update \
 
 COPY --from=mita-routed-builder /out/mita /usr/bin/mita
 COPY --from=awgm-box-downloader /usr/local/bin/awgm-box /usr/local/bin/awgm-box
+COPY --from=helper-builder /out/mita-helper /usr/local/bin/mita-helper
 COPY run-backend.sh /run-backend.sh
 COPY webapp.py /app/webapp.py
 COPY backend/ /app/backend/

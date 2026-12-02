@@ -1,0 +1,82 @@
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"sort"
+
+	"mita/helper/egress"
+	"mita/helper/errs"
+	"mita/helper/geo"
+	"mita/helper/notify"
+	"mita/helper/settings"
+)
+
+type Handler = func(json.RawMessage) (any, error)
+
+func commands() map[string]Handler {
+	all := map[string]Handler{}
+	for _, group := range []map[string]Handler{
+		notify.Commands, egress.Commands, geo.Commands, settings.Commands,
+	} {
+		for name, handler := range group {
+			all[name] = handler
+		}
+	}
+	return all
+}
+
+func run(command string, raw json.RawMessage) (any, error) {
+	handler, ok := commands()[command]
+	if !ok {
+		return nil, fmt.Errorf("unknown command %q", command)
+	}
+	return handler(raw)
+}
+
+func usage() {
+	names := make([]string, 0)
+	for name := range commands() {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	fmt.Fprintln(os.Stderr, "usage: mita-helper COMMAND < request.json")
+	fmt.Fprintln(os.Stderr, "commands:", names)
+}
+
+func main() {
+	if len(os.Args) != 2 {
+		usage()
+		os.Exit(2)
+	}
+
+	raw, err := io.ReadAll(io.LimitReader(os.Stdin, 64<<20))
+	if err == nil && !json.Valid(raw) {
+		err = errors.New("request is not JSON")
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "mita-helper: invalid request:", err)
+		os.Exit(2)
+	}
+	result, err := run(os.Args[1], raw)
+	out := json.NewEncoder(os.Stdout)
+	out.SetEscapeHTML(false)
+	var invalid errs.Invalid
+	var delivery errs.Delivery
+	switch {
+	case err == nil:
+		_ = out.Encode(map[string]any{"result": result})
+	case errors.As(err, &invalid):
+		_ = out.Encode(map[string]string{"kind": "invalid", "error": invalid.Msg})
+		os.Exit(1)
+	case errors.As(err, &delivery):
+		_ = out.Encode(map[string]string{"kind": "delivery", "error": delivery.Msg})
+		os.Exit(1)
+	default:
+		fmt.Fprintln(os.Stderr, "mita-helper:", err)
+		os.Exit(2)
+	}
+}

@@ -23,7 +23,6 @@ DEVICE_ID_RE = re.compile(r"^[A-Fa-f0-9]{16}$")
 PASSWORD_MAX_LENGTH = 256
 # Placeholder shipped in config.yaml. It is public, so it must never become a live credential.
 PLACEHOLDER_PASSWORD = "change-this-password"
-CONTACT_EMAIL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._%+-]*@[A-Za-z0-9.-]+$")
 LOCK = threading.RLock()
 
 
