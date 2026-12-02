@@ -1,0 +1,6 @@
+services:
+  backend:
+    build:
+      context: ./mita
+      target: native-runtime
+    command: ["/usr/local/bin/mita-helper", "serve-backend"]

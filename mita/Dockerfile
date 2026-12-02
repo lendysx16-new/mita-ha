@@ -60,6 +60,23 @@ COPY --from=mita-routed-builder /out/mita /usr/bin/mita
 COPY --from=helper-builder /out/mita-helper /usr/local/bin/mita-helper
 CMD ["/usr/local/bin/mita-helper", "serve-mieru"]
 
+FROM debian:bookworm-slim AS native-runtime
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY --from=mita-routed-builder /out/mita /usr/bin/mita
+COPY --from=awgm-box-downloader /usr/local/bin/awgm-box /usr/local/bin/awgm-box
+COPY --from=helper-builder /out/mita-helper /usr/local/bin/mita-helper
+COPY subscription.html /app/subscription.html
+COPY web/ /app/web/
+COPY clients.json /app/clients.json
+
+HEALTHCHECK --interval=5s --timeout=2s --start-period=30s --retries=12 \
+    CMD ["/usr/local/bin/mita-helper", "healthcheck"]
+CMD ["/usr/local/bin/mita-helper", "serve-backend"]
+
 FROM debian:bookworm-slim
 
 RUN apt-get update \

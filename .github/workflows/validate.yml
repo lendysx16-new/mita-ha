@@ -158,6 +158,9 @@ jobs:
             | docker run --rm -i --network none --entrypoint /usr/local/bin/mita-helper mita-ci telegram-normalize \
             | grep -F '{"result":["-100123","@alerts"]}'
           docker build --target mita-runtime -t mita-server-ci mita
+          docker build --target native-runtime -t mita-native-ci mita
+          docker run --rm --network none --entrypoint /bin/sh mita-native-ci -c 'test -x /usr/local/bin/mita-helper && ! command -v python3'
+          docker run --rm --network none -e MITA_HTTP_DATA_DIR=/tmp/mita-native-init mita-native-ci /usr/local/bin/mita-helper init-backend
           docker run --rm --network none --entrypoint /bin/sh mita-server-ci -c 'test -x /usr/local/bin/mita-helper && ! command -v python3'
           docker build --target awgm-box-runtime -t awgm-box-ci mita
           docker run --rm --network none awgm-box-ci version
