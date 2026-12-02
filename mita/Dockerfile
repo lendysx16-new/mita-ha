@@ -76,26 +76,3 @@ COPY clients.json /app/clients.json
 HEALTHCHECK --interval=5s --timeout=2s --start-period=30s --retries=12 \
     CMD ["/usr/local/bin/mita-helper", "healthcheck"]
 CMD ["/usr/local/bin/mita-helper", "serve-backend"]
-
-FROM debian:bookworm-slim
-
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends bash ca-certificates python3 \
-    && rm -rf /var/lib/apt/lists/*
-
-COPY --from=mita-routed-builder /out/mita /usr/bin/mita
-COPY --from=awgm-box-downloader /usr/local/bin/awgm-box /usr/local/bin/awgm-box
-COPY --from=helper-builder /out/mita-helper /usr/local/bin/mita-helper
-COPY run-backend.sh /run-backend.sh
-COPY webapp.py /app/webapp.py
-COPY backend/ /app/backend/
-COPY subscription.html /app/subscription.html
-COPY web/ /app/web/
-COPY clients.json /app/clients.json
-
-RUN chmod 0755 /usr/bin/mita /run-backend.sh /app/webapp.py \
-    && chmod 0644 /app/subscription.html /app/clients.json
-
-HEALTHCHECK --interval=5s --timeout=2s --start-period=30s --retries=12 \
-    CMD python3 -c 'import socket; socket.create_connection(("127.0.0.1", 8098), timeout=2).close()' || exit 1
-CMD ["/run-backend.sh"]
