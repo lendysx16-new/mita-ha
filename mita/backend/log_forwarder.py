@@ -8,6 +8,7 @@ MITA_LOG_PATH = storage.DATA_DIR / "mita.log"
 LOG_FORWARD_STATE_PATH = storage.DATA_DIR / "log-forwarder-state.json"
 
 
+NATIVE_STATUS_PATH = None
 LOG_DB_STATUS_LOCK = threading.RLock()
 LOG_DB_STATUS = {
     "enabled": False,
@@ -24,6 +25,8 @@ def set_log_db_status(**values):
 
 
 def get_log_db_status():
+    if NATIVE_STATUS_PATH is not None:
+        return storage.load_json(NATIVE_STATUS_PATH, dict(LOG_DB_STATUS))
     with LOG_DB_STATUS_LOCK:
         return dict(LOG_DB_STATUS)
 
