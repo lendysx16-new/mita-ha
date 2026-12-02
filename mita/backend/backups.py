@@ -1,15 +1,13 @@
-"""Backup archives of the data directory: scheduled PostgreSQL copies and restore."""
 import contextlib
 import hashlib
-import io
 import json
 import os
 import shutil
-import tarfile
 import threading
+import tempfile
 import time
 
-from . import postgres, storage
+from . import helper, postgres, storage
 
 
 BACKUP_INTERVAL_SECONDS = 24 * 60 * 60
@@ -39,66 +37,27 @@ def get_backup_status():
 
 
 def build_backup_archive():
-    """Snapshot persistent operational data, excluding logs and Unix sockets.
-
-    The archive stores credentials and must be treated as confidential.
-    """
-    names = ("users.json", "settings.json", "mita-server.json", "hysteria2-traffic.json")
-    files = []
-    total = 0
-    with storage.LOCK:
-        for name in names:
-            path = storage.DATA_DIR / name
-            if not path.exists():
-                if name in ("users.json", "settings.json"):
-                    raise RuntimeError(f"backup required file missing: {name}")
-                continue
-            if not path.is_file() or path.is_symlink():
-                raise RuntimeError(f"unsafe backup path: {name}")
-            data = path.read_bytes()
-            total += len(data)
-            if total > BACKUP_MAX_UNCOMPRESSED_BYTES:
-                raise RuntimeError("backup exceeds maximum uncompressed size")
-            files.append((name, data))
-
-        metrics_root = storage.DATA_DIR / "mita-state"
-        if metrics_root.is_symlink():
-            raise RuntimeError("backup cannot include symlinked metrics")
-        if metrics_root.is_dir():
-            for path in sorted(metrics_root.rglob("*")):
-                if path.is_symlink():
-                    raise RuntimeError("backup cannot include symlinks")
-                if path.is_dir():
-                    continue
-                if not path.is_file():
-                    raise RuntimeError("backup contains unsupported file")
-                name = path.relative_to(storage.DATA_DIR).as_posix()
-                data = path.read_bytes()
-                total += len(data)
-                if total > BACKUP_MAX_UNCOMPRESSED_BYTES:
-                    raise RuntimeError("backup exceeds maximum uncompressed size")
-                files.append((name, data))
-
-    buffer = io.BytesIO()
-    with tarfile.open(fileobj=buffer, mode="w:gz") as archive:
-        for name, data in files:
-            info = tarfile.TarInfo(name=name)
-            info.mode = 0o600
-            info.size = len(data)
-            archive.addfile(info, io.BytesIO(data))
-    payload = buffer.getvalue()
-    return payload, [name for name, _ in files], hashlib.sha256(payload).hexdigest()
+    with tempfile.TemporaryDirectory(prefix="mita-backup-") as directory:
+        path = os.path.join(directory, "archive.tar.gz")
+        with open(path, "xb") as file:
+            os.fchmod(file.fileno(), 0o600)
+        try:
+            with storage.LOCK:
+                result = helper.run("backup-build", {
+                    "root": str(storage.DATA_DIR), "output": path, "limit": BACKUP_MAX_UNCOMPRESSED_BYTES,
+                })
+        except (ValueError, OSError) as exc:
+            raise RuntimeError(str(exc)) from exc
+        with open(path, "rb") as file:
+            payload = file.read()
+    return payload, result["names"], result["digest"]
 
 
 def save_postgres_backup(dsn, reason="scheduled"):
-    """Persist an atomic compressed snapshot and enforce bounded retention."""
     if postgres.psycopg2 is None:
         raise RuntimeError("psycopg2 is not installed")
     payload, names, digest = build_backup_archive()
     with contextlib.closing(postgres.pg_connect(dsn)) as connection:
-        # Explicit commit/rollback instead of `with connection:`: when the server drops
-        # the connection mid-transaction, the context manager's rollback raises
-        # InterfaceError ("connection already closed") and hides the real error.
         try:
             with connection.cursor() as cur:
                 cur.execute("""
@@ -134,7 +93,7 @@ def save_postgres_backup(dsn, reason="scheduled"):
             try:
                 connection.rollback()
             except Exception:
-                pass  # the connection is already gone; keep the original error
+                pass
             raise
     return {"reason": reason, "file_names": names, "sha256": digest, "count": count}
 
@@ -183,49 +142,14 @@ def restore_backup_archive(payload, checksum, dsn=None):
 
 
 def install_backup_archive(payload, dsn):
-    """Restore into an unused data directory while the server is stopped."""
-    json_types = {
-        "users.json": list,
-        "settings.json": dict,
-        "mita-server.json": dict,
-        "options.json": dict,
-        "hysteria2-traffic.json": dict,
-    }
-    root = storage.DATA_DIR / RESTORE_STAGE
-    root.mkdir(mode=0o700)
-    seen = set()
-    total = 0
-    with tarfile.open(fileobj=io.BytesIO(payload), mode="r|gz") as archive:
-        for member in archive:
-            name = member.name
-            parts = name.split("/")
-            if (name in seen or not member.isfile()
-                    or any(part in ("", ".", "..") for part in parts)
-                    or (name not in json_types
-                        and not (parts[0] == "mita-state" and len(parts) > 1))):
-                raise ValueError("backup contains an unsupported or duplicate path")
-            seen.add(name)
-            total += member.size
-            if total > BACKUP_MAX_UNCOMPRESSED_BYTES:
-                raise ValueError("backup exceeds maximum uncompressed size")
-            data = archive.extractfile(member).read()
-            if name in json_types:
-                value = json.loads(data)
-                if not isinstance(value, json_types[name]):
-                    raise ValueError("backup contains invalid JSON state")
-                if name == "settings.json" and dsn is not None:
-                    value["postgres_dsn"] = dsn
-                    data = json.dumps(value, ensure_ascii=False, indent=2).encode("utf-8")
-            path = root / name
-            path.parent.mkdir(parents=True, exist_ok=True)
-            with path.open("xb") as file:
-                file.write(data)
-            path.chmod(0o600)
-    if not {"users.json", "settings.json"} <= seen:
-        raise ValueError("backup is missing required state")
-
-    for path in root.iterdir():
-        path.rename(storage.DATA_DIR / path.name)
+    with tempfile.TemporaryDirectory(prefix="mita-restore-") as directory:
+        path = os.path.join(directory, "archive.tar.gz")
+        with open(path, "xb") as file:
+            os.fchmod(file.fileno(), 0o600)
+            file.write(payload)
+        helper.run("backup-install", {
+            "root": str(storage.DATA_DIR), "input": path, "dsn": dsn, "limit": BACKUP_MAX_UNCOMPRESSED_BYTES,
+        })
 
 
 def restore_postgres_backup(dsn, backup_id):
@@ -250,7 +174,6 @@ def restore_postgres_backup(dsn, backup_id):
 
 
 def backup_db_worker():
-    """Back up on every server start, then every 24h; retry failed jobs."""
     if postgres.psycopg2 is None:
         set_backup_status(last_error="psycopg2 is not installed")
         return
@@ -269,7 +192,7 @@ def backup_db_worker():
             set_backup_status(connected=False, last_error="")
             time.sleep(30)
             continue
-        if route != active_dsn:  # a new DSN or outbound: back up right away
+        if route != active_dsn:
             active_dsn = route
             next_backup_at = 0.0
             reason = "startup"
@@ -290,9 +213,7 @@ def backup_db_worker():
             next_backup_at = time.monotonic() + BACKUP_INTERVAL_SECONDS
             reason = "scheduled"
         except Exception as exc:
-            # Do not print exception details or the DSN: backup contains secrets.
             set_backup_status(connected=False, last_error=postgres.db_error_text(exc, dsn))
-            # On startup the backup worker can reach this point before awgm-box is ready.
             delay = BACKUP_ROUTE_RETRY_SECONDS if isinstance(exc, postgres.PgRouteError) else BACKUP_RETRY_SECONDS
             next_backup_at = time.monotonic() + delay
         time.sleep(1)
