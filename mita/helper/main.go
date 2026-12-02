@@ -13,6 +13,7 @@ import (
 
 	"mita/helper/adminapi"
 	"mita/helper/backup"
+	"mita/helper/backend"
 	"mita/helper/catalog"
 	"mita/helper/database"
 	"mita/helper/egress"
@@ -63,6 +64,18 @@ func usage() {
 }
 
 func main() {
+	if len(os.Args) >= 2 {
+		switch os.Args[1] {
+		case "serve-backend", "init-backend", "restore-postgres", "healthcheck":
+			ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
+			defer cancel()
+			if err := backend.Command(ctx, os.Args[1:]); err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(1)
+			}
+			return
+		}
+	}
 	if len(os.Args) == 3 && os.Args[1] == "background-worker" {
 		ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 		defer cancel()
