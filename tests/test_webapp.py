@@ -29,19 +29,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "mita"))
 from backend import admin_api, backups, client_catalog, geo, helper, http_base, hysteria, log_forwarder, mita_server, notify, outbound_health, outbound_subscriptions, outbounds, postgres, routing, storage, subscription_feed, traffic_stats  # noqa: E402
 
 
-HELPER_SOURCE = Path(__file__).resolve().parents[1] / "mita" / "helper"
+from _helper_setup import ensure_helper
 
 
-def setUpModule():
-    if os.environ.get("MITA_HELPER_BIN"):
-        return
-    go = shutil.which("go")
-    if go is None:
-        raise RuntimeError("Install Go or set MITA_HELPER_BIN to a built mita/helper binary")
-    out = tempfile.mkdtemp(prefix="mita-helper-")
-    binary = os.path.join(out, "mita-helper")
-    subprocess.run([go, "build", "-o", binary, "."], cwd=HELPER_SOURCE, check=True)
-    os.environ["MITA_HELPER_BIN"] = binary
+setUpModule = ensure_helper
 
 
 def capture_helper_sends(*commands):
