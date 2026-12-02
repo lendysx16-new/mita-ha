@@ -110,6 +110,7 @@ func (b *Bridge) Start(config json.RawMessage) error {
 		return err
 	}
 	cmd := exec.Command(b.binary, "run", "-c", path)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL}
 	// The Go worker owns the child. No command output or credentials enter RPC stdout.
 	if err := cmd.Start(); err != nil {
 		b.Stop()
