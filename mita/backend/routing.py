@@ -5,7 +5,7 @@ import os
 import secrets
 import socket
 import subprocess
-import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -283,95 +283,90 @@ def restart_mita():
 
 
 class SingBoxBridge:
-    """Run one sing-box process with a loopback SOCKS5 inbound per outbound."""
-
     def __init__(self):
-        self.process = None
+        self.worker = None
+        self.lock = threading.RLock()
+
+    def _ensure_worker(self):
+        if self.worker is None or self.worker.poll() is not None:
+            if self.worker is not None:
+                self.worker.stdin.close()
+                self.worker.stdout.close()
+            self.worker = subprocess.Popen(
+                [helper.helper_bin(), "awgm-worker"],
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1,
+                env={**os.environ, "MITA_AWGM_BINARY": str(outbounds.SING_BOX_BINARY)},
+            )
+        return self.worker
+
+    def _send(self, worker, value):
+        worker.stdin.write(json.dumps(value) + "\n")
+        worker.stdin.flush()
+
+    def _receive(self, worker):
+        line = worker.stdout.readline()
+        if not line:
+            raise OSError("awgm-box Go worker stopped unexpectedly")
+        try:
+            return json.loads(line)
+        except ValueError as exc:
+            raise OSError("invalid awgm-box worker response") from exc
+
+    def _call(self, action, config=None, previous=None, persist=None):
+        with self.lock:
+            worker = self._ensure_worker()
+            self._send(worker, {"action": action, "config": config, "previous": previous})
+            response = self._receive(worker)
+            original = None
+            if response.get("phase") == "persist":
+                try:
+                    persist()
+                except BaseException as exc:
+                    original = exc
+                self._send(worker, {"ok": original is None, "error": str(original) if original else ""})
+                response = self._receive(worker)
+            if response.get("phase") != "done":
+                raise OSError("invalid awgm-box worker response")
+            if response.get("error"):
+                if original is not None and response["error"] == str(original):
+                    raise original
+                raise ValueError(response["error"])
+            if original is not None:
+                raise original
+            return response
 
     def running(self):
-        return self.process is not None and self.process.poll() is None
-
-    @staticmethod
-    def stop_process(process):
-        if process is not None and process.poll() is None:
-            process.terminate()
-            try:
-                process.wait(timeout=3)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                process.wait()
+        with self.lock:
+            if self.worker is None or self.worker.poll() is not None:
+                return False
+            return self._call("running").get("running", False)
 
     def stop(self):
-        self.stop_process(self.process)
-        self.process = None
+        with self.lock:
+            worker = self.worker
+            if worker is None:
+                return
+            try:
+                if worker.poll() is None:
+                    self._call("stop")
+            finally:
+                self.worker = None
+                worker.stdin.close()
+                worker.stdout.close()
+                try:
+                    worker.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    worker.kill()
+                    worker.wait()
 
-    @staticmethod
-    def check(config):
-        try:
-            result = subprocess.run(
-                [str(outbounds.SING_BOX_BINARY), "check", "-c", "/dev/stdin"],
-                input=json.dumps(config), text=True, capture_output=True, timeout=10,
-            )
-        except (OSError, subprocess.TimeoutExpired) as exc:
-            raise ValueError("could not validate the awgm-box configuration") from exc
-        if result.returncode:
-            detail = (result.stderr or result.stdout).strip().splitlines()
-            raise ValueError("awgm-box rejected the configuration" + (f": {detail[-1][:300]}" if detail else ""))
+    def check(self, config):
+        self._call("check", config)
 
     def start(self, config):
-        ports = [inbound["listen_port"] for inbound in config["inbounds"]]
-        for port in ports:
-            try:
-                with socket.socket() as probe:
-                    probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-                    probe.bind(("127.0.0.1", port))
-            except OSError as exc:
-                raise ValueError(f"awgm-box needs loopback port {port} to be free") from exc
-
-        with tempfile.TemporaryDirectory(prefix="mita-awgm-box-") as directory:
-            path = Path(directory) / "config.json"
-            storage.write_json(path, config)
-            process = subprocess.Popen(
-                [str(outbounds.SING_BOX_BINARY), "run", "-c", str(path)],
-                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-            )
-            try:
-                pending = set(ports)
-                for _ in range(50):
-                    if process.poll() is not None:
-                        break
-                    for port in list(pending):
-                        try:
-                            with socket.create_connection(("127.0.0.1", port), timeout=0.1):
-                                pending.discard(port)
-                        except OSError:
-                            pass
-                    if not pending and process.poll() is None:
-                        self.process = process
-                        return
-                    time.sleep(0.1)
-            finally:
-                if self.process is not process:
-                    self.stop_process(process)
-        raise ValueError("awgm-box could not start its local SOCKS5 listeners")
+        self._call("start", config)
 
     def replace(self, updated, previous, persist):
-        """Switch to the updated config (None stops sing-box), or roll back to the previous one."""
-        if updated:
-            self.check(updated)
-        self.stop()
-        try:
-            if updated:
-                self.start(updated)
-            persist()
-        except (ValueError, OSError) as original:
-            self.stop()
-            if previous:
-                try:
-                    self.start(previous)
-                except (ValueError, OSError) as rollback:
-                    raise ValueError(f"{original}; previous awgm-box also failed to restart: {rollback}") from original
-            raise
+        self._call("replace", updated, previous, persist)
 
 
 SING_BOX = SingBoxBridge()
