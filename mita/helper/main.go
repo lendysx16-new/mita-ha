@@ -26,6 +26,7 @@ import (
 	"mita/helper/settings"
 	"mita/helper/store"
 	"mita/helper/traffic"
+	"mita/helper/worker"
 )
 
 type Handler = func(json.RawMessage) (any, error)
@@ -62,6 +63,14 @@ func usage() {
 }
 
 func main() {
+	if len(os.Args) == 3 && os.Args[1] == "background-worker" {
+		ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
+		defer cancel()
+		if err := worker.Run(ctx, os.Args[2], os.Getenv("MITA_HTTP_DATA_DIR"), os.Stdin, os.Stdout); err != nil {
+			os.Exit(1)
+		}
+		return
+	}
 	if len(os.Args) == 2 && os.Args[1] == "mieru-transaction" {
 		if err := mieru.ServeTransaction(os.Stdin, os.Stdout); err != nil {
 			os.Exit(1)
