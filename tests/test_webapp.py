@@ -1989,44 +1989,23 @@ class OutboundHealthWorkerTests(unittest.TestCase):
     GOOD = {"ok": True, "error": "", "latency_ms": 30, "checked_at": "now"}
     BAD = {"ok": False, "error": "timeout", "latency_ms": None, "checked_at": "now"}
 
-    def test_transient_failure_is_not_reported_down(self):
-        stop = mock.Mock()
-        stop.wait.return_value = False
-        with mock.patch.object(outbound_health, "check_outbound", return_value=self.GOOD) as probe, \
-                mock.patch("builtins.print"):
-            result = outbound_health.confirm_outbound_failures({"nl": self.BAD}, set(), stop)
-        self.assertEqual(result, {"nl": self.GOOD})
-        probe.assert_called_once_with("nl")
-        stop.wait.assert_called_once_with(outbound_health.HEALTH_CONFIRM_DELAY)
-
-    def test_down_requires_two_extra_checks_and_shutdown_interrupts(self):
-        stop = mock.Mock()
-        stop.wait.return_value = False
-        with mock.patch.object(outbound_health, "check_outbound", return_value=self.BAD) as probe, \
-                mock.patch("builtins.print"):
-            self.assertEqual(outbound_health.confirm_outbound_failures({"nl": self.BAD}, set(), stop), {"nl": self.BAD})
-            self.assertEqual(outbound_health.confirm_outbound_failures({"nl": self.BAD}, {"nl"}, stop), {"nl": self.BAD})
-        self.assertEqual(probe.call_count, 2)
-        self.assertEqual(stop.wait.call_count, 2)
-
-        stop.wait.reset_mock(return_value=True)
-        stop.wait.return_value = True
-        with mock.patch("builtins.print"):
-            self.assertIsNone(outbound_health.confirm_outbound_failures({"nl": self.BAD}, set(), stop))
-        self.assertEqual(stop.wait.call_count, 1)
-
-    def test_health_worker_rechecks_down_after_30_seconds(self):
-        stop = mock.Mock()
-        stop.wait.side_effect = [False, False, False, False, True]
-        stop.is_set.return_value = False
-        with mock.patch.object(outbound_health, "check_all_outbounds", side_effect=[{"nl": self.BAD}, {"nl": self.GOOD}]), \
-                mock.patch.object(outbound_health, "check_outbound", return_value=self.BAD), \
+    def test_native_health_publisher_discards_stale_results(self):
+        old = {"name": "nl", "port": 1081, "password": "old"}
+        current = {"name": "nl", "port": 1081, "password": "new"}
+        with mock.patch.object(storage, "LOCK", threading.RLock()), \
+                mock.patch.object(storage, "get_settings", return_value={"outbounds": [current]}), \
                 mock.patch.object(notify, "telegram_settings", return_value={"enabled": False}), \
                 mock.patch.object(notify, "smtp_settings", return_value={"enabled": False}), \
-                mock.patch("builtins.print"):
-            outbound_health.outbound_health_worker(stop)
-        self.assertEqual([call.args[0] for call in stop.wait.call_args_list],
-                         [15, 5, 5, 30, 300])
+                mock.patch.dict(outbound_health.OUTBOUND_HEALTH, {"removed": self.BAD}, clear=True):
+            publisher = outbound_health.NativeHealthPublisher()
+            stop = threading.Event()
+            self.assertEqual(publisher.publish({"nl": {"entry": old, "result": self.BAD}}, stop), [])
+            self.assertEqual(outbound_health.OUTBOUND_HEALTH, {})
+            self.assertEqual(publisher.publish({"nl": {"entry": current, "result": self.BAD}}, stop), ["nl"])
+            self.assertEqual(outbound_health.OUTBOUND_HEALTH, {"nl": self.BAD})
+            self.assertEqual(publisher.publish({"nl": {"entry": current, "result": self.GOOD}}, stop), [])
+            self.assertEqual(outbound_health.OUTBOUND_HEALTH, {"nl": self.GOOD})
+
 
 
 def _pb(field, value):
