@@ -19,6 +19,11 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "mita"))
 from backend import admin_api, http_base, hysteria, mita_server, public_api, routing, storage, subscription_feed, traffic_stats  # noqa: E402
 
+from _helper_setup import ensure_helper
+
+
+setUpModule = ensure_helper
+
 
 class HysteriaTests(unittest.TestCase):
     def setUp(self):
