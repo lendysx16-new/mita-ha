@@ -64,7 +64,7 @@ CMD ["python3", "/app/daemon.py"]
 FROM debian:bookworm-slim
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends bash ca-certificates python3 python3-psycopg2 \
+    && apt-get install -y --no-install-recommends bash ca-certificates python3 \
     && rm -rf /var/lib/apt/lists/*
 
 COPY --from=mita-routed-builder /out/mita /usr/bin/mita
