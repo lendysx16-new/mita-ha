@@ -107,7 +107,10 @@ def refresh_outbound_subscriptions(stop_event=None):
     with storage.LOCK:
         entries = outbounds.outbound_entries(storage.get_settings())
     results = collect_refresh_results(entries, datetime.now(timezone.utc))
+    apply_refresh_results(results, stop_event)
 
+
+def apply_refresh_results(results, stop_event=None):
     if not results or (stop_event is not None and stop_event.is_set()):
         return
     with storage.LOCK:
