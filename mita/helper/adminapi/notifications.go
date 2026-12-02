@@ -199,8 +199,12 @@ func notificationOutbound(root, name string) (object, error) {
 }
 
 func readBody(r *http.Request) (object, error) {
-	data, err := io.ReadAll(io.LimitReader(r.Body, 65537))
-	if err != nil || len(data) > 65536 {
+	return readLimitedBody(r, 65536)
+}
+
+func readLimitedBody(r *http.Request, limit int64) (object, error) {
+	data, err := io.ReadAll(io.LimitReader(r.Body, limit+1))
+	if err != nil || int64(len(data)) > limit {
 		return nil, errs.Invalidf("request size is invalid")
 	}
 	if len(data) == 0 {
