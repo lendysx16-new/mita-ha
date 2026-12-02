@@ -7,6 +7,8 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
+from . import helper
+
 
 SING_BOX_BINARY = Path("/usr/local/bin/awgm-box")
 # Every outbound runs in one sing-box process. Each gets its own authenticated
@@ -32,35 +34,7 @@ def sing_box_available():
 
 
 def validate_sing_box_outbound(outbound):
-    if not isinstance(outbound, dict) or not isinstance(outbound.get("type"), str):
-        raise ValueError("provide a share link or one sing-box outbound JSON object")
-    protocol = outbound["type"]
-    if protocol not in OUTBOUND_TYPES:
-        raise ValueError("unsupported awgm-box outbound type")
-    if "detour" in outbound:
-        raise ValueError("chaining outbounds with detour is not supported")
-    if protocol == "awg":
-        if outbound.get("useIntegratedTun", False) is not False:
-            raise ValueError("AmneziaWG must use the userspace network stack (useIntegratedTun: false)")
-        if not outbound.get("address") or not isinstance(outbound.get("peers"), list) or not outbound["peers"]:
-            raise ValueError("AmneziaWG requires local addresses and peers")
-    else:
-        server = outbound.get("server")
-        if not isinstance(server, str) or not server.strip() or any(c.isspace() for c in server):
-            raise ValueError("the outbound needs a server hostname or IP")
-        port = outbound.get("server_port")
-        if not (protocol == "mieru" and port in (None, 0) and outbound.get("server_ports")):
-            if type(port) is not int or not 1 <= port <= 65535:
-                raise ValueError("the outbound needs server_port between 1 and 65535")
-    if protocol == "masque-client" and outbound.get("system", False) is not False:
-        raise ValueError("MASQUE must use its userspace network stack")
-    for key in OUTBOUND_REQUIRED.get(protocol, ()):
-        if not isinstance(outbound.get(key), str) or not outbound[key].strip():
-            raise ValueError(f"{protocol} outbound requires {key}")
-    if protocol == "mieru" and outbound.get("transport") not in ("TCP", "UDP"):
-        raise ValueError("Mieru transport must be TCP or UDP")
-    if len(json.dumps(outbound)) > OUTBOUND_MAX_BYTES:
-        raise ValueError("the outbound configuration is too large")
+    helper.run("outbound-validate", {"outbound": outbound, "size": len(json.dumps(outbound))})
 
 
 def _link_query(parsed):
@@ -354,14 +328,8 @@ def display_name(value, limit):
 
 
 def valid_outbound_name(name):
-    """Provider node names are display names, not restricted account usernames."""
-    return (isinstance(name, str) and 1 <= len(name) <= 64 and name == name.strip()
-            and is_display_text(name))
+    return helper.run("outbound-name", {"name": name})
 
 
 def allocate_outbound_port(entries):
-    used = {entry["port"] for entry in entries}
-    port = SING_BOX_FIRST_PORT
-    while port in used:
-        port += 1
-    return port
+    return helper.run("outbound-port", {"ports": [entry["port"] for entry in entries]})
