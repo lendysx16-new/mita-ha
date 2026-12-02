@@ -95,6 +95,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "html", "yaml":
 		// The Python endpoint still owns subscription rendering and transactional
 		// HWID persistence/reload. Never forward a public request to admin/auth.
+		w.Header().Del("Cache-Control")
 		s.Dynamic.ServeHTTP(w, r)
 	case "not-found-html":
 		page, err := os.ReadFile(filepath.Join(s.WebDir, "not-found.html"))
@@ -169,6 +170,7 @@ func ServeInherited() error {
 	proxy := httputil.NewSingleHostReverseProxy(upstream)
 	proxy.ErrorLog = log.New(io.Discard, "", 0) // errors may contain credential paths
 	proxy.ErrorHandler = func(w http.ResponseWriter, _ *http.Request, _ error) {
+		w.Header().Set("Cache-Control", "no-store")
 		respondJSON(w, http.StatusServiceUnavailable, "subscription service unavailable")
 	}
 	// The Python response already contains no-store; avoid duplicate values.
