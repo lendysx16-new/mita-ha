@@ -97,33 +97,16 @@ def subscription_refresh_due(binding, now):
     return helper.run("subscription-refresh-due", {"binding": binding, "now": now.timestamp()})
 
 
+def collect_refresh_results(entries, now):
+    return helper.run("subscription-refresh-collect", {"entries": entries, "now": now.timestamp()})
+
+
 def refresh_outbound_subscriptions(stop_event=None):
-    now = datetime.now(timezone.utc)
+    if stop_event is not None and stop_event.is_set():
+        return
     with storage.LOCK:
-        pending = [entry for entry in outbounds.outbound_entries(storage.get_settings())
-                   if entry.get("subscription") and subscription_refresh_due(entry["subscription"], now)]
-    previews = {}
-    results = {}
-    for entry in pending:
-        if stop_event is not None and stop_event.is_set():
-            return
-        binding = entry["subscription"]
-        source = (binding["url"], binding["headers"])
-        if source not in previews:
-            try:
-                previews[source] = parse_subscription_servers(
-                    fetch_outbound_subscription(source[0], parse_subscription_headers(source[1]))
-                )
-            except (ValueError, OSError):
-                previews[source] = None
-        result = previews[source]
-        if result is None:
-            results[entry["name"]] = (entry, None, "Could not load the subscription")
-            continue
-        try:
-            results[entry["name"]] = (entry, selected_subscription_server(result, binding, entry["outbound"]), "")
-        except ValueError as exc:
-            results[entry["name"]] = (entry, None, str(exc))
+        entries = outbounds.outbound_entries(storage.get_settings())
+    results = collect_refresh_results(entries, datetime.now(timezone.utc))
 
     if not results or (stop_event is not None and stop_event.is_set()):
         return
@@ -133,8 +116,7 @@ def refresh_outbound_subscriptions(stop_event=None):
         previous = storage.get_settings()
         plan = helper.run("subscription-refresh-plan", {
             "previous": previous, "checked": storage.utc_now(),
-            "results": {name: {"entry": entry, "server": server, "error": error}
-                        for name, (entry, server, error) in results.items()},
+            "results": results,
         })
         updated = plan["settings"]
         if plan["changed"]:
