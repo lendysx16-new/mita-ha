@@ -18,12 +18,12 @@ from backend import (  # noqa: E402
 )
 
 
-def start_public_server(private_port):
+def start_go_http_server(private_port, port, command):
     # Bind in the parent and pass the listening socket to Go. The public
     # address/port stay unchanged, and the private Python endpoint is loopback-only.
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
         listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        listener.bind(("127.0.0.1", http_base.SUB_PORT))
+        listener.bind(("127.0.0.1", port))
         listener.listen(64)
         fd = listener.fileno()
         env = {**os.environ,
@@ -33,20 +33,26 @@ def start_public_server(private_port):
                "MITA_HTTP_USERS": str(storage.USERS_PATH),
                "MITA_HTTP_WEB_DIR": str(http_base.WEB_DIR),
                "MITA_HTTP_CATALOG": str(client_catalog.CLIENT_CATALOG_PATH)}
-        return subprocess.Popen([helper.helper_bin(), "serve-public"], pass_fds=(fd,), env=env)
+        return subprocess.Popen([helper.helper_bin(), command], pass_fds=(fd,), env=env)
 
 
 def serve():
     admin_host = "127.0.0.1"  # reach it through an SSH tunnel
-    admin = http_base.Server((admin_host, http_base.ADMIN_PORT), admin_api.AdminHandler)
+    admin = http_base.Server((admin_host, 0), admin_api.AdminHandler)
     sub = http_base.Server(("127.0.0.1", 0), public_api.SubscriptionHandler)
     hy2_auth = http_base.Server(("127.0.0.1", hysteria.HY2_AUTH_PORT), public_api.HysteriaAuthHandler)
 
     stop_bridge = threading.Event()
     routing.load_applied_proxy_outbounds()
     hysteria.sync_hysteria2_config()
-    public = start_public_server(sub.server_port)
-    public_failed = threading.Event()
+    public = start_go_http_server(sub.server_port, http_base.SUB_PORT, "serve-public")
+    try:
+        admin_front = start_go_http_server(admin.server_port, http_base.ADMIN_PORT, "serve-admin")
+    except BaseException:
+        public.terminate()
+        public.wait()
+        raise
+    http_failed = threading.Event()
 
     def shutdown_handler(signum, frame):
         threading.Thread(target=admin.shutdown, daemon=True).start()
@@ -56,15 +62,17 @@ def serve():
     signal.signal(signal.SIGTERM, shutdown_handler)
     signal.signal(signal.SIGINT, shutdown_handler)
 
-    def supervise_public():
-        code = public.wait()
+    def supervise_http(process, label):
+        code = process.wait()
         if not stop_bridge.is_set():
-            print(f"[web] Go public HTTP server exited ({code})", flush=True)
-            public_failed.set()
+            print(f"[web] Go {label} HTTP server exited ({code})", flush=True)
+            http_failed.set()
             admin.shutdown()
 
     threading.Thread(target=sub.serve_forever, name="subscription-server-private", daemon=True).start()
-    threading.Thread(target=supervise_public, name="public-http-supervisor", daemon=True).start()
+    for process, label in ((public, "public"), (admin_front, "admin")):
+        threading.Thread(target=supervise_http, args=(process, label),
+                         name=f"{label}-http-supervisor", daemon=True).start()
     threading.Thread(target=hy2_auth.serve_forever, name="hysteria2-auth", daemon=True).start()
     threading.Thread(target=hysteria.hysteria2_config_worker, args=(stop_bridge,), name="hysteria2-config", daemon=True).start()
     threading.Thread(target=hysteria.hysteria2_traffic_worker, args=(stop_bridge,), name="hysteria2-traffic", daemon=True).start()
@@ -81,13 +89,14 @@ def serve():
         admin.serve_forever()
     finally:
         stop_bridge.set()
-        if public.poll() is None:
-            public.terminate()
-            try:
-                public.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                public.kill()
-                public.wait()
+        for process in (public, admin_front):
+            if process.poll() is None:
+                process.terminate()
+                try:
+                    process.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait()
         sub.shutdown()
         hy2_auth.shutdown()
         with storage.LOCK:
@@ -95,7 +104,7 @@ def serve():
         admin.server_close()
         sub.server_close()
         hy2_auth.server_close()
-    if public_failed.is_set():
+    if http_failed.is_set():
         raise SystemExit(1)
 
 
