@@ -3,10 +3,7 @@ import re
 import secrets
 import socket
 import threading
-import time
-import urllib.error
 import urllib.parse
-import urllib.request
 from collections import deque
 
 from . import helper, notify, outbound_subscriptions, outbounds, routing, storage
@@ -15,10 +12,6 @@ from . import helper, notify, outbound_subscriptions, outbounds, routing, storag
 DEFAULT_PROBE_URL = "https://www.gstatic.com/generate_204"
 FALLBACK_PROBE_URL = "https://cp.cloudflare.com/generate_204"
 PROBE_TIMEOUT = 8
-HEALTH_INTERVAL = 5 * 60
-HEALTH_DOWN_INTERVAL = 30
-HEALTH_CONFIRM_RETRIES = 2
-HEALTH_CONFIRM_DELAY = 5
 OUTBOUND_HEALTH = {}
 
 
@@ -209,71 +202,6 @@ class OutboundAlertChannel:
             else:
                 self.send(self.settings, message)
             self.pending.popleft()
-
-
-def confirm_outbound_failures(results, previously_down, stop_event):
-    pending = {name for name, result in results.items()
-               if not result["ok"] and name not in previously_down}
-    for name in sorted(pending):
-        print(f"[web] outbound {name} probe failed; confirming: "
-              f"{concise_probe_error(results[name]['error'])}", flush=True)
-    for _ in range(HEALTH_CONFIRM_RETRIES):
-        if not pending:
-            break
-        if stop_event.wait(HEALTH_CONFIRM_DELAY):
-            return None
-        for name in sorted(pending):
-            latest = check_outbound(name)
-            if latest is None:
-                results.pop(name, None)
-                pending.remove(name)
-            else:
-                results[name] = latest
-                if latest["ok"]:
-                    pending.remove(name)
-    return results
-
-
-def outbound_health_worker(stop_event):
-    delay = 15
-    bus = OutboundHealthEventBus()
-    channels = [
-        ("Telegram", notify.telegram_settings, OutboundAlertChannel(notify.send_telegram_message)),
-        ("SMTP", notify.smtp_settings, OutboundAlertChannel(notify.send_smtp_message)),
-    ]
-    for _, _, channel in channels:
-        bus.subscribe(channel.on_health)
-    while not stop_event.wait(delay):
-        delay = HEALTH_INTERVAL
-        try:
-            results = check_all_outbounds()
-            results = confirm_outbound_failures(results, bus.down, stop_event)
-            if results is None:
-                return
-        except (storage.StateError, ValueError, OSError) as exc:
-            print(f"[web] outbound health check failed: {exc}", flush=True)
-            continue
-        for name, result in results.items():
-            if not result["ok"]:
-                print(f"[web] outbound {name} health check failed: "
-                      f"{concise_probe_error(result['error'])}", flush=True)
-        ready = []
-        for name, load, channel in channels:
-            try:
-                channel.configure(load(), results)
-            except (storage.StateError, ValueError, OSError):
-                print(f"[web] Could not load {name} notification settings", flush=True)
-                continue
-            ready.append((name, channel))
-        bus.update(results)
-        delay = HEALTH_DOWN_INTERVAL if bus.down else HEALTH_INTERVAL
-        for name, channel in ready:
-            if stop_event.is_set():
-                return
-            try:
-                channel.deliver()
-            except (storage.StateError, ValueError, OSError):
-                print(f"[web] {name} outbound notification failed; retrying on the next health check", flush=True)
 
 
 class NativeHealthPublisher:
