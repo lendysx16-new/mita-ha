@@ -18,7 +18,7 @@ from backend import (  # noqa: E402
 )
 
 
-def start_go_http_server(private_port, port, command):
+def start_go_http_server(private_port, port, command, extra_env=None):
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
         listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         listener.bind(("127.0.0.1", port))
@@ -30,7 +30,7 @@ def start_go_http_server(private_port, port, command):
                "MITA_HTTP_DATA_DIR": str(storage.DATA_DIR),
                "MITA_HTTP_USERS": str(storage.USERS_PATH),
                "MITA_HTTP_WEB_DIR": str(http_base.WEB_DIR),
-               "MITA_HTTP_CATALOG": str(client_catalog.CLIENT_CATALOG_PATH)}
+               "MITA_HTTP_CATALOG": str(client_catalog.CLIENT_CATALOG_PATH), **(extra_env or {})}
         return subprocess.Popen([helper.helper_bin(), command], pass_fds=(fd,), env=env)
 
 
@@ -41,9 +41,11 @@ def serve():
 
     stop_bridge = threading.Event()
     routing.load_applied_proxy_outbounds()
+    db_status = tempfile.TemporaryDirectory(prefix="mita-db-status-")
     public = start_go_http_server(sub.server_port, http_base.SUB_PORT, "serve-public")
     try:
-        admin_front = start_go_http_server(admin.server_port, http_base.ADMIN_PORT, "serve-admin")
+        admin_front = start_go_http_server(admin.server_port, http_base.ADMIN_PORT, "serve-admin",
+                                           {"MITA_DB_STATUS_DIR": db_status.name})
     except BaseException:
         public.terminate()
         public.wait()
@@ -55,7 +57,6 @@ def serve():
             process.terminate()
             process.wait()
         raise
-    db_status = tempfile.TemporaryDirectory(prefix="mita-db-status-")
     backups.NATIVE_STATUS_PATH = Path(db_status.name) / "backup.json"
     log_forwarder.NATIVE_STATUS_PATH = Path(db_status.name) / "logs.json"
     try:
