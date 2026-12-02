@@ -168,10 +168,10 @@ func subscriptionTransport() *http.Transport {
 			return dialer.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
 		},
 		TLSClientConfig:        &tls.Config{MinVersion: tls.VersionTLS12},
-		TLSHandshakeTimeout:   5 * time.Second,
-		ResponseHeaderTimeout: 5 * time.Second,
-		DisableCompression:    true,
-		DisableKeepAlives:     true,
+		TLSHandshakeTimeout:    5 * time.Second,
+		ResponseHeaderTimeout:  5 * time.Second,
+		DisableCompression:     true,
+		DisableKeepAlives:      true,
 		MaxResponseHeaderBytes: 64 * 1024,
 	}
 }

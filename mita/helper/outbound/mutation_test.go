@@ -28,7 +28,7 @@ func TestOutboundMutationBinding(t *testing.T) {
 		t.Fatal("local assignment missing")
 	}
 	update := object{
-		"config": created.Entry["outbound"],
+		"config":       created.Entry["outbound"],
 		"subscription": py.Marshal(map[string]any{"stored": true, "refresh": false}),
 	}
 	updated, err := PlanMutation(MutationRequest{Action: "update", Name: "NL", Body: update, Settings: created.Settings, Now: "later"})

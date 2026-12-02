@@ -291,7 +291,10 @@ func (c *RoutingController) restart(ctx context.Context, cfg object, users []obj
 	if _, err := conn.Write([]byte("restart\n")); err != nil {
 		return "", err
 	}
-	var response struct{ OK bool; Error string }
+	var response struct {
+		OK    bool
+		Error string
+	}
 	if err := json.NewDecoder(conn).Decode(&response); err != nil || !response.OK {
 		return "", errors.New("Mita restart failed")
 	}

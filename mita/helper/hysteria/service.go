@@ -349,7 +349,7 @@ func ServeInherited(ctx context.Context) error {
 	service := &Service{
 		Root: os.Getenv("MITA_HTTP_DATA_DIR"), ConfigPath: "/hysteria-config/hysteria2.yaml",
 		Generation: "/run/hysteria2/generation",
-		Cert: os.Getenv("MITA_HY2_TLS_CERT"), Key: os.Getenv("MITA_HY2_TLS_KEY"),
+		Cert:       os.Getenv("MITA_HY2_TLS_CERT"), Key: os.Getenv("MITA_HY2_TLS_KEY"),
 		StatsURL: "http://127.0.0.1:9090",
 		Client: &http.Client{Timeout: 3 * time.Second, Transport: &http.Transport{Proxy: nil},
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},

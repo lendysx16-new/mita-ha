@@ -34,7 +34,7 @@ func TestNativeReadRoutes(t *testing.T) {
 	}
 	write(filepath.Join(root, "users.json"), []object{{
 		"username": py.Marshal("alice"),
-		"devices": py.Marshal([]map[string]string{{"id": "0123456789abcdef", "mita_username": "dev_a", "model": "Phone"}}),
+		"devices":  py.Marshal([]map[string]string{{"id": "0123456789abcdef", "mita_username": "dev_a", "model": "Phone"}}),
 	}})
 	write(filepath.Join(root, "settings.json"), map[string]any{"outbounds": []map[string]any{{
 		"name": "NL", "outbound": preview.Servers[0].Config,

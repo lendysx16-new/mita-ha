@@ -25,7 +25,7 @@ func TestRoutingControllerConfig(t *testing.T) {
 	}
 	var generated struct {
 		Inbounds []object
-		Route struct {
+		Route    struct {
 			Rules []object
 		}
 	}

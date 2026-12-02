@@ -16,7 +16,7 @@ func TestNativeProfileRegistration(t *testing.T) {
 	token := "abcdefghijklmnopqrstuv"
 	users := filepath.Join(root, "users.json")
 	for name, data := range map[string]string{
-		"users.json": "[{\"username\":\"alice\",\"password\":\"legacy-password\",\"token\":\"" + token + "\",\"legacy_enabled\":false,\"device_limit\":1,\"devices\":[]}]",
+		"users.json":    "[{\"username\":\"alice\",\"password\":\"legacy-password\",\"token\":\"" + token + "\",\"legacy_enabled\":false,\"device_limit\":1,\"devices\":[]}]",
 		"settings.json": "{\"public_mieru_host\":\"vpn.example\",\"public_mieru_port\":2022,\"subscription_base_url\":\"https://vpn.example\"}",
 	} {
 		if err := os.WriteFile(filepath.Join(root, name), []byte(data), 0600); err != nil {

@@ -18,6 +18,7 @@ import (
 	"syscall"
 	"time"
 
+	"mita/helper/proc"
 	"mita/helper/py"
 	"mita/helper/store"
 )
@@ -104,7 +105,7 @@ func (s *Supervisor) start(ctx context.Context) error {
 	cmd := exec.Command(s.Binary, "run")
 	cmd.Env = s.environment()
 	cmd.Stdout, cmd.Stderr = file, file
-	cmd.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL}
+	cmd.SysProcAttr = proc.DieWithParent()
 	err = cmd.Start()
 	file.Close()
 	if err != nil {
@@ -188,7 +189,8 @@ func prepareState(root, state string) error {
 	if err == nil {
 		if info.Mode()&os.ModeSymlink != 0 {
 			target, err := filepath.EvalSymlinks(state)
-			if err != nil || target != metrics {
+			resolved, resolveErr := filepath.EvalSymlinks(metrics)
+			if err != nil || resolveErr != nil || target != resolved {
 				return errors.New("unexpected Mieru state symlink")
 			}
 			return nil

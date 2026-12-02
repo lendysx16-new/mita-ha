@@ -28,8 +28,8 @@ type Server struct {
 	WebDir   string
 	Resolver *catalog.Resolver
 	Dynamic  http.Handler
-	Clients json.RawMessage
-	Reload func() (bool, string, error)
+	Clients  json.RawMessage
+	Reload   func() (bool, string, error)
 }
 
 func (s *Server) tokenExists(ctx context.Context, token string) (bool, error) {
@@ -204,7 +204,7 @@ func ServeInherited() error {
 			WebDir:   os.Getenv("MITA_HTTP_WEB_DIR"),
 			Resolver: resolver,
 			Dynamic:  proxy,
-			Clients: encodedClients,
+			Clients:  encodedClients,
 		},
 		ReadHeaderTimeout: 5 * time.Second,
 		IdleTimeout:       60 * time.Second,

@@ -15,7 +15,7 @@ func TestNativeUserMutations(t *testing.T) {
 	t.Setenv("MITA_MIERU_LISTEN_PORTS", "2022")
 	for file, data := range map[string]string{
 		"settings.json": "{\"subscription_base_url\":\"https://vpn.example/\"}",
-		"users.json": "[{\"username\":\"alice\",\"password\":\"old\",\"token\":\"old-token\",\"legacy_enabled\":true,\"devices\":[]}]",
+		"users.json":    "[{\"username\":\"alice\",\"password\":\"old\",\"token\":\"old-token\",\"legacy_enabled\":true,\"devices\":[]}]",
 	} {
 		if err := os.WriteFile(filepath.Join(root, file), []byte(data), 0600); err != nil {
 			t.Fatal(err)

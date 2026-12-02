@@ -9,9 +9,9 @@ import (
 func TestForwardTarget(t *testing.T) {
 	cases := map[string]string{
 		"postgresql://u:p%40ss@db.example:5433/mita?sslmode=require": "db.example",
-		"postgres://u:p@[2001:db8::1]:6432/x":                      "2001:db8::1",
-		"host=db.example port=6543 password='a b'":                  "db.example",
-		"postgresql://u:p@db/x?hostaddr=10.0.0.5":                   "10.0.0.5",
+		"postgres://u:p@[2001:db8::1]:6432/x":                        "2001:db8::1",
+		"host=db.example port=6543 password='a b'":                   "db.example",
+		"postgresql://u:p@db/x?hostaddr=10.0.0.5":                    "10.0.0.5",
 	}
 	for dsn, host := range cases {
 		got, err := ForwardTarget(dsn)

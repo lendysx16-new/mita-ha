@@ -137,4 +137,3 @@ func (s *Server) traffic(w http.ResponseWriter, r *http.Request, match Match) {
 	}
 	reply(w, 200, map[string]any{"buckets": traffic.History(rows, now.UnixMilli())})
 }
-

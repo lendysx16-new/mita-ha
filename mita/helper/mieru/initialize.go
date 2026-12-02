@@ -115,7 +115,7 @@ func MigrateLegacy(settings object) (bool, error) {
 			rule := object{
 				"name": py.Marshal(name), "action": py.Marshal("PROXY"), "proxyNames": py.Marshal([]string{"managed-sing-box"}),
 				"domainNames": py.Marshal(domains[min(index*limit, len(domains)):min((index+1)*limit, len(domains))]),
-				"ipRanges": py.Marshal(ranges[min(index*limit, len(ranges)):min((index+1)*limit, len(ranges))]),
+				"ipRanges":    py.Marshal(ranges[min(index*limit, len(ranges)):min((index+1)*limit, len(ranges))]),
 			}
 			if index == 0 && len(urls) > 0 {
 				rule["geoUrls"] = py.Marshal(urls)
@@ -349,7 +349,7 @@ func Initialize(root string, available bool) ([]string, error) {
 		settings = decodeObject(py.Marshal(map[string]any{
 			"public_mieru_host": host, "public_mieru_port": publicPort,
 			"subscription_base_url": strings.TrimRight(envDefault("MITA_SUBSCRIPTION_BASE_URL", "http://localhost:8099"), "/"),
-			"log_level": "INFO", "prefer_ipv4": true, "default_allow_private_ip": false, "default_allow_loopback_ip": false,
+			"log_level":             "INFO", "prefer_ipv4": true, "default_allow_private_ip": false, "default_allow_loopback_ip": false,
 			"postgres_dsn": strings.TrimSpace(os.Getenv("MITA_POSTGRES_DSN")), "contact_email": "",
 			"hysteria2_enabled": false, "hysteria2_host": strings.TrimSpace(os.Getenv("MITA_HY2_HOST")),
 			"hysteria2_port": hy2Port, "hysteria2_sni": "",
@@ -402,7 +402,7 @@ func Initialize(root string, available bool) ([]string, error) {
 func init() {
 	Commands["mieru-initialize"] = func(raw json.RawMessage) (any, error) {
 		var req struct {
-			Root string
+			Root      string
 			Available *bool
 		}
 		if err := json.Unmarshal(raw, &req); err != nil {
@@ -422,7 +422,7 @@ func init() {
 		Commands[name] = func(raw json.RawMessage) (any, error) {
 			var req struct {
 				Settings object
-				Root string
+				Root     string
 			}
 			if err := json.Unmarshal(raw, &req); err != nil {
 				return nil, err

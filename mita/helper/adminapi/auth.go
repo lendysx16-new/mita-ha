@@ -158,9 +158,11 @@ var Commands = map[string]func(json.RawMessage) (any, error){
 	"admin-allowed":       authCommand(func(req authRequest) any { return Allowed(req.Address, req.Allowed) }),
 	"admin-basic":         authCommand(func(req authRequest) any { return Basic(req.Authorization, req.Username, req.Password) }),
 	"admin-session-token": authCommand(func(req authRequest) any { return SessionToken(req.Username, req.Password, req.Expires) }),
-	"admin-session-valid": authCommand(func(req authRequest) any { return ValidSession(req.Cookie, req.Username, req.Password, time.Now().Unix()) }),
-	"admin-login":         authCommand(func(req authRequest) any { return Equal(req.Login, req.Username) && Equal(req.Candidate, req.Password) }),
-	"admin-route":         authCommand(func(req authRequest) any { return Classify(req.Method, req.Path) }),
+	"admin-session-valid": authCommand(func(req authRequest) any {
+		return ValidSession(req.Cookie, req.Username, req.Password, time.Now().Unix())
+	}),
+	"admin-login": authCommand(func(req authRequest) any { return Equal(req.Login, req.Username) && Equal(req.Candidate, req.Password) }),
+	"admin-route": authCommand(func(req authRequest) any { return Classify(req.Method, req.Path) }),
 
 	"admin-authenticated": authCommand(func(req authRequest) any {
 		return Basic(req.Authorization, req.Username, req.Password) || ValidSession(req.Cookie, req.Username, req.Password, time.Now().Unix())

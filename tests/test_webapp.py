@@ -534,7 +534,7 @@ proxy-groups:
         self.assertFalse(result["outbound"]["subscription"]["refresh"])
         self.assertEqual(result["outbound"]["subscription"]["server_name"], "first")
         previous = storage.get_settings()["outbounds"][0]
-        self.assertFalse(outbound_subscriptions.subscription_refresh_due(previous["subscription"], datetime.max))
+        self.assertFalse(outbound_subscriptions.subscription_refresh_due(previous["subscription"], datetime(9999, 1, 1)))
         self.assertEqual(self.call("POST", name + "/subscription/source", {}, auth=False)[0], 401)
         self.assertEqual(self.call("POST", name + "/subscription/source", {}), (
             200, {"url": url, "headers": "X-Test: private-header"},

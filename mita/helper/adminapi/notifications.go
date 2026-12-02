@@ -65,10 +65,10 @@ func telegramSettings(saved object) (object, error) {
 		return nil, err
 	}
 	return object{
-		"enabled": getOr(saved, "enabled", strings.EqualFold(os.Getenv("MITA_TELEGRAM_ENABLED"), "true")),
+		"enabled":   getOr(saved, "enabled", strings.EqualFold(os.Getenv("MITA_TELEGRAM_ENABLED"), "true")),
 		"bot_token": getOr(saved, "bot_token", strings.TrimSpace(os.Getenv("MITA_TELEGRAM_BOT_TOKEN"))),
-		"chat_ids": py.Marshal(normalized),
-		"outbound": getOr(saved, "outbound", ""),
+		"chat_ids":  py.Marshal(normalized),
+		"outbound":  getOr(saved, "outbound", ""),
 	}, nil
 }
 

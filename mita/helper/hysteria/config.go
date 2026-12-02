@@ -158,13 +158,13 @@ func Config(settings object, users []User, cert, key string) (map[string]any, er
 	rules = append(rules, map[string]string{"outbound": target})
 	return map[string]any{
 		"listen": fmt.Sprintf(":%d", port),
-		"tls": map[string]string{"cert": cert, "key": key},
+		"tls":    map[string]string{"cert": cert, "key": key},
 		"auth": map[string]any{"type": "http", "http": map[string]string{
 			"url": "http://127.0.0.1:8097/auth/" + text(settings["hysteria2_auth_secret"]),
 		}},
 		"trafficStats": map[string]string{"listen": "127.0.0.1:9090", "secret": text(settings["hysteria2_stats_secret"])},
-		"outbounds": outbounds,
-		"acl": map[string]any{"rules": rules},
+		"outbounds":    outbounds,
+		"acl":          map[string]any{"rules": rules},
 	}, nil
 }
 

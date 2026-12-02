@@ -311,7 +311,7 @@ func hysteriaStatus(ctx context.Context, cfg object) map[string]any {
 		result["error"] = "the Hysteria config was not written: the backend needs the hysteria-config volume from compose.yaml"
 		return result
 	}
-	client := &http.Client{Timeout: 1500*time.Millisecond, Transport: &http.Transport{Proxy: nil},
+	client := &http.Client{Timeout: 1500 * time.Millisecond, Transport: &http.Transport{Proxy: nil},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://127.0.0.1:9090/online", nil)
 	if err == nil {

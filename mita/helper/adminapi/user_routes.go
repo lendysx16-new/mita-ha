@@ -80,10 +80,10 @@ func PublicUser(user, settings object) (object, error) {
 	return object{
 		"username": user["username"], "allow_private_ip": py.Marshal(py.Truthy(user["allow_private_ip"])),
 		"allow_loopback_ip": py.Marshal(py.Truthy(user["allow_loopback_ip"])),
-		"subscription_url": py.Marshal(strings.TrimRight(stringValue(settings["subscription_base_url"]), "/") + "/sub/" + stringValue(user["token"])),
-		"legacy_enabled": py.Marshal(py.Truthy(getOr(user, "legacy_enabled", true))),
-		"default_password": py.Marshal(stringValue(user["password"]) == "change-this-password"),
-		"device_limit": py.Marshal(limit), "devices": py.Marshal(projected),
+		"subscription_url":  py.Marshal(strings.TrimRight(stringValue(settings["subscription_base_url"]), "/") + "/sub/" + stringValue(user["token"])),
+		"legacy_enabled":    py.Marshal(py.Truthy(getOr(user, "legacy_enabled", true))),
+		"default_password":  py.Marshal(stringValue(user["password"]) == "change-this-password"),
+		"device_limit":      py.Marshal(limit), "devices": py.Marshal(projected),
 	}, nil
 }
 

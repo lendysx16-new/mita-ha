@@ -15,6 +15,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"mita/helper/proc"
 )
 
 type Bridge struct {
@@ -112,7 +114,7 @@ func (b *Bridge) Start(config json.RawMessage) error {
 		return err
 	}
 	cmd := exec.Command(b.binary, "run", "-c", path)
-	cmd.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL}
+	cmd.SysProcAttr = proc.DieWithParent()
 	if err := cmd.Start(); err != nil {
 		b.Stop()
 		return err
