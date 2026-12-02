@@ -8,6 +8,7 @@ import (
 	"os"
 	"sort"
 
+	"mita/helper/adminapi"
 	"mita/helper/catalog"
 	"mita/helper/egress"
 	"mita/helper/errs"
@@ -25,7 +26,7 @@ func commands() map[string]Handler {
 	all := map[string]Handler{}
 	for _, group := range []map[string]Handler{
 		notify.Commands, egress.Commands, geo.Commands, settings.Commands, traffic.Commands,
-		catalog.Commands, publicapi.Commands, store.Commands,
+		catalog.Commands, publicapi.Commands, store.Commands, adminapi.Commands,
 	} {
 		for name, handler := range group {
 			all[name] = handler
