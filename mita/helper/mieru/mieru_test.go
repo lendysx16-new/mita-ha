@@ -1,11 +1,14 @@
 package mieru
 
 import (
+	"context"
 	"encoding/json"
+	"net"
 	"os"
 	"path/filepath"
 	"reflect"
 	"testing"
+	"time"
 )
 
 func TestPorts(t *testing.T) {
@@ -88,5 +91,71 @@ func TestAppliedFingerprint(t *testing.T) {
 	}
 	if err != nil || json.Unmarshal(raw, &value) != nil || value.Router || value.Egress != "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a" {
 		t.Fatal("applied config fingerprint changed")
+	}
+}
+
+func TestSupervisorControl(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "fake-mita")
+	script := "#!/bin/sh\npid=\"$MITA_UDS_PATH.pid\"\ncase \"$1\" in\nrun) trap 'rm -f \"$pid\"; exit 0' TERM INT; echo $$ > \"$pid\"; while :; do sleep 0.1; done;;\nget) test -s \"$pid\";;\nstop) kill -TERM \"$(cat \"$pid\")\";;\n*) exit 1;;\nesac\n"
+	if err := os.WriteFile(path, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "mita-server.json"), []byte("{}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	s := Supervisor{Root: root, Binary: path}
+	done := make(chan error, 1)
+	go func() { done <- s.Run(ctx, filepath.Join(root, "runtime", "state")) }()
+	defer func() {
+		cancel()
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Error(err)
+			}
+		case <-time.After(15 * time.Second):
+			t.Error("supervisor did not shut down")
+		}
+	}()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if _, err := os.Stat(filepath.Join(root, "mita-applied-outbounds.json")); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("supervisor did not become ready")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	pidPath := filepath.Join(root, "mita.sock.pid")
+	before, err := os.ReadFile(pidPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := func(command string) bool {
+		t.Helper()
+		conn, err := net.DialTimeout("unix", filepath.Join(root, "mita-control.sock"), time.Second)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close()
+		_ = conn.SetDeadline(time.Now().Add(20 * time.Second))
+		if _, err := conn.Write([]byte(command + "\n")); err != nil {
+			t.Fatal(err)
+		}
+		var reply struct{ OK bool }
+		if err := json.NewDecoder(conn).Decode(&reply); err != nil {
+			t.Fatal(err)
+		}
+		return reply.OK
+	}
+	if request("invalid") || !request("restart") {
+		t.Fatal("control protocol changed")
+	}
+	after, err := os.ReadFile(pidPath)
+	if err != nil || string(before) == string(after) {
+		t.Fatal("restart did not replace the child")
 	}
 }
