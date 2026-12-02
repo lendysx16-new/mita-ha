@@ -1,16 +1,9 @@
 """The catalog of client apps shown on the subscription page and their GitHub downloads."""
 import json
 import re
-import threading
-import time
 from pathlib import Path
 
 from . import helper
-
-
-RELEASE_CACHE_LOCK = threading.RLock()
-RELEASE_CACHE = {}
-RELEASE_CACHE_TTL = 900
 
 
 CLIENT_CATALOG_PATH = Path(__file__).resolve().parent.parent / "clients.json"
@@ -56,24 +49,11 @@ def resolve_github_download(client_id, target_id):
     if not pattern:
         raise ValueError("unknown download target")
 
-    repo = client["repo"]
-    now = time.monotonic()
-    with RELEASE_CACHE_LOCK:
-        cached = RELEASE_CACHE.get(repo)
-        if cached and now - cached["time"] < RELEASE_CACHE_TTL:
-            assets = cached["assets"]
-        else:
-            try:
-                entries = helper.run("catalog-release", {"repo": repo})
-            except (OSError, ValueError) as exc:
-                raise RuntimeError(str(exc)) from exc
-            # Keep the existing first-seen asset ordering and cache lifetime.
-            assets = {entry["name"]: entry["browser_download_url"] for entry in entries}
-            RELEASE_CACHE[repo] = {"time": now, "assets": assets}
-
+    # Production download requests are handled by the long-running Go HTTP
+    # server, which owns the 15-minute release cache. This compatibility
+    # function is kept for callers of the private Python handler and tests.
     try:
-        return helper.run("catalog-match", {"pattern": pattern, "assets": [
-            {"name": name, "browser_download_url": url} for name, url in assets.items()
-        ]})
+        return helper.run("catalog-match", {"pattern": pattern, "assets":
+                          helper.run("catalog-release", {"repo": client["repo"]})})
     except (OSError, ValueError) as exc:
         raise RuntimeError(str(exc)) from exc
