@@ -40,6 +40,7 @@ func connString(params map[string]string) string {
 }
 
 func connectionConfig(dsn string, via bool) (*pgx.ConnConfig, error) {
+	dsn = strings.TrimSpace(dsn)
 	params, err := DSNParams(dsn)
 	if err != nil {
 		return nil, errs.Invalidf("invalid PostgreSQL connection string")
@@ -53,6 +54,17 @@ func connectionConfig(dsn string, via bool) (*pgx.ConnConfig, error) {
 			}
 		} else {
 			return nil, errs.Invalidf("invalid PostgreSQL connection string")
+		}
+	}
+	for key := range params {
+		match := dsnField.FindStringIndex(key)
+		if match == nil || match[0] != 0 || match[1] != len(key) {
+			return nil, errs.Invalidf("invalid PostgreSQL connection string")
+		}
+	}
+	for _, key := range []string{"host", "port"} {
+		if params[key] == "" {
+			delete(params, key)
 		}
 	}
 	hostaddr := params["hostaddr"]
