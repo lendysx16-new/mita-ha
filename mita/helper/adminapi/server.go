@@ -1,6 +1,7 @@
 package adminapi
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -18,13 +19,16 @@ import (
 )
 
 type Server struct {
-	Username    string
-	Password    string
-	IPs         []string
-	WebDir      string
-	DataDir     string
-	Backend     http.Handler
-	ReloadMieru func() (bool, string, error)
+	Username          string
+	Password          string
+	IPs               []string
+	WebDir            string
+	DataDir           string
+	Backend           http.Handler
+	ReloadMieru       func() (bool, string, error)
+	MitaCommand       func(context.Context, ...string) ([]byte, error)
+	FetchSubscription func(string, map[string]string) (string, error)
+	DBStatusDir       string
 }
 
 func reply(w http.ResponseWriter, status int, value any) {
@@ -161,6 +165,12 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.page(w, "admin.html", 200, false)
 	case "asset":
 		s.page(w, filepath.Join("assets", match.Params["asset"]), 200, true)
+	case "get_traffic", "get_user_traffic", "get_device_traffic":
+		s.traffic(w, r, match)
+	case "outbound_subscription", "outbound_subscription_source":
+		s.subscription(w, r, match)
+	case "get_log_db", "get_backup":
+		s.databaseStatus(w, match.Name)
 	case "create_user", "rotate_token", "reset_password", "update_user", "delete_device", "delete_user":
 		s.mutateUser(w, r, match)
 	case "get_notifications", "update_notifications", "test_notification", "get_smtp_notifications", "update_smtp_notifications", "test_smtp_notification":
@@ -207,6 +217,7 @@ func ServeInherited() error {
 		Handler: &Server{
 			Username: username, Password: os.Getenv("MITA_ADMIN_PASSWORD"), IPs: ips,
 			WebDir: os.Getenv("MITA_HTTP_WEB_DIR"), DataDir: os.Getenv("MITA_HTTP_DATA_DIR"), Backend: proxy,
+			DBStatusDir: os.Getenv("MITA_DB_STATUS_DIR"),
 		},
 		ReadHeaderTimeout: 5 * time.Second,
 		IdleTimeout:       60 * time.Second,
