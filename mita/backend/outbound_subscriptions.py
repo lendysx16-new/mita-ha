@@ -1,4 +1,3 @@
-import re
 import time
 import urllib.parse
 from datetime import datetime, timezone
@@ -62,27 +61,7 @@ SUBSCRIPTION_RETRY_INTERVAL = 60 * 60
 
 
 def subscription_binding(value):
-    if not isinstance(value, dict):
-        raise ValueError("invalid subscription selection")
-    url = value.get("url")
-    subscription_url_parts(url)
-    selector = value.get("selector")
-    if not isinstance(selector, str) or not re.fullmatch(r"[a-f0-9]{64}", selector):
-        raise ValueError("choose a server from the subscription first")
-    headers = value.get("headers", "")
-    parse_subscription_headers(headers)
-    refresh = value.get("refresh", True)
-    if type(refresh) is not bool:
-        raise ValueError("subscription refresh must be enabled or disabled")
-    binding = {"url": url, "headers": headers, "selector": selector, "refresh": refresh,
-               "checked_at": storage.utc_now(), "error": ""}
-    server_name = value.get("server_name")
-    if server_name is not None:
-        if (not isinstance(server_name, str) or not 1 <= len(server_name) <= 160
-                or server_name != server_name.strip() or not outbounds.is_display_text(server_name)):
-            raise ValueError("subscription server name must be printable and at most 160 characters")
-        binding["server_name"] = server_name
-    return binding
+    return helper.run("subscription-binding", {"value": value, "now": storage.utc_now()})
 
 
 def selected_subscription_server(result, binding, current):
