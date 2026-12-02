@@ -102,65 +102,22 @@ def sing_box_config(settings):
     policies = routing_policies(settings)
     final = routing_final(settings)
     snapshots = settings.get("geo_snapshots", {})
-    index = {entry["name"]: i for i, entry in enumerate(entries)}
-
-    inbounds = [loopback_socks("router", ROUTER_PORT, router_password(settings))]
-    router_outbounds, endpoints, rules, rule_sets = [], [], [], {}
-    for i, entry in enumerate(entries):
-        outbounds.validate_sing_box_outbound(entry["outbound"])
-        inbounds.append(loopback_socks(f"probe-{i}", entry["port"], entry["password"]))
-        outbound = dict(entry["outbound"], tag=f"out-{i}")
-        if outbound["type"] in outbounds.OUTBOUND_ENDPOINT_TYPES:
-            if outbound["type"] == "awg":
-                outbound.setdefault("useIntegratedTun", False)
-            endpoints.append(outbound)
-        else:
-            router_outbounds.append(outbound)
-        rules.append({"inbound": [f"probe-{i}"], "outbound": f"out-{i}"})
-    router_outbounds.append({"type": "direct", "tag": "direct"})
-    via_db = settings.get("postgres_outbound") or ""
-    if via_db and (settings.get("postgres_dsn") or "").strip():
-        host, port = postgres.pg_forward_target(settings.get("postgres_dsn") or "")
-        inbounds.append({"type": "direct", "tag": "postgres", "listen": "127.0.0.1", "listen_port": postgres.PG_FORWARD_PORT,
-                         "network": "tcp", "override_address": host, "override_port": port})
-        rules.append({"inbound": ["postgres"], "outbound": f"out-{index[via_db]}"})
-    rules.append({"inbound": ["router"], "action": "sniff"})
-
-    def target(action, proxy):
-        if action == "REJECT":
-            return {"action": "reject"}
-        if action == "DIRECT":
-            return {"outbound": "direct"}
-        return {"outbound": f"out-{index[proxy]}"}
-
-    final_action = "REJECT" if final == "block" else "DIRECT" if final == "direct" else "PROXY"
-    for inbound in ("router",):
-        for policy in policies:
-            action = target(policy["action"], (policy["proxyNames"] or [None])[0])
-            match = {}
-            if policy["domainNames"]:
-                match["domain_suffix"] = policy["domainNames"]
-            if policy["ipRanges"]:
-                match["ip_cidr"] = policy["ipRanges"]
-            if match:
-                rules.append({"inbound": [inbound], **match, **action})
-            tags = []
-            for item in policy.get("geoUrls", []):
-                path = geo.geo_snapshot_path(snapshots.get(item))
-                if path is not None:
-                    tag = "geo-" + path.stem
-                    rule_sets[tag] = {"type": "local", "tag": tag, "format": "source", "path": str(path)}
-                    tags.append(tag)
-            if tags:
-                rules.append({"inbound": [inbound], "rule_set": tags, **action})
-        rules.append({"inbound": [inbound], **target(final_action, final)})
-    config = {"log": {"level": "warn"}, "inbounds": inbounds, "outbounds": router_outbounds,
-              "route": {"rules": rules, "final": "direct"}}
-    if endpoints:
-        config["endpoints"] = endpoints
-    if rule_sets:
-        config["route"]["rule_set"] = list(rule_sets.values())
-    return config
+    paths = {}
+    for policy in policies:
+        for item in policy.get("geoUrls", []):
+            path = geo.geo_snapshot_path(snapshots.get(item))
+            if path is not None:
+                paths[item] = str(path)
+    forward = None
+    via = settings.get("postgres_outbound") or ""
+    if via and (settings.get("postgres_dsn") or "").strip():
+        host, port = postgres.pg_forward_target(settings["postgres_dsn"])
+        forward = {"outbound": via, "host": host, "port": port, "listen": postgres.PG_FORWARD_PORT}
+    return helper.run("outbound-build-config", {
+        "entries": [{**entry, "size": len(json.dumps(entry["outbound"]))} for entry in entries],
+        "policies": policies, "final": final, "password": router_password(settings),
+        "geoPaths": paths, "postgres": forward,
+    })
 
 
 def sing_box_config_or_none(settings):
