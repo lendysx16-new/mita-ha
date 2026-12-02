@@ -658,10 +658,9 @@ proxy-groups:
         for target in ("http://provider.example/sub", "https://u:p@provider.example"):
             with self.assertRaises(ValueError):
                 outbound_subscriptions.fetch_outbound_subscription(target)
-        for ip in ("127.0.0.1", "192.168.1.1", "::1", "::ffff:127.0.0.1", "64:ff9b::7f00:1"):
-            with mock.patch.object(socket, "getaddrinfo", return_value=[(0, 0, 0, "", (ip, 443))]):
-                with self.assertRaisesRegex(ValueError, "public addresses"):
-                    outbound_subscriptions.public_subscription_address("provider.example", 443)
+        for host in ("127.0.0.1", "192.168.1.1", "[::1]", "[::ffff:127.0.0.1]", "[64:ff9b::7f00:1]"):
+            with self.assertRaisesRegex(ValueError, "public addresses"):
+                outbound_subscriptions.fetch_outbound_subscription(f"https://{host}/sub")
 
     def test_reality_mlkem_setting_survives_link_and_clash_import(self):
         uri = (
@@ -695,19 +694,10 @@ proxy-groups:
             with self.subTest(text=text), self.assertRaises(ValueError):
                 outbound_subscriptions.parse_subscription_headers(text)
 
-        first, second, third = (mock.Mock() for _ in range(3))
-        first.getresponse.return_value.status = 302
-        first.getresponse.return_value.getheader.return_value = "/next"
-        second.getresponse.return_value.status = 307
-        second.getresponse.return_value.getheader.return_value = "https://cdn.example/sub"
-        third.getresponse.return_value.status = 200
-        third.getresponse.return_value.read1.side_effect = [b"subscription", b""]
-        with mock.patch.object(outbound_subscriptions, "SubscriptionHTTPSConnection", side_effect=[first, second, third]):
+        with mock.patch.object(helper, "run", return_value="subscription") as fetch:
             self.assertEqual(outbound_subscriptions.fetch_outbound_subscription("https://provider.example/start", headers), "subscription")
-        self.assertEqual(first.request.call_args.kwargs["headers"]["user-agent"], "My client")
-        self.assertEqual(second.request.call_args.kwargs["headers"]["authorization"], "Bearer secret")
-        self.assertEqual(third.request.call_args.kwargs["headers"], {
-            "user-agent": "Mita-Outbound", "accept-encoding": "identity",
+        fetch.assert_called_once_with("subscription-fetch", {
+            "url": "https://provider.example/start", "headers": headers,
         })
 
     def test_outbound_subscription_refresh_keeps_selected_server_and_local_assignment(self):
