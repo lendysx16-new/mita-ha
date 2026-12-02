@@ -53,6 +53,14 @@ func usage() {
 }
 
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "serve-public" {
+		if err := publicapi.ServeInherited(); err != nil {
+			fmt.Fprintln(os.Stderr, "mita public HTTP server:", err)
+			os.Exit(1)
+		}
+		return
+	}
+
 	if len(os.Args) != 2 {
 		usage()
 		os.Exit(2)
