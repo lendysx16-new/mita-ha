@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/url"
+	"runtime"
 	"os"
 	"strconv"
 	"strings"
@@ -45,37 +47,7 @@ func connectionConfig(dsn string, via bool) (*pgx.ConnConfig, error) {
 	if err != nil {
 		return nil, errs.Invalidf("invalid PostgreSQL connection string")
 	}
-	if strings.HasPrefix(dsn, "postgresql://") || strings.HasPrefix(dsn, "postgres://") {
-		if u, err := parseURI(dsn); err == nil {
-			for key, value := range u {
-				if _, exists := params[key]; !exists {
-					params[key] = value
-				}
-			}
-		} else {
-			return nil, errs.Invalidf("invalid PostgreSQL connection string")
-		}
-	}
-	for key := range params {
-		match := dsnField.FindStringIndex(key)
-		if match == nil || match[0] != 0 || match[1] != len(key) {
-			return nil, errs.Invalidf("invalid PostgreSQL connection string")
-		}
-	}
-	for _, key := range []string{"host", "port"} {
-		if params[key] == "" {
-			delete(params, key)
-		}
-	}
 	hostaddr := params["hostaddr"]
-	delete(params, "hostaddr")
-	for _, key := range []string{"keepalives", "keepalives_idle", "keepalives_interval", "keepalives_count", "tcp_user_timeout"} {
-		delete(params, key)
-	}
-	params["connect_timeout"] = "8"
-	if hostaddr != "" && params["host"] == "" {
-		params["host"] = hostaddr
-	}
 	if via || hostaddr != "" {
 		if _, err := ForwardTarget(dsn); err != nil {
 			return nil, err
@@ -84,18 +56,45 @@ func connectionConfig(dsn string, via bool) (*pgx.ConnConfig, error) {
 			return nil, errs.Invalidf("connecting through an outbound needs one TCP host in the PostgreSQL connection")
 		}
 	}
-	cfg, err := pgx.ParseConfig(connString(params))
+	legacy := []string{"hostaddr", "keepalives", "keepalives_idle", "keepalives_interval", "keepalives_count", "tcp_user_timeout"}
+	if strings.HasPrefix(dsn, "postgresql://") || strings.HasPrefix(dsn, "postgres://") {
+		u, err := url.Parse(dsn)
+		if err != nil {
+			return nil, errs.Invalidf("invalid PostgreSQL connection string")
+		}
+		query := u.Query()
+		for _, key := range legacy {
+			query.Del(key)
+		}
+		query.Set("connect_timeout", "8")
+		if hostaddr != "" && params["host"] == "" {
+			query.Set("host", hostaddr)
+		}
+		u.RawQuery = query.Encode()
+		dsn = u.String()
+	} else {
+		for _, key := range legacy {
+			delete(params, key)
+		}
+		params["connect_timeout"] = "8"
+		if hostaddr != "" && params["host"] == "" {
+			params["host"] = hostaddr
+		}
+		dsn = connString(params)
+	}
+	cfg, err := pgx.ParseConfig(dsn)
 	if err != nil {
 		return nil, errs.Invalidf("invalid PostgreSQL connection string")
 	}
 	cfg.ConnectTimeout = 8 * time.Second
+	cfg.DefaultQueryExecMode = pgx.QueryExecModeExec
 	dialer := net.Dialer{
 		Timeout: 8 * time.Second,
 		KeepAliveConfig: net.KeepAliveConfig{
 			Enable: true, Idle: 30 * time.Second, Interval: 10 * time.Second, Count: 3,
 		},
 		Control: func(network, _ string, conn syscall.RawConn) error {
-			if network != "tcp" && network != "tcp4" && network != "tcp6" {
+			if runtime.GOOS != "linux" || (network != "tcp" && network != "tcp4" && network != "tcp6") {
 				return nil
 			}
 			var sockErr error
@@ -164,7 +163,7 @@ func FetchBackup(ctx context.Context, dsn string, id *int64, output string) (Bac
 	if err != nil {
 		return BackupRecord{}, errs.Delivery{Msg: safeDBError(err)}
 	}
-	defer conn.Close(context.Background())
+	defer closeConn(conn)
 	var record BackupRecord
 	var payload []byte
 	err = conn.QueryRow(ctx, "SELECT id, checksum_sha256, payload FROM mita_backups WHERE ($1::bigint IS NULL OR id = $1) ORDER BY created_at DESC, id DESC LIMIT 1", id).Scan(&record.ID, &record.Checksum, &payload)
