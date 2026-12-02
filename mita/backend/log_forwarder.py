@@ -1,9 +1,7 @@
-"""Forward Mita's log file into PostgreSQL."""
-import re
 import threading
 import time
 
-from . import postgres, storage
+from . import helper, postgres, storage
 
 
 MITA_LOG_PATH = storage.DATA_DIR / "mita.log"
@@ -31,11 +29,7 @@ def get_log_db_status():
 
 
 def parse_log_level(line):
-    match = re.match(r"^(TRACE|DEBUG|INFO|WARN|WARNING|ERROR|FATAL)\b", line.strip(), re.IGNORECASE)
-    if not match:
-        return None
-    level = match.group(1).upper()
-    return "WARN" if level == "WARNING" else level
+    return helper.run("log-level", {"line": line})
 
 
 def ensure_log_table(conn):
@@ -92,7 +86,7 @@ def log_db_worker():
             continue
 
         route = (dsn, settings.get("postgres_outbound") or "")
-        if active_dsn != route:  # reconnect when the DSN or the outbound changes
+        if active_dsn != route:
             if conn is not None:
                 try:
                     conn.close()
@@ -108,26 +102,8 @@ def log_db_worker():
                 ensure_log_table(conn)
                 set_log_db_status(connected=True, last_error="")
 
-            if not MITA_LOG_PATH.exists():
-                time.sleep(1)
-                continue
-
-            size = MITA_LOG_PATH.stat().st_size
-            if offset > size:
-                offset = 0
-
-            batch = []
-            next_offset = offset
-            with MITA_LOG_PATH.open("rb") as f:
-                f.seek(offset)
-                while len(batch) < 200:
-                    raw = f.readline()
-                    if not raw:
-                        break
-                    next_offset = f.tell()
-                    line = raw.decode("utf-8", errors="replace").rstrip("\r\n")
-                    if line:
-                        batch.append((parse_log_level(line), line))
+            result = helper.run("log-read-batch", {"path": str(MITA_LOG_PATH), "offset": offset})
+            batch, next_offset = result["rows"], result["offset"]
 
             if not batch:
                 time.sleep(1)
