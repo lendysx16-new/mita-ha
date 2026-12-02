@@ -96,9 +96,15 @@ def refresh_geo_sources():
     result = helper.run("geo-refresh", {"settings": settings, "data_dir": str(storage.DATA_DIR)})
     for line in result["log"]:
         print(line, flush=True)
+    apply_fresh_snapshots(result["fresh"])
+
+
+def apply_fresh_snapshots(fresh, stop_event=None):
     with storage.LOCK:
+        if stop_event is not None and stop_event.is_set():
+            return
         settings = storage.get_settings()
-        merged = helper.run("geo-merge", {"settings": settings, "fresh": result["fresh"]})
+        merged = helper.run("geo-merge", {"settings": settings, "fresh": fresh})
         if merged["changed"]:
             previous = copy.deepcopy(settings)
             settings["geo_snapshots"] = merged["snapshots"]
