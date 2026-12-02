@@ -160,8 +160,6 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "asset":
 		s.page(w, filepath.Join("assets", match.Params["asset"]), 200, true)
 	default:
-		// Business operations remain protected by the private handler's own
-		// authentication and transaction lock until their migration is complete.
 		w.Header().Del("Cache-Control")
 		s.Backend.ServeHTTP(w, r)
 	}

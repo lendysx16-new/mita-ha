@@ -1,4 +1,3 @@
-// Package adminapi implements admin request authentication and routing.
 package adminapi
 
 import (

@@ -19,7 +19,6 @@ type cacheEntry struct {
 	assets []Asset
 }
 
-// Resolver owns the release cache for the lifetime of the Go HTTP server.
 type Resolver struct {
 	mu      sync.Mutex
 	targets map[string]map[string]target

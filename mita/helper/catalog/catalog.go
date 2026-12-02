@@ -1,4 +1,3 @@
-// Package catalog validates and projects the subscription client catalog.
 package catalog
 
 import (
