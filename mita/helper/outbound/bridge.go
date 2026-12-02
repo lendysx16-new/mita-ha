@@ -313,3 +313,7 @@ func ServeBridge(binary string, input io.Reader, output io.Writer) error {
 		}
 	}
 }
+
+func NewBridge(binary string) *Bridge {
+	return &Bridge{binary: binary}
+}
