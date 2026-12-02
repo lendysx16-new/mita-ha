@@ -476,7 +476,6 @@ class AdminAPITests(unittest.TestCase):
             self.assertEqual(self.call("POST", smtp_path + "/test", {}), (200, {"sent": True}))
             self.assertEqual(sent, [("smtp-send", {"settings": body, "message": "Mita: SMTP test notification."})])
 
-    @unittest.skipUnless(outbound_subscriptions.yaml, "PyYAML is required for Clash YAML import tests")
     def test_subscription_preview_requires_auth_and_imports_grouped_clash_servers(self):
         document = """
 proxies:
