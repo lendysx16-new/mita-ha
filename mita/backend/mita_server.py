@@ -1,3 +1,4 @@
+import json
 import os
 import secrets
 import subprocess
@@ -110,21 +111,37 @@ class MitaReloadError(RuntimeError):
 
 
 def persist_and_reload(path, updated, previous):
-    try:
-        storage.write_json(path, updated)
-    except OSError as exc:
-        raise MitaReloadError(f"unable to save {path.name}: {exc}") from exc
-    ok, output = reload_mita()
-    if ok:
-        return output
-    try:
-        storage.write_json(path, previous)
-    except OSError as exc:
-        raise MitaReloadError(
-            f"{output or 'mita reload failed'}; rollback of {path.name} also failed: {exc}"
-        ) from exc
-    reload_mita()
-    raise MitaReloadError(output or "mita reload failed")
+    with storage.LOCK:
+        try:
+            with subprocess.Popen(
+                [helper.helper_bin(), "mieru-transaction"],
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+                pass_fds=(storage.LOCK.descriptor,),
+            ) as worker:
+                def send(value):
+                    worker.stdin.write(json.dumps(value) + "\n")
+                    worker.stdin.flush()
+
+                send({"path": str(path), "updated": updated, "previous": previous})
+                while True:
+                    line = worker.stdout.readline()
+                    if not line:
+                        raise MitaReloadError("Mieru transaction worker stopped unexpectedly")
+                    result = json.loads(line)
+                    if result.get("phase") == "reload":
+                        try:
+                            ok, output = reload_mita()
+                        except Exception as exc:
+                            ok, output = False, str(exc)
+                        send({"ok": ok, "output": output or ""})
+                        continue
+                    if result.get("phase") != "done":
+                        raise MitaReloadError("invalid Mieru transaction response")
+                    if result.get("error"):
+                        raise MitaReloadError(result["error"])
+                    return result.get("output", "")
+        except (OSError, ValueError) as exc:
+            raise MitaReloadError(str(exc)) from exc
 
 
 def migrate_to_router(settings):
@@ -239,14 +256,7 @@ def rebuild_mita_config():
 def reload_mita():
     try:
         rebuild_mita_config()
-        proc = subprocess.run(
-            ["/usr/bin/mita", "reload"],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            timeout=10,
-            env=os.environ.copy(),
-        )
-        return proc.returncode == 0, proc.stdout.strip()
+        result = helper.run("mieru-reload", {})
+        return result["ok"], result["output"]
     except Exception as exc:
         return False, str(exc)
