@@ -1324,8 +1324,8 @@ proxy-groups:
         stop.wait.side_effect = [False, False, False, True]
         stop.is_set.return_value = False
         with mock.patch.object(outbounds, "sing_box_available", return_value=True), \
-                mock.patch.object(routing.SING_BOX, "running", return_value=False), mock.patch.object(
-            routing.SING_BOX, "start", side_effect=[ValueError("port busy"), ValueError("port busy"), None],
+                mock.patch.object(routing.SING_BOX, "worker_alive", return_value=False), mock.patch.object(
+            routing.SING_BOX, "supervise", side_effect=[ValueError("worker unavailable"), ValueError("worker unavailable"), None],
         ) as start:
             routing.supervise_sing_box(stop)
         self.assertEqual(start.call_count, 3)
