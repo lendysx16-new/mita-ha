@@ -53,7 +53,7 @@ func Validate(out object, size int) error {
 		port, valid := py.Int(out["server_port"])
 		raw := string(out["server_port"])
 		multi := protocol == "mieru" && (raw == "" || raw == "null" || raw == "0" || raw == "false" || raw == "0.0") && py.Truthy(out["server_ports"])
-		if !multi && (!valid || port < 1 || port > 65535) {
+		if !multi && (!valid || py.Kind(out["server_port"]) == '"' || port < 1 || port > 65535) {
 			return errs.Invalidf("the outbound needs server_port between 1 and 65535")
 		}
 	}
