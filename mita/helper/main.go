@@ -1,12 +1,15 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"sort"
+	"syscall"
 
 	"mita/helper/adminapi"
 	"mita/helper/backup"
@@ -57,6 +60,20 @@ func usage() {
 }
 
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "database-worker" {
+		ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
+		defer cancel()
+		go func() {
+			_, _ = io.Copy(io.Discard, os.Stdin)
+			cancel()
+		}()
+		worker := database.Worker{Root: os.Getenv("MITA_HTTP_DATA_DIR"), Status: os.Getenv("MITA_DB_STATUS_DIR")}
+		if worker.Root == "" || worker.Status == "" {
+			os.Exit(2)
+		}
+		worker.Run(ctx)
+		return
+	}
 	if len(os.Args) == 2 && os.Args[1] == "serve-admin" {
 		if err := adminapi.ServeInherited(); err != nil {
 			fmt.Fprintln(os.Stderr, "mita admin HTTP server:", err)
