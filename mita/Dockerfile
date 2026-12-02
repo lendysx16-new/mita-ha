@@ -53,13 +53,12 @@ ENTRYPOINT ["/usr/local/bin/awgm-box"]
 FROM debian:bookworm-slim AS mita-runtime
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends python3 ca-certificates \
+    && apt-get install -y --no-install-recommends ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
 COPY --from=mita-routed-builder /out/mita /usr/bin/mita
-COPY daemon.py /app/daemon.py
-RUN chmod 0755 /usr/bin/mita /app/daemon.py
-CMD ["python3", "/app/daemon.py"]
+COPY --from=helper-builder /out/mita-helper /usr/local/bin/mita-helper
+CMD ["/usr/local/bin/mita-helper", "serve-mieru"]
 
 FROM debian:bookworm-slim
 
