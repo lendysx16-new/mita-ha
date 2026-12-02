@@ -1,9 +1,5 @@
 """The admin panel HTTP API."""
-import base64
 import copy
-import hashlib
-import hmac
-import ipaddress
 import os
 import re
 import secrets
@@ -55,13 +51,7 @@ def admin_allowed_clients():
 
 
 def is_allowed_admin_client(address):
-    try:
-        ip = ipaddress.ip_address(address)
-    except ValueError:
-        return False
-    if getattr(ip, "ipv4_mapped", None):
-        ip = ip.ipv4_mapped
-    return str(ip) in admin_allowed_clients()
+    return helper.run("admin-allowed", {"address": address, "allowed": sorted(admin_allowed_clients())})
 
 
 def find_user(users, username):
@@ -129,14 +119,8 @@ def admin_username():
 
 
 def matches_admin_password(header, password):
-    scheme, _, encoded = header.partition(" ")
-    if scheme.lower() != "basic":
-        return False
-    try:
-        credentials = base64.b64decode(encoded, validate=True)
-    except ValueError:
-        return False
-    return secrets.compare_digest(credentials, f"{admin_username()}:{password}".encode("utf-8"))
+    return helper.run("admin-basic", {"authorization": header, "username": admin_username(),
+                                     "password": password})
 
 
 ADMIN_SESSION_SECONDS = 12 * 60 * 60
@@ -144,21 +128,26 @@ ADMIN_SESSION_COOKIE = "mita_session"
 
 
 def admin_session_token(password, expires):
-    payload = f"v1.{expires}"
-    signature = hmac.new(password.encode("utf-8"),
-                         (payload + ":" + admin_username()).encode("utf-8"), hashlib.sha256).hexdigest()
-    return f"{payload}.{signature}"
+    return helper.run("admin-session-token", {"username": admin_username(),
+                                             "password": password, "expires": expires})
 
 
 def valid_admin_session(cookie, password):
-    value = next((part.strip().partition("=")[2] for part in cookie.split(";")
-                  if part.strip().startswith(ADMIN_SESSION_COOKIE + "=")), "")
-    match = re.fullmatch(r"v1\.(\d{10})\.([0-9a-f]{64})", value)
-    if not match:
-        return False
-    expires = int(match.group(1))
-    return int(time.time()) < expires <= int(time.time()) + ADMIN_SESSION_SECONDS and hmac.compare_digest(
-        value, admin_session_token(password, expires))
+    return helper.run("admin-session-valid", {"cookie": cookie, "username": admin_username(),
+                                             "password": password})
+
+
+def user_plan(action, user=None, body=None, **extra):
+    user = user or {}
+    return helper.run("admin-user-plan", {
+        "action": action, "body": body or {},
+        "private": bool(user.get("allow_private_ip", False)),
+        "loopback": bool(user.get("allow_loopback_ip", False)),
+        "legacy": bool(user.get("legacy_enabled", True)),
+        "deviceLimit": int(user.get("device_limit", 0) or 0),
+        "deviceIDs": [str(d.get("id", "")) for d in user.get("devices", [])],
+        **extra,
+    })
 
 
 class AdminHandler(http_base.CommonHandler):
@@ -205,8 +194,8 @@ class AdminHandler(http_base.CommonHandler):
                 return
             username = body.get("username", "") if isinstance(body, dict) else ""
             if (not isinstance(username, str) or not isinstance(candidate, str)
-                    or not secrets.compare_digest(username, admin_username())
-                    or not secrets.compare_digest(candidate, password)):
+                    or not helper.run("admin-login", {"login": username, "candidate": candidate,
+                                                      "username": admin_username(), "password": password})):
                 self.send_json(HTTPStatus.UNAUTHORIZED, {"error": "Incorrect username or password"})
                 return
             expires = int(time.time()) + ADMIN_SESSION_SECONDS
@@ -229,12 +218,10 @@ class AdminHandler(http_base.CommonHandler):
                 f"{ADMIN_SESSION_COOKIE}=; Path=/admin; HttpOnly; SameSite=Strict; Max-Age=0",
             ]})
             return
-        matches = [(m, r.fullmatch(path), name) for m, r, name in ADMIN_ROUTES]
-        matches = [(m, match, name) for m, match, name in matches if match]
-        route = next(((match, name) for m, match, name in matches if m == method), None)
-        if not route:
-            if matches:
-                allow = ", ".join(sorted({m for m, _, _ in matches}))
+        route = helper.run("admin-route", {"method": method, "path": path})
+        if not route["name"]:
+            if route["allow"]:
+                allow = ", ".join(route["allow"])
                 self.send_json(HTTPStatus.METHOD_NOT_ALLOWED, {"error": "method not allowed"}, headers={"Allow": allow})
             else:
                 if method == "GET" and not path.startswith("/api/"):
@@ -249,8 +236,8 @@ class AdminHandler(http_base.CommonHandler):
             if content_type != "application/json":
                 self.send_json(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, {"error": "Content-Type must be application/json"})
                 return
-        match, name = route
-        params = {key: urllib.parse.unquote(value) for key, value in match.groupdict().items()}
+        name = route["name"]
+        params = {key: urllib.parse.unquote(value) for key, value in route["params"].items()}
         try:
             result = getattr(self, "route_" + name)(**params)
         except http_base.ApiError as exc:
@@ -268,8 +255,10 @@ class AdminHandler(http_base.CommonHandler):
                 self.send_json(status, payload)
 
     def is_admin_authenticated(self, password):
-        return (matches_admin_password(self.headers.get("Authorization", ""), password)
-                or valid_admin_session(self.headers.get("Cookie", ""), password))
+        return helper.run("admin-authenticated", {
+            "authorization": self.headers.get("Authorization", ""), "cookie": self.headers.get("Cookie", ""),
+            "username": admin_username(), "password": password,
+        })
 
     def redirect_to(self, path):
         self.send_bytes(HTTPStatus.SEE_OTHER, "text/plain; charset=utf-8", "", headers={"Location": path})
@@ -401,78 +390,55 @@ class AdminHandler(http_base.CommonHandler):
     # ----- users -----
     def route_create_user(self):
         body = self.read_json()
-        username = body.get("username", "")
-        username = username.strip() if isinstance(username, str) else ""
-        if not storage.USERNAME_RE.fullmatch(username):
-            raise ValueError("username must contain only A-Z, a-z, 0-9, _, . or -")
-        password, generated = validation.parse_password(body)
         with storage.LOCK:
             settings = storage.get_settings()
             users = storage.get_users()
-            if any(u["username"] == username for u in users):
-                raise ValueError("user already exists")
+            plan = user_plan("create", body=body, names=[u["username"] for u in users],
+                             private=bool(settings.get("default_allow_private_ip", False)),
+                             loopback=bool(settings.get("default_allow_loopback_ip", False)))
             previous = copy.deepcopy(users)
-            user = {
-                "username": username,
-                "password": password,
-                "allow_private_ip": validation.parse_bool(body, "allow_private_ip", bool(settings.get("default_allow_private_ip", False))),
-                "allow_loopback_ip": validation.parse_bool(body, "allow_loopback_ip", bool(settings.get("default_allow_loopback_ip", False))),
-                "token": secrets.token_urlsafe(24),
-                "legacy_enabled": validation.parse_bool(body, "legacy_enabled", True),
-                "device_limit": 0,
-                "devices": [],
-            }
+            user = plan["fields"]
             users.append(user)
             reload_output = mita_server.persist_and_reload(storage.USERS_PATH, users, previous)
             result = subscription_feed.public_user(user)
         return HTTPStatus.CREATED, {
-            "user": result,
-            "generated_password": generated or None,
-            "mita_reloaded": True,
-            "mita_output": reload_output,
+            "user": result, "generated_password": plan["generated"] or None,
+            "mita_reloaded": True, "mita_output": reload_output,
         }
 
     def route_rotate_token(self, username):
         with storage.LOCK:
             users = storage.get_users()
             user = find_user(users, username)
-            user["token"] = secrets.token_urlsafe(24)
-            storage.write_json(storage.USERS_PATH, users)  # Tokens are not part of the mita config.
+            user.update(user_plan("rotate", user)["fields"])
+            storage.write_json(storage.USERS_PATH, users)
             result = subscription_feed.public_user(user)
         return HTTPStatus.OK, {"user": result}
 
     def route_reset_password(self, username):
         body = self.read_json()
-        password, generated = validation.parse_password(body)
         with storage.LOCK:
             users = storage.get_users()
             user = find_user(users, username)
+            plan = user_plan("password", user, body)
             previous = copy.deepcopy(users)
-            user["password"] = password
-            if user.get("legacy_enabled", True):
+            user.update(plan["fields"])
+            if plan["reload"]:
                 mita_server.persist_and_reload(storage.USERS_PATH, users, previous)
-            else:  # Password is only used by the legacy credential.
+            else:
                 storage.write_json(storage.USERS_PATH, users)
             result = subscription_feed.public_user(user)
-        return HTTPStatus.OK, {"user": result, "generated_password": generated or None}
+        return HTTPStatus.OK, {"user": result, "generated_password": plan["generated"] or None}
 
     def route_update_user(self, username):
         body = self.read_json()
         with storage.LOCK:
             users = storage.get_users()
             user = find_user(users, username)
+            plan = user_plan("update", user, body)
             previous = copy.deepcopy(users)
-            before = {k: bool(user.get(k, d)) for k, d in
-                      (("allow_private_ip", False), ("allow_loopback_ip", False), ("legacy_enabled", True))}
-            after = {k: validation.parse_bool(body, k, v) for k, v in before.items()}
-            limit = validation.parse_int(body, "device_limit", int(user.get("device_limit", 0) or 0), 0, 100)
-            if limit > 0 and len(user.get("devices", [])) > limit:
-                raise ValueError("device_limit is lower than the number of registered devices")
-            if "proxy_outbound" in body:
-                raise ValueError("per-user outbound assignment is no longer supported")
-            user.update(after)
-            user["device_limit"] = limit
-            if after != before:
+            user.update(plan["fields"])
+            if plan["reload"]:
                 mita_server.persist_and_reload(storage.USERS_PATH, users, previous)
             else:
                 storage.write_json(storage.USERS_PATH, users)
@@ -483,13 +449,11 @@ class AdminHandler(http_base.CommonHandler):
         with storage.LOCK:
             users = storage.get_users()
             user = find_user(users, username)
-            devices = user.get("devices", [])
-            if not any(d.get("id") == device_id for d in devices):
-                raise http_base.ApiError(HTTPStatus.NOT_FOUND, "device not found")
-            if not user.get("legacy_enabled", True) and len(devices) == 1:
-                raise ValueError("enable legacy access before removing the last device")
+            plan = user_plan("delete-device", user, deviceID=device_id)
+            if plan.get("not_found"):
+                raise http_base.ApiError(HTTPStatus.NOT_FOUND, plan["not_found"])
             previous = copy.deepcopy(users)
-            user["devices"] = [d for d in devices if d.get("id") != device_id]
+            user["devices"] = [d for d in user.get("devices", []) if d.get("id") != device_id]
             mita_server.persist_and_reload(storage.USERS_PATH, users, previous)
             result = subscription_feed.public_user(user)
         return HTTPStatus.OK, {"deleted": device_id, "user": result}
@@ -498,9 +462,8 @@ class AdminHandler(http_base.CommonHandler):
         with storage.LOCK:
             users = storage.get_users()
             find_user(users, username)
+            user_plan("delete-user", names=[u["username"] for u in users])
             new_users = [u for u in users if u["username"] != username]
-            if not new_users:
-                raise ValueError("at least one user must remain")
             reload_output = mita_server.persist_and_reload(storage.USERS_PATH, new_users, users)
         return HTTPStatus.OK, {"deleted": username, "mita_reloaded": True, "mita_output": reload_output}
 
