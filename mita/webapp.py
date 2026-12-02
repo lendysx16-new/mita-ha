@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Mita backend entry point: run the admin panel and subscription servers."""
 import argparse
 import os
 import signal
@@ -19,8 +18,6 @@ from backend import (  # noqa: E402
 
 
 def start_go_http_server(private_port, port, command):
-    # Bind in the parent and pass the listening socket to Go. The public
-    # address/port stay unchanged, and the private Python endpoint is loopback-only.
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
         listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         listener.bind(("127.0.0.1", port))
@@ -37,7 +34,7 @@ def start_go_http_server(private_port, port, command):
 
 
 def serve():
-    admin_host = "127.0.0.1"  # reach it through an SSH tunnel
+    admin_host = "127.0.0.1"
     admin = http_base.Server((admin_host, 0), admin_api.AdminHandler)
     sub = http_base.Server(("127.0.0.1", 0), public_api.SubscriptionHandler)
     hy2_auth = http_base.Server(("127.0.0.1", hysteria.HY2_AUTH_PORT), public_api.HysteriaAuthHandler)
@@ -131,7 +128,6 @@ if __name__ == "__main__":
             raise storage.StateError("set MITA_ADMIN_PASSWORD to a password of at least 24 characters")
         mita_server.initialize()
         if args.init and not os.environ.get("MITA_CONTROL_SOCKET"):
-            # In local single-container mode Mita starts right after init.
             routing.record_applied_proxy_outbounds(persist=True)
     except (storage.StateError, ValueError, OSError) as exc:
         parser.exit(1, f"Startup failed: {exc}\n")
