@@ -1,12 +1,13 @@
 """Data directory paths, the global lock and JSON persistence of users and settings."""
 import contextlib
 import fcntl
-import json
 import os
 import re
 import threading
 from datetime import datetime, timezone
 from pathlib import Path
+
+from . import helper
 
 
 DATA_DIR = Path("/data")
@@ -33,23 +34,16 @@ class StateError(RuntimeError):
 def load_json(path, default, strict=False):
     """Read JSON state. With strict=True a corrupt file raises instead of acting empty."""
     try:
-        with path.open("r", encoding="utf-8") as f:
-            return json.load(f)
-    except FileNotFoundError:
-        return default
-    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
-        if strict:
-            raise StateError(f"{path.name} is corrupt ({exc}); restore it from a backup") from exc
-        return default
+        return helper.run("storage-read", {"path": str(path), "default": default, "strict": strict})
+    except ValueError as exc:
+        raise StateError(str(exc)) from exc
 
 
 def write_json(path, value):
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    with tmp.open("w", encoding="utf-8") as f:
-        json.dump(value, f, ensure_ascii=False, indent=2)
-        f.write("\n")
-    os.chmod(tmp, 0o600)
-    os.replace(tmp, path)
+    try:
+        helper.run("storage-write", {"path": str(path), "value": value})
+    except ValueError as exc:
+        raise OSError(str(exc)) from exc
 
 
 def utc_now():
