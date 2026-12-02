@@ -4,7 +4,7 @@ services:
     init: true
     network_mode: host
     restart: unless-stopped
-    command: ["/run-backend.sh"]
+    command: ["/usr/local/bin/mita-helper", "serve-backend"]
     environment:
       MITA_ADMIN_PASSWORD: ${MITA_ADMIN_PASSWORD:-}
       MITA_ADMIN_USERNAME: ${MITA_ADMIN_USERNAME:-admin}

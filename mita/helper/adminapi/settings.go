@@ -1,0 +1,232 @@
+package adminapi
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"path/filepath"
+	"syscall"
+	"time"
+
+	"mita/helper/geo"
+	"mita/helper/mieru"
+	"mita/helper/py"
+	"mita/helper/settings"
+	"mita/helper/store"
+)
+
+func routingConfigured(cfg object) bool {
+	var egress object
+	_ = json.Unmarshal(cfg["egress"], &egress)
+	final := stringValue(cfg["routing_final"])
+	return py.Truthy(cfg["outbounds"]) || py.Truthy(egress["rules"]) || (final != "" && final != "direct")
+}
+
+func restartRequired(root string, cfg object) bool {
+	raw, err := store.Read(filepath.Join(root, "mita-applied-outbounds.json"), json.RawMessage("null"), false)
+	if err != nil {
+		return false
+	}
+	var applied object
+	if json.Unmarshal(raw, &applied) != nil || !py.IsString(applied["egress"]) {
+		return false
+	}
+	active := routingConfigured(cfg) && syscall.Access("/usr/local/bin/awgm-box", 1) == nil
+	return active != (string(applied["router"]) == "true")
+}
+
+func (s *Server) updateSettings(w http.ResponseWriter, r *http.Request) {
+	body, err := readLimitedBody(r, 4*1024*1024)
+	if err != nil {
+		nativeError(w, err, 503)
+		return
+	}
+	forward := func() {
+		if s.Backend == nil {
+			fail(w, 503, "routing coordinator unavailable")
+			return
+		}
+		raw := py.Marshal(body)
+		r.Body = io.NopCloser(bytes.NewReader(raw))
+		r.ContentLength = int64(len(raw))
+		r.TransferEncoding = nil
+		w.Header().Del("Cache-Control")
+		s.Backend.ServeHTTP(w, r)
+	}
+	if s.Routing != nil {
+		s.updateRoutingSettings(w, r, body)
+		return
+	}
+	for _, key := range []string{"egress", "geo_sources", "routing_final", "postgres_outbound"} {
+		if _, ok := body[key]; ok {
+			forward()
+			return
+		}
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	defer cancel()
+	lease, err := store.LockDirectory(ctx, s.DataDir, true)
+	if err != nil {
+		fail(w, 503, "state is busy")
+		return
+	}
+	defer func() {
+		if lease != nil {
+			_ = lease.Close()
+		}
+	}()
+	path := filepath.Join(s.DataDir, "settings.json")
+	previous, err := loadObject(path)
+	if err != nil {
+		nativeError(w, err, 503)
+		return
+	}
+	if _, ok := body["postgres_dsn"]; ok && py.Truthy(previous["postgres_outbound"]) {
+		_ = lease.Close()
+		lease = nil
+		forward()
+		return
+	}
+	plan, err := settings.Update(settings.UpdateRequest{
+		Body: py.Marshal(body), Settings: py.Marshal(previous),
+		Downloaded: json.RawMessage("{}"), DataDir: s.DataDir,
+	})
+	if err != nil {
+		nativeError(w, err, 503)
+		return
+	}
+	if plan.RoutingChanged {
+		_ = lease.Close()
+		lease = nil
+		forward()
+		return
+	}
+	var updated object
+	if err := json.Unmarshal(py.Marshal(plan.Settings), &updated); err != nil || updated == nil {
+		fail(w, 503, "invalid settings update")
+		return
+	}
+	public, err := PublicSettings(updated)
+	if err != nil {
+		nativeError(w, err, 503)
+		return
+	}
+	logChanged := stringValue(getOr(updated, "log_level", "INFO")) != stringValue(getOr(previous, "log_level", "INFO"))
+	output := ""
+	if logChanged {
+		users, err := loadUsers(s.DataDir)
+		if err != nil {
+			nativeError(w, err, 503)
+			return
+		}
+		reload := s.ReloadMieru
+		if reload == nil {
+			reload = mieru.ReloadNative
+		}
+		output, err = mieru.ApplySettingsState(s.DataDir, users, updated, previous, reload)
+		if err != nil {
+			fail(w, 503, "Mieru settings reload failed: "+err.Error())
+			return
+		}
+	} else if err := store.Write(path, py.Marshal(updated)); err != nil {
+		nativeError(w, err, 503)
+		return
+	}
+	reply(w, 200, map[string]any{
+		"settings": public, "restart_required": restartRequired(s.DataDir, updated),
+		"mita_reloaded": logChanged, "mita_output": output,
+	})
+}
+
+func (s *Server) updateRoutingSettings(w http.ResponseWriter, r *http.Request, body object) {
+	path := filepath.Join(s.DataDir, "settings.json")
+	current, err := loadObject(path)
+	if err != nil {
+		nativeError(w, err, 503)
+		return
+	}
+	downloaded, err := geo.Prefetch(geo.PrefetchRequest{Body: py.Marshal(body), Settings: py.Marshal(current), DataDir: s.DataDir})
+	if err != nil {
+		nativeError(w, err, 503)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	defer cancel()
+	lease, err := store.LockDirectory(ctx, s.DataDir, true)
+	if err != nil {
+		fail(w, 503, "state is busy")
+		return
+	}
+	defer lease.Close()
+	previous, err := loadObject(path)
+	if err != nil {
+		nativeError(w, err, 503)
+		return
+	}
+	_, names, err := routingEntries(previous)
+	if err != nil {
+		nativeError(w, err, 503)
+		return
+	}
+	plan, err := settings.Update(settings.UpdateRequest{Body: py.Marshal(body), Settings: py.Marshal(previous),
+		Downloaded: py.Marshal(downloaded), OutboundNames: names, DataDir: s.DataDir})
+	if err != nil {
+		nativeError(w, err, 503)
+		return
+	}
+	var updated object
+	if json.Unmarshal(py.Marshal(plan.Settings), &updated) != nil || updated == nil {
+		fail(w, 503, "invalid settings update")
+		return
+	}
+	public, err := PublicSettings(updated)
+	if err != nil {
+		nativeError(w, err, 503)
+		return
+	}
+	logChanged := stringValue(getOr(updated, "log_level", "INFO")) != stringValue(getOr(previous, "log_level", "INFO"))
+	var users []object
+	if logChanged {
+		users, err = loadUsers(s.DataDir)
+		if err != nil {
+			nativeError(w, err, 503)
+			return
+		}
+	}
+	if plan.RoutingChanged {
+		if err := s.Routing.Apply(updated, previous); err != nil {
+			nativeError(w, err, 503)
+			return
+		}
+	}
+	output := ""
+	if logChanged {
+		reload := s.ReloadMieru
+		if reload == nil {
+			reload = mieru.ReloadNative
+		}
+		output, err = mieru.ApplySettingsState(s.DataDir, users, updated, previous, reload)
+		if err != nil {
+			if plan.RoutingChanged {
+				if rollback := s.Routing.Apply(previous, updated); rollback != nil {
+					fail(w, 503, "Mieru reload and routing rollback failed: "+err.Error())
+					return
+				}
+			}
+			fail(w, 503, "Mieru settings reload failed: "+err.Error())
+			return
+		}
+	} else if !plan.RoutingChanged {
+		if err := store.Write(path, py.Marshal(updated)); err != nil {
+			nativeError(w, err, 503)
+			return
+		}
+	}
+	if plan.RoutingChanged {
+		s.Routing.prune(updated)
+	}
+	reply(w, 200, map[string]any{"settings": public, "restart_required": restartRequired(s.DataDir, updated),
+		"mita_reloaded": logChanged, "mita_output": output})
+}

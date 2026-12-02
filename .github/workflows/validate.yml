@@ -2,14 +2,31 @@ name: Validate
 
 on:
   push:
-    branches: [main]
+    branches: [main, feat/go-helper]
   pull_request:
-    branches: [main]
+    branches: [main, refactor/backend-modules]
   workflow_dispatch:
 
 jobs:
   validate:
     runs-on: ubuntu-latest
+    concurrency:
+      group: validate-${{ github.event_name }}-${{ github.ref }}
+      cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_DB: mita_test
+          POSTGRES_USER: mita
+          POSTGRES_PASSWORD: mita-ci-test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U mita -d mita_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     steps:
       - uses: actions/checkout@v7
         with:
@@ -22,22 +39,32 @@ jobs:
         env:
           BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
         run: |
-          # Image steps are skipped when only the admin frontend, its Node tests or docs changed.
           if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch ]] && bash scripts/frontend-only.sh "$BASE" "$GITHUB_SHA"; then
             echo "Frontend-only change: skipping the image build and image-based checks."
             echo "image=false" >> "$GITHUB_OUTPUT"
           else
             echo "image=true" >> "$GITHUB_OUTPUT"
           fi
-      - name: Python syntax
-        run: python3 -m py_compile mita/webapp.py mita/daemon.py
-      - name: Backend regression tests
-        run: python3 -m unittest discover -s tests -v
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: mita/helper/go.mod
+          cache: false
+      - name: Go helper
+        working-directory: mita/helper
+        env:
+          MITA_TEST_POSTGRES_DSN: postgres://mita:mita-ci-test@127.0.0.1:5432/mita_test?sslmode=disable
+        run: |
+          test -z "$(gofmt -l .)" || { gofmt -l .; echo "Run gofmt on mita/helper" >&2; exit 1; }
+          go vet ./...
+          go run honnef.co/go/tools/cmd/staticcheck@2025.1.1 ./...
+          go test -race ./...
+          go build -o "$RUNNER_TEMP/mita-helper" .
+          echo "MITA_HELPER_BIN=$RUNNER_TEMP/mita-helper" >> "$GITHUB_ENV"
       - name: Shell syntax and offline Linux installer checks
         run: |
           bash -n scripts/deploy-compose.sh
           bash -n scripts/frontend-only.sh
-          bash -n mita/run-backend.sh
+          bash -n scripts/smoke-native.sh
           sh -n hysteria/watch.sh
           bash -n mita/install-linux.sh
           export MITA_INSTALL_ARCH=x86_64
@@ -46,7 +73,6 @@ jobs:
           bash mita/install-linux.sh flclashx appimage --dry-run | grep -F 'pluralplay/FlClashX|'
           bash mita/install-linux.sh koala deb --dry-run | grep -F 'coolcoala/koala-clash|'
           bash mita/install-linux.sh slothclash rpm --dry-run | grep -F 'Nemu-x/SlothClash|'
-          # auto picks the first format this machine prefers that the client actually publishes
           MITA_INSTALL_ARCH=aarch64 MITA_INSTALL_PREFER="deb appimage" bash mita/install-linux.sh flclashx auto --dry-run | grep -F '|deb'
           MITA_INSTALL_PREFER="rpm appimage" bash mita/install-linux.sh slothclash auto --dry-run | grep -F '|rpm'
           MITA_INSTALL_PREFER="appimage" bash mita/install-linux.sh clashmi auto --dry-run | grep -F '|appimage'
@@ -54,91 +80,39 @@ jobs:
           if bash mita/install-linux.sh unknown deb --dry-run; then exit 1; fi
           if bash mita/install-linux.sh koala appimage --dry-run; then exit 1; fi
           if bash mita/install-linux.sh karing rpm --dry-run; then exit 1; fi
-      - name: Parse YAML
+      - name: Validate repository configuration
+        working-directory: mita/helper
+        run: go run ./cmd/ci-fixtures validate "$GITHUB_WORKSPACE"
+      - name: Validate standalone admin panel and subscription page
         run: |
-          python3 - <<'PY'
-          import yaml
-          for path in ["compose.yaml", ".github/workflows/validate.yml"]:
-              with open(path, "r", encoding="utf-8") as f:
-                  config = yaml.safe_load(f)
-              if path == "compose.yaml":
-                  mounts = config["services"]["hysteria2"]["volumes"]
-                  assert not any("mita-data" in str(mount) for mount in mounts), mounts
-                  assert any("hysteria-config" in str(mount) for mount in mounts), mounts
-              print(path, "OK")
-          PY
-      - name: Validate standalone admin panel
-        run: |
-          python3 - <<'PY'
-          import re
-          from pathlib import Path
-
-          source = Path("mita/webapp.py").read_text(encoding="utf-8")
-          html = Path("mita/web/admin.html").read_text(encoding="utf-8")
-          docker = Path("mita/Dockerfile").read_text(encoding="utf-8")
-          compose = Path("compose.yaml").read_text(encoding="utf-8")
-          assert 'WEB_DIR = Path(__file__).with_name("web")' in source
-          assert "COPY web/ /app/web/" in docker
-          assert "./mita/web:/app/web:ro" in compose
-          assert "COPY clients.json /app/clients.json" in docker
-          router = Path("mita/web/assets/router.mjs").read_text(encoding="utf-8")
-          assets = "".join(p.read_text(encoding="utf-8") for p in Path("mita/web/assets").glob("*.mjs"))
-          for tag in ("mita-users", "mita-user-detail", "mita-traffic", "mita-settings", "mita-notifications"):
-              assert f"<{tag} " in router, tag
-              assert f".define('{tag}')" in assets, tag
-          for tag in ("mita-sidebar", "mita-topbar", "mita-overview", "mita-router-view", "mita-confirm"):
-              assert f"<{tag} " in html, tag
-              assert f".define('{tag}')" in assets, tag
-          required = ("sidebarView", "topbarView", "overviewView", "routerView", "confirmDialog", "msg")
-          for name in required:
-              assert f'id="{name}"' in html, name
-          for name in ("usersView", "userDetailView", "devicesView", "trafficView", "outboundsView",
-                       "routingView", "notificationsView", "settingsView"):
-              assert f'id="{name}"' in router, name
-          script = re.search(r"<script>(.*?)</script>", html, re.S)
-          assert script, "admin script missing"
-          Path("/tmp/mita-admin.js").write_text(script.group(1), encoding="utf-8")
-          PY
+          node tests/check_source.mjs
           node --check /tmp/mita-admin.js
-          for module in mita/web/assets/*.mjs; do node --check "$module"; done
-          node --test tests/test_admin.mjs tests/test_*_view.mjs
-      - name: Validate subscription page
-        run: |
-          python3 - <<'PY'
-          import re
-          from pathlib import Path
-
-          source = Path("mita/subscription.html").read_text(encoding="utf-8")
-          assert "@@BOOTSTRAP_JSON@@" in source
-          assert "@@SUBSCRIPTION_MODULE_URL@@" in source
-          assert 'id="subscriptionRoot"' in source
-          assert "cdn.jsdelivr.net" not in source
-          scripts = re.findall(r"<script>(.*?)</script>", source, re.S)
-          assert len(scripts) == 1
-          assert 'type="module"' in source
-          assert 'id="installTitle"' in Path("mita/web/assets/subscription.mjs").read_text(encoding="utf-8")
-          Path("/tmp/mita-subscription.js").write_text(scripts[0].replace("@@BOOTSTRAP_JSON@@", "{}"), encoding="utf-8")
-          PY
           node --check /tmp/mita-subscription.js
-          node --check mita/web/assets/subscription.mjs
-          node --test tests/test_subscription.mjs
+          for module in mita/web/assets/*.mjs; do node --check "$module"; done
+          node --test tests/*.mjs
+          test -z "$(git ls-files '*.py')"
 
       - name: Build the image and verify bundled awgm-box
         if: steps.changes.outputs.image == 'true'
         run: |
           docker build -t mita-ci mita
           docker run --rm --network none --entrypoint /usr/local/bin/awgm-box mita-ci version
+          echo '{"chat_ids": "-100123, @alerts"}' \
+            | docker run --rm -i --network none --entrypoint /usr/local/bin/mita-helper mita-ci telegram-normalize \
+            | grep -F '{"result":["-100123","@alerts"]}'
           docker build --target mita-runtime -t mita-server-ci mita
+          bash scripts/smoke-native.sh mita-ci mita-server-ci
+          docker run --rm --network none --entrypoint /bin/sh mita-ci -c 'test -x /usr/local/bin/mita-helper && ! command -v python3'
+          docker run --rm --network none -e MITA_HTTP_DATA_DIR=/tmp/mita-native-init mita-ci /usr/local/bin/mita-helper init-backend
+          docker run --rm --network none --entrypoint /bin/sh mita-server-ci -c 'test -x /usr/local/bin/mita-helper && ! command -v python3'
           docker build --target awgm-box-runtime -t awgm-box-ci mita
           docker run --rm --network none awgm-box-ci version
 
       - name: awgm-box accepts the router config Mita generates
         if: steps.changes.outputs.image == 'true'
         run: |
-          # Every outbound type the share-link parser produces, policies with a local
-          # rule set, reject/direct, Everything else and the PostgreSQL forward.
           out="$PWD/ci-router"
-          python3 tests/render_router_config.py "$out"
+          (cd mita/helper && go run ./cmd/ci-fixtures router "$out")
           docker run --rm --network none -v "$out:$out:ro" \
             --entrypoint /usr/local/bin/awgm-box mita-ci check -c "$out/config.json"
 
@@ -146,7 +120,7 @@ jobs:
         if: steps.changes.outputs.image == 'true'
         run: |
           out="$PWD/ci-hysteria"
-          python3 tests/render_hysteria_config.py "$out"
+          (cd mita/helper && go run ./cmd/ci-fixtures hysteria "$out")
           hy2() {
             docker run --rm --network none -v "$out:/config:ro" \
               --entrypoint hysteria tobyxdd/hysteria:v2.14.0 \

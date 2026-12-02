@@ -152,7 +152,7 @@ Restore into a new, empty installation (before its first start):
 ```sh
 echo 'MITA_POSTGRES_DSN=postgresql://user:password@host:5432/db' >> .env
 docker compose build
-docker compose run --rm --entrypoint python3 backend /app/webapp.py --restore-postgres latest
+docker compose run --rm --entrypoint /usr/local/bin/mita-helper backend restore-postgres latest
 docker compose up -d
 ```
 `latest` can be replaced with an `id` from `mita_backups`. Restore refuses a non-empty volume; set
@@ -242,7 +242,7 @@ Hysteria 2, add `COMPOSE_PROFILES=hysteria2` there so deployment updates it too.
 ## Development
 
 ```sh
-python3 -m unittest discover -s tests -v
+(cd mita/helper && go test -race ./...)
 node --test tests/*.mjs
 ```
 CI also builds the images and checks generated awgm-box and Hysteria configs with the real binaries.

@@ -1,12 +1,8 @@
-# Build Mita 3.40.0 from source with the per-account outbound patch (mita/upstream).
 FROM golang:1.25-bookworm AS mita-routed-builder
 WORKDIR /src
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates curl patch protobuf-compiler \
     && rm -rf /var/lib/apt/lists/*
-# The Go module proxy occasionally drops downloads mid-stream, and GOPROXY's
-# "direct" fallback only applies to 404/410. Retry, and fetch every module in its
-# own cached layer so the patch/test/build step below needs no network.
 RUN for attempt in 1 2 3 4 5; do \
       go install google.golang.org/protobuf/cmd/protoc-gen-go@v1.34.2 && exit 0; \
       echo "protoc-gen-go install failed (attempt ${attempt}), retrying" >&2; sleep $((attempt * 5)); \
@@ -26,6 +22,13 @@ RUN patch --batch --fuzz=0 -p1 < /tmp/traffic-history.patch \
          pkg/appctl/proto/base.proto \
     && go test ./pkg/cli -run TestWriteUserTrafficHistory \
     && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/mita ./cmd/mita
+
+FROM golang:1.25-bookworm AS helper-builder
+WORKDIR /src
+COPY helper/ ./
+RUN go vet ./... \
+    && go test ./... \
+    && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/mita-helper .
 
 FROM debian:bookworm-slim AS awgm-box-downloader
 RUN apt-get update \
@@ -50,31 +53,26 @@ ENTRYPOINT ["/usr/local/bin/awgm-box"]
 FROM debian:bookworm-slim AS mita-runtime
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends python3 ca-certificates \
+    && apt-get install -y --no-install-recommends ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
 COPY --from=mita-routed-builder /out/mita /usr/bin/mita
-COPY daemon.py /app/daemon.py
-RUN chmod 0755 /usr/bin/mita /app/daemon.py
-CMD ["python3", "/app/daemon.py"]
+COPY --from=helper-builder /out/mita-helper /usr/local/bin/mita-helper
+CMD ["/usr/local/bin/mita-helper", "serve-mieru"]
 
-FROM debian:bookworm-slim
+FROM debian:bookworm-slim AS native-runtime
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends bash ca-certificates python3 python3-psycopg2 python3-yaml \
+    && apt-get install -y --no-install-recommends ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
 COPY --from=mita-routed-builder /out/mita /usr/bin/mita
 COPY --from=awgm-box-downloader /usr/local/bin/awgm-box /usr/local/bin/awgm-box
-COPY run-backend.sh /run-backend.sh
-COPY webapp.py /app/webapp.py
+COPY --from=helper-builder /out/mita-helper /usr/local/bin/mita-helper
 COPY subscription.html /app/subscription.html
 COPY web/ /app/web/
 COPY clients.json /app/clients.json
 
-RUN chmod 0755 /usr/bin/mita /run-backend.sh /app/webapp.py \
-    && chmod 0644 /app/subscription.html /app/clients.json
-
 HEALTHCHECK --interval=5s --timeout=2s --start-period=30s --retries=12 \
-    CMD python3 -c 'import socket; socket.create_connection(("127.0.0.1", 8098), timeout=2).close()' || exit 1
-CMD ["/run-backend.sh"]
+    CMD ["/usr/local/bin/mita-helper", "healthcheck"]
+CMD ["/usr/local/bin/mita-helper", "serve-backend"]

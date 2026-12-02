@@ -4,12 +4,6 @@
 .vscode/
 .idea/
 
-# Python
-__pycache__/
-*.py[cod]
-.venv/
-venv/
-
 # Node (tests run with plain `node --test`, no dependencies)
 node_modules/
 
@@ -24,7 +18,7 @@ Thumbs.db
 /sing-box/config.json
 /awgm-box/config.json
 
-# Router config rendered for `awgm-box check` (tests/render_router_config.py)
+# Configs rendered for CI parser checks
 /ci-router/
 /ci-hysteria/
 
