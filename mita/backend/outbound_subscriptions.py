@@ -1,13 +1,7 @@
-import json
 import re
 import time
 import urllib.parse
 from datetime import datetime, timezone
-
-try:
-    import yaml
-except ImportError:
-    yaml = None
 
 from . import helper, outbounds, routing, storage
 
@@ -48,14 +42,7 @@ def clash_outbound(proxy):
 
 
 def read_clash_subscription(text):
-    if yaml is None:
-        raise ValueError("Clash subscription import requires PyYAML")
-    try:
-        if any(isinstance(token, (yaml.tokens.AnchorToken, yaml.tokens.AliasToken)) for token in yaml.scan(text)):
-            raise ValueError("Clash subscription cannot use YAML aliases")
-        return yaml.safe_load(text)
-    except (yaml.YAMLError, RecursionError) as exc:
-        raise ValueError("Clash subscription YAML is invalid") from exc
+    return helper.run("subscription-decode-yaml", {"text": text})
 
 
 def validate_subscription_outbound(outbound):
@@ -67,16 +54,7 @@ def xray_outbounds(proxy):
 
 
 def parse_subscription_servers(text):
-    text = text.strip()
-    decoded = None
-    if re.search(r"(?m)^proxies\s*:", text):
-        try:
-            value = json.loads(text)
-        except (ValueError, RecursionError):
-            value = None
-        if value is None:
-            decoded = read_clash_subscription(text)
-    return helper.run("subscription-parse", {"text": text, "decoded": decoded})
+    return helper.run("subscription-parse-document", {"text": text})
 
 
 SUBSCRIPTION_REFRESH_INTERVAL = 24 * 60 * 60
