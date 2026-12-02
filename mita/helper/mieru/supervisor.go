@@ -241,8 +241,9 @@ func (s *Supervisor) Run(ctx context.Context, state string) error {
 		return err
 	}
 	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
 	defer func() {
+		cancel()
+		_ = listener.Close()
 		s.mu.Lock()
 		s.stop()
 		s.mu.Unlock()
