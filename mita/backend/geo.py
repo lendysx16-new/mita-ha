@@ -5,7 +5,6 @@ import time
 from . import helper, routing, storage
 
 
-GEO_REFRESH_INTERVAL = 24 * 60 * 60
 GEO_CATEGORY_URL = "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/{kind}/{name}.json"
 GEO_KINDS = ("geosite", "geoip")
 GEO_RULE_FILE_RE = re.compile(r"[0-9a-f]{32}\.json")
@@ -111,13 +110,3 @@ def apply_fresh_snapshots(fresh, stop_event=None):
             routing.apply_routing(settings, previous)
             prune_geo_rule_sets(settings)
             print("[web] Geo lists updated and applied", flush=True)
-
-
-def geo_refresh_worker(stop_event=None):
-    delay = 60
-    while not (stop_event.wait(delay) if stop_event else time.sleep(delay)):
-        delay = GEO_REFRESH_INTERVAL
-        try:
-            refresh_geo_sources()
-        except (ValueError, OSError, storage.StateError):
-            print("[web] Geo update failed; keeping the previous lists", flush=True)
