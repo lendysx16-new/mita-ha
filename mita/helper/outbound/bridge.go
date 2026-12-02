@@ -1,6 +1,7 @@
 package outbound
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -11,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -57,7 +59,7 @@ func (b *Bridge) Check(config json.RawMessage) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, b.binary, "check", "-c", "/dev/stdin")
-	cmd.Stdin = bytesReader(config)
+	cmd.Stdin = bytes.NewReader(config)
 	output, err := cmd.CombinedOutput()
 	if err == nil {
 		return nil
@@ -180,28 +182,90 @@ type response struct {
 	Error   string `json:"error,omitempty"`
 }
 
+type restartState struct {
+	desired json.RawMessage
+	next    time.Time
+	delay   time.Duration
+}
+
+func (s *restartState) set(config json.RawMessage) {
+	s.desired = append(json.RawMessage(nil), config...)
+	s.next = time.Time{}
+	s.delay = time.Second
+}
+
+func (s *restartState) tick(now time.Time, running bool, start func(json.RawMessage) error) {
+	if !configured(s.desired) {
+		return
+	}
+	if running {
+		s.delay = time.Second
+		s.next = time.Time{}
+		return
+	}
+	if now.Before(s.next) {
+		return
+	}
+	if err := start(s.desired); err != nil {
+		s.delay = min(max(s.delay, time.Second)*2, time.Minute)
+		s.next = time.Now().Add(s.delay)
+		fmt.Fprintf(os.Stderr, "[web] awgm-box unavailable; retrying in %s\n", s.delay)
+		return
+	}
+	s.delay = time.Second
+	s.next = time.Time{}
+	fmt.Fprintln(os.Stderr, "[web] awgm-box restarted")
+}
+
 func ServeBridge(binary string, input io.Reader, output io.Writer) error {
 	bridge := &Bridge{binary: binary}
-	defer bridge.Stop()
+	var mu sync.Mutex
+	state := restartState{delay: time.Second}
+	supervised := os.Getenv("MITA_AWGM_SUPERVISE") == "1"
+	stop, done := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(done)
+		ticker := time.NewTicker(time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-stop:
+				return
+			case now := <-ticker.C:
+				mu.Lock()
+				if supervised {
+					state.tick(now, bridge.Running(), bridge.Start)
+				}
+				mu.Unlock()
+			}
+		}
+	}()
+	defer func() {
+		close(stop)
+		<-done
+		bridge.Stop()
+	}()
 	decoder := json.NewDecoder(input)
 	encoder := json.NewEncoder(output)
-	for {
-		var req request
-		if err := decoder.Decode(&req); err != nil {
-			if errors.Is(err, io.EOF) {
-				return nil
-			}
-			return err
-		}
+	handle := func(req request) error {
+		mu.Lock()
+		defer mu.Unlock()
 		var err error
 		reply := response{Phase: "done"}
 		switch req.Action {
 		case "running":
 			reply.Running = bridge.Running()
+		case "supervise":
+			supervised = true
+			state.set(req.Config)
 		case "stop":
+			state.set(nil)
 			bridge.Stop()
 		case "start":
 			err = bridge.Start(req.Config)
+			if err == nil && supervised {
+				state.set(req.Config)
+			}
 		case "check":
 			err = bridge.Check(req.Config)
 		case "replace":
@@ -221,13 +285,30 @@ func ServeBridge(binary string, input io.Reader, output io.Writer) error {
 				}
 				return nil
 			})
+			if supervised {
+				if err == nil {
+					state.set(req.Config)
+				} else if !configured(state.desired) {
+					state.set(req.Previous)
+				}
+			}
 		default:
 			err = errors.New("unknown awgm-box operation")
 		}
 		if err != nil {
 			reply.Error = err.Error()
 		}
-		if err := encoder.Encode(reply); err != nil {
+		return encoder.Encode(reply)
+	}
+	for {
+		var req request
+		if err := decoder.Decode(&req); err != nil {
+			if errors.Is(err, io.EOF) {
+				return nil
+			}
+			return err
+		}
+		if err := handle(req); err != nil {
 			return err
 		}
 	}
