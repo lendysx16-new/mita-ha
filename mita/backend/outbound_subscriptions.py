@@ -132,13 +132,3 @@ def apply_refresh_results(results, stop_event=None):
                 })
         if updated != previous:
             storage.write_json(storage.SETTINGS_PATH, updated)
-
-
-def subscription_refresh_worker(stop_event):
-    delay = 30
-    while not stop_event.wait(delay):
-        try:
-            refresh_outbound_subscriptions(stop_event)
-        except (KeyError, TypeError, ValueError, OSError, storage.StateError):
-            print("[web] outbound subscription refresh could not finish", flush=True)
-        delay = 5 * 60
