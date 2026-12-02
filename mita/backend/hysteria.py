@@ -8,10 +8,9 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from datetime import datetime, timezone
 from pathlib import Path
 
-from . import routing, storage, traffic_stats
+from . import helper, routing, storage
 
 
 HY2_CONFIG_PATH = Path("/hysteria-config/hysteria2.yaml")
@@ -64,36 +63,7 @@ def hy2_hourly_buckets(buckets, now):
 
 
 def hy2_traffic_rows():
-    state = hy2_traffic_state()
-    history = state["hours"]
-    last_samples = state.get("last_activity", {})
-    now_seconds = int(time.time())
-    now = now_seconds // 3600
-    result = {}
-    for account_id, buckets in history.items():
-        if not isinstance(buckets, dict):
-            continue
-        sums = [[0, 0] for _ in range(3)]
-        last_hour = None
-        for hour, down, up in hy2_hourly_buckets(buckets, now):
-            age = now - hour
-            for i, window in enumerate((24, 7 * 24, 30 * 24)):
-                if age < window:
-                    sums[i][0] += down
-                    sums[i][1] += up
-            if age < 30 * 24 and (down or up):
-                last_hour = hour if last_hour is None else max(last_hour, hour)
-        last = "-"
-        if last_hour is not None:
-            seconds = last_samples.get(account_id)
-            if type(seconds) is not int or not last_hour * 3600 <= seconds <= now_seconds:
-                seconds = last_hour * 3600
-            last = datetime.fromtimestamp(seconds, tz=timezone.utc).isoformat().replace("+00:00", "Z")
-        result[account_id] = {
-            **{field: traffic_stats.format_iec_bytes(value) for field, value in zip(traffic_stats.TRAFFIC_FIELDS, sum(sums, []))},
-            "last_active": last,
-        }
-    return result
+    return helper.run("hy2-traffic-rows", {"state": hy2_traffic_state(), "now": int(time.time())})
 
 
 def hy2_credential(username, password):
@@ -275,11 +245,7 @@ def hysteria2_config_worker(stop_event):
 
 
 def poll_hysteria2_traffic():
-    """Checkpoint cumulative counters without resetting server-side statistics.
-
-    Persisting the last sample together with hourly deltas avoids losing bytes
-    when a disk write or the backend fails after fetching a sample.
-    """
+    """Checkpoint cumulative counters under the storage lock, without resetting them."""
     with storage.LOCK:
         if not storage.get_settings().get("hysteria2_enabled"):
             return
@@ -289,41 +255,10 @@ def poll_hysteria2_traffic():
             raise ValueError("Hysteria returned invalid traffic statistics")
         if generation != hy2_generation():
             raise ValueError("Hysteria restarted during traffic collection")
-        state = hy2_traffic_state()
-        history = state["hours"]
-        previous = state["counters"] if state.get("generation", "") == generation else {}
-        sampled_at = int(time.time())
-        current_hour = sampled_at // 3600
-        last_activity = state.get("last_activity", {})
-        for name, counters in traffic.items():
-            if not isinstance(name, str) or not isinstance(counters, dict):
-                continue
-            tx, rx = counters.get("tx"), counters.get("rx")
-            if not all(type(value) is int and 0 <= value <= 10**15 for value in (tx, rx)):
-                continue
-            last = previous.get(name)
-            if (isinstance(last, list) and len(last) == 2
-                    and all(type(value) is int and value >= 0 for value in last)
-                    and tx >= last[0] and rx >= last[1]):
-                delta_tx, delta_rx = tx - last[0], rx - last[1]
-            else:
-                # Hysteria restarted: its in-memory cumulative counters reset.
-                delta_tx, delta_rx = tx, rx
-            if delta_tx or delta_rx:
-                buckets = history.setdefault(name, {})
-                entry = buckets.setdefault(str(current_hour), [0, 0])
-                entry[0] += delta_rx  # Remote to server to client (download)
-                entry[1] += delta_tx  # Client to server to remote (upload)
-                last_activity[name] = sampled_at
-            previous[name] = [tx, rx]
-        floor = current_hour - 30 * 24
-        state["hours"] = {name: {key: value for key, value in buckets.items() if int(key) >= floor}
-                          for name, buckets in history.items()}
-        state["counters"] = previous
-        state["last_activity"] = {name: stamp for name, stamp in last_activity.items()
-                                  if name in state["hours"] and type(stamp) is int
-                                  and floor * 3600 <= stamp <= sampled_at}
-        state["generation"] = generation
+        state = helper.run("hy2-traffic-checkpoint", {
+            "state": hy2_traffic_state(), "traffic": traffic,
+            "generation": generation, "now": int(time.time()),
+        })
         storage.write_json(HY2_TRAFFIC_PATH, state)
 
 
