@@ -12,33 +12,11 @@ from . import backups, geo, helper, http_base, hysteria, log_forwarder, mita_ser
 
 
 def public_outbound(entry):
-    public = {"name": entry["name"], "outbound": entry["outbound"], "port": entry["port"]}
-    if entry.get("subscription"):
-        binding = entry["subscription"]
-        public["subscription"] = {key: binding.get(key) for key in ("checked_at", "error")}
-        public["subscription"]["refresh"] = binding.get("refresh", True)
-        if binding.get("server_name"):
-            public["subscription"]["server_name"] = binding["server_name"]
-    return public
+    return helper.run("admin-public-outbound", {"entry": entry})
 
 
 def admin_settings(settings):
-    settings = settings.copy()
-    settings.pop("router_password", None)
-    settings.pop("hysteria2_auth_secret", None)
-    settings.pop("hysteria2_stats_secret", None)
-    settings["postgres_outbound"] = settings.get("postgres_outbound") or ""
-    settings["outbounds"] = [public_outbound(entry) for entry in outbounds.outbound_entries(settings)]
-    settings["routing_final"] = settings.get("routing_final") or "direct"
-
-    def count(value):
-        return len(value) if isinstance(value, list) else int(value or 0)
-    settings["geo_snapshots"] = {
-        url: {"domains": count(snap.get("domains")), "ip_ranges": count(snap.get("ip_ranges")),
-              "updated_at": snap.get("updated_at"), "source": snap.get("source", "json")}
-        for url, snap in settings.get("geo_snapshots", {}).items()
-    }
-    return settings
+    return helper.run("admin-public-settings", {"settings": settings})
 
 
 def admin_allowed_clients():
@@ -270,7 +248,7 @@ class AdminHandler(http_base.CommonHandler):
     def route_get_state(self):
         settings = storage.get_settings()
         return HTTPStatus.OK, {
-            "users": [subscription_feed.public_user(u) for u in storage.get_users()],
+            "users": helper.run("admin-public-users", {"users": storage.get_users(), "settings": settings}),
             "settings": admin_settings(settings),
             "outbound_enabled": True,
             "sing_box_available": outbounds.sing_box_available(),
