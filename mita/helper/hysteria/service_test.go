@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -30,6 +31,7 @@ func TestAuthAndSync(t *testing.T) {
 	testState(t, users, "[{\"username\":\"alice\",\"password\":\"old\",\"allow_private_ip\":true,\"devices\":[{\"mita_username\":\"dev_a\",\"password\":\"device-password\"}]}]")
 	testState(t, generation, "server-1")
 	var kicks []string
+	var kicksMu sync.Mutex
 	stats := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "stats-secret" {
 			t.Error("stats secret not passed")
@@ -38,6 +40,8 @@ func TestAuthAndSync(t *testing.T) {
 		case "/traffic":
 			_, _ = w.Write([]byte("{\"alice\":{\"tx\":100,\"rx\":200}}"))
 		case "/kick":
+			kicksMu.Lock()
+			defer kicksMu.Unlock()
 			if err := json.NewDecoder(r.Body).Decode(&kicks); err != nil {
 				t.Error(err)
 			}
@@ -92,8 +96,11 @@ func TestAuthAndSync(t *testing.T) {
 	if err := s.Sync(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if len(kicks) != 2 || kicks[0] != "alice" || kicks[1] != "dev_a" {
-		t.Fatalf("changed credentials not kicked: %v", kicks)
+	kicksMu.Lock()
+	gotKicks := append([]string(nil), kicks...)
+	kicksMu.Unlock()
+	if len(gotKicks) != 2 || gotKicks[0] != "alice" || gotKicks[1] != "dev_a" {
+		t.Fatalf("changed credentials not kicked: %v", gotKicks)
 	}
 	if status, body := auth("/auth/auth-secret", "dev_a", "device-password"); status != 200 || !strings.Contains(body, "\"ok\":false") {
 		t.Fatal("deleted device accepted")
