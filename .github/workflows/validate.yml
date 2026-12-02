@@ -10,6 +10,20 @@ on:
 jobs:
   validate:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_DB: mita_test
+          POSTGRES_USER: mita
+          POSTGRES_PASSWORD: mita-ci-test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U mita -d mita_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     steps:
       - uses: actions/checkout@v7
         with:
@@ -34,6 +48,8 @@ jobs:
           cache: false
       - name: Go helper
         working-directory: mita/helper
+        env:
+          MITA_TEST_POSTGRES_DSN: postgres://mita:mita-ci-test@127.0.0.1:5432/mita_test?sslmode=disable
         run: |
           test -z "$(gofmt -l .)" || { gofmt -l .; echo "Run gofmt on mita/helper" >&2; exit 1; }
           go vet ./...
