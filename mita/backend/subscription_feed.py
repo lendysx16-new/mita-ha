@@ -1,15 +1,11 @@
 """Client subscriptions: the Clash profile, the public page and HWID devices."""
-import base64
 import copy
-import hashlib
-import html
 import json
-import re
 import secrets
 from http import HTTPStatus
 from pathlib import Path
 
-from . import client_catalog, helper, hysteria, mita_server, storage
+from . import client_catalog, helper, mita_server, storage
 
 
 SUBSCRIPTION_PAGE_PATH = Path("/app/subscription.html")
@@ -34,64 +30,19 @@ def device_display_name(device):
 
 def subscription_yaml(user, credential=None):
     settings = storage.get_settings()
-    credential = credential or {
-        "username": user["username"],
-        "password": user["password"],
-        "label": user["username"],
+    profile_settings = {
+        "public_mieru_host": settings["public_mieru_host"],
+        "public_mieru_port": int(settings["public_mieru_port"]),
+        "hysteria2_enabled": bool(settings.get("hysteria2_enabled")),
+        "hysteria2_host": settings.get("hysteria2_host") or "",
+        "hysteria2_sni": settings.get("hysteria2_sni") or "",
     }
-    name = "Mieru " + user["username"]
-    label = str(credential.get("label", "")).strip()
-    if label and label != user["username"]:
-        name += " · " + label
-    host = settings["public_mieru_host"]
-    port = int(settings["public_mieru_port"])
-    username = credential["username"]
-    password = credential["password"]
-    base = f"""mixed-port: 7890
-allow-lan: false
-mode: global
-log-level: info
-ipv6: true
-
-proxies:
-  - name: {yaml_q(name)}
-    type: mieru
-    server: {yaml_q(host)}
-    port: {port}
-    transport: TCP
-    udp: true
-    username: {yaml_q(username)}
-    password: {yaml_q(password)}
-    multiplexing: MULTIPLEXING_HIGH
-"""
-    if settings.get("hysteria2_enabled"):
-        hy_host = settings.get("hysteria2_host") or host
-        hy_sni = settings.get("hysteria2_sni") or hy_host
-        hy_name = "Hysteria 2 " + user["username"]
-        if label and label != user["username"]:
-            hy_name += " · " + label
-        base += f"""  - name: {yaml_q(hy_name)}
-    type: hysteria2
-    server: {yaml_q(hy_host)}
-    port: {int(settings.get('hysteria2_port', 443))}
-    password: {yaml_q(hysteria.hy2_credential(username, password))}
-    sni: {yaml_q(hy_sni)}
-    skip-cert-verify: false
-    udp: true
-"""
-    else:
-        hy_name = None
-
-    base += f"""
-proxy-groups:
-  - name: PROXY
-    type: select
-    proxies:
-      - {yaml_q(name)}
-"""
-    if hy_name:
-        base += f"      - {yaml_q(hy_name)}\n"
-    return base
+    if profile_settings["hysteria2_enabled"]:
+        profile_settings["hysteria2_port"] = int(settings.get("hysteria2_port", 443))
+    return helper.run("subscription-yaml", {
+        "user": {"username": user["username"], "password": user["password"]},
+        "credential": credential or None, "settings": profile_settings,
+    })
 
 
 def find_user_by_token(token):
@@ -106,74 +57,25 @@ def find_user_by_token(token):
 
 
 def detect_platform_from_user_agent(user_agent):
-    ua = str(user_agent or "").lower()
-    if "android" in ua:
-        return "android"
-    # iOS browsers may request a desktop site and report Macintosh/Mac OS X.
-    # Firefox (FxiOS) and other iOS-specific tokens must win over the Mac hint.
-    if (
-        any(token in ua for token in ("iphone", "ipad", "ipod", "fxios/", "crios/", "edgios/", "opios/"))
-        or ("macintosh" in ua and "mobile/" in ua)
-    ):
-        return "ios"
-    if "windows" in ua:
-        return "windows"
-    if "macintosh" in ua or "mac os x" in ua:
-        return "macos"
-    if "linux" in ua:
-        return "linux"
-    return "unknown"
+    return helper.run("subscription-platform", {"agent": str(user_agent or "")})
 
 
 def render_subscription_page(user, request_headers=None):
     template = SUBSCRIPTION_PAGE_PATH.read_text(encoding="utf-8")
-    subscription_url = public_user(user)["subscription_url"]
-    try:
-        contact_email = mita_server.normalize_contact_email(storage.get_settings().get("contact_email", ""))
-    except ValueError:
-        contact_email = ""
-    user_agent = ""
-    if request_headers is not None:
-        user_agent = str(request_headers.get("User-Agent", "") or "")
-    bootstrap = json.dumps(
-        {
-            "username": user["username"],
-            "url": subscription_url,
-            "platform": detect_platform_from_user_agent(user_agent),
-            # Without legacy access the subscription is only served to clients sending x-hwid.
-            "hwid_required": not user.get("legacy_enabled", True),
-            "clients": client_catalog.public_client_catalog(),
-            "contact_email": contact_email,
-        },
-        ensure_ascii=False,
-    ).replace("</", "<\\/")
-
-    return (
-        template
-        .replace("@@PAGE_TITLE@@", html.escape("Mieru · " + user["username"]))
-        .replace("@@BOOTSTRAP_JSON@@", bootstrap)
-        .replace("@@SUBSCRIPTION_MODULE_URL@@", html.escape(
-            "/sub/" + user["token"] + "/assets/subscription.mjs", quote=True
-        ))
-    )
+    settings = storage.get_settings()
+    return helper.run("subscription-html", {
+        "template": template,
+        "user": {"username": user["username"], "token": user["token"],
+                 "legacy_enabled": bool(user.get("legacy_enabled", True))},
+        "settings": {"subscription_base_url": settings.get("subscription_base_url", ""),
+                     "contact_email": settings.get("contact_email", "")},
+        "agent": str(request_headers.get("User-Agent", "") or "") if request_headers is not None else "",
+        "clients": client_catalog.public_client_catalog(),
+    })
 
 
 def subscription_page_headers(page):
-    """CSP pinned to the page's own inline scripts (the bootstrap differs per user)."""
-    hashes = " ".join(
-        "'sha256-" + base64.b64encode(hashlib.sha256(script.encode("utf-8")).digest()).decode("ascii") + "'"
-        for script in re.findall(r"<script>(.*?)</script>", page, re.S)
-    )
-    return {
-        "Content-Security-Policy": (
-            f"default-src 'none'; script-src 'self' {hashes}; "
-            "style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; "
-            "img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
-        ),
-        "X-Content-Type-Options": "nosniff",
-        "Referrer-Policy": "no-referrer",
-        "X-Frame-Options": "DENY",
-    }
+    return helper.run("subscription-headers", {"page": page})
 
 
 def public_device(device):
