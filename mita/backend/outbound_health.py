@@ -274,3 +274,49 @@ def outbound_health_worker(stop_event):
                 channel.deliver()
             except (storage.StateError, ValueError, OSError):
                 print(f"[web] {name} outbound notification failed; retrying on the next health check", flush=True)
+
+
+class NativeHealthPublisher:
+    def __init__(self):
+        self.bus = OutboundHealthEventBus()
+        self.channels = [
+            ("Telegram", notify.telegram_settings, OutboundAlertChannel(notify.send_telegram_message)),
+            ("SMTP", notify.smtp_settings, OutboundAlertChannel(notify.send_smtp_message)),
+        ]
+        for _, _, channel in self.channels:
+            self.bus.subscribe(channel.on_health)
+
+    def publish(self, samples, stop_event):
+        with storage.LOCK:
+            if stop_event.is_set():
+                return sorted(self.bus.down)
+            current = {entry["name"]: entry for entry in outbounds.outbound_entries(storage.get_settings())}
+            for stale in set(OUTBOUND_HEALTH) - set(current):
+                OUTBOUND_HEALTH.pop(stale, None)
+            results = {}
+            for name, sample in samples.items():
+                if name in current and current[name] == sample["entry"]:
+                    result = sample["result"]
+                    OUTBOUND_HEALTH[name] = result
+                    results[name] = result
+        for name, result in results.items():
+            if not result["ok"]:
+                print(f"[web] outbound {name} health check failed: "
+                      f"{concise_probe_error(result['error'])}", flush=True)
+        ready = []
+        for name, load, channel in self.channels:
+            try:
+                channel.configure(load(), results)
+            except (storage.StateError, ValueError, OSError):
+                print(f"[web] Could not load {name} notification settings", flush=True)
+                continue
+            ready.append((name, channel))
+        self.bus.update(results)
+        for name, channel in ready:
+            if stop_event.is_set():
+                break
+            try:
+                channel.deliver()
+            except (storage.StateError, ValueError, OSError):
+                print(f"[web] {name} outbound notification failed; retrying on the next health check", flush=True)
+        return sorted(self.bus.down)
