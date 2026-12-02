@@ -1,6 +1,7 @@
 """Regression tests for the Mita admin API, routing and subscription state."""
 import base64
 import contextlib
+import fcntl
 import http.client
 import http.server
 import importlib.util
@@ -1625,6 +1626,29 @@ class SubscriptionTests(unittest.TestCase):
                 "T" * 32, {"x-hwid": "devicetest456"}
             )
             self.assertEqual(int(status), 404)
+
+    def test_concurrent_hwid_registration_uses_one_device_slot(self):
+        def register():
+            return subscription_feed.resolve_subscription("T" * 32, {"x-hwid": "devicetest123"})
+        with mock.patch.object(mita_server, "reload_mita", return_value=(True, "")) as reload_mock:
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                results = list(pool.map(lambda _: register(), range(2)))
+        self.assertTrue(all(result[3] is None for result in results))
+        self.assertEqual(results[0][1]["username"], results[1][1]["username"])
+        self.assertEqual(len(storage.get_users()[0]["devices"]), 1)
+        self.assertEqual(reload_mock.call_count, 1)
+
+    def test_transaction_lock_is_reentrant_and_visible_to_other_processes(self):
+        with storage.data_directory_lock() as descriptor:
+            with storage.LOCK:
+                self.assertEqual(storage.LOCK.descriptor, descriptor)
+                other = os.open(storage.DATA_DIR, os.O_RDONLY | os.O_DIRECTORY)
+                try:
+                    with self.assertRaises(BlockingIOError):
+                        fcntl.flock(other, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                finally:
+                    os.close(other)
+        self.assertFalse(any(path.name.endswith(".lock") for path in storage.DATA_DIR.iterdir()))
 
     def test_failed_registration_does_not_consume_device_slot(self):
         with mock.patch.object(mita_server, "reload_mita", side_effect=[(False, "failed"), (True, "restored")]):
