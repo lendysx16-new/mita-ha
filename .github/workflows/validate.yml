@@ -2,7 +2,7 @@ name: Validate
 
 on:
   push:
-    branches: [main]
+    branches: [main, feat/go-helper]
   pull_request:
     branches: [main, refactor/backend-modules]
   workflow_dispatch:
