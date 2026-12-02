@@ -14,6 +14,7 @@ import (
 	"mita/helper/errs"
 	"mita/helper/geo"
 	"mita/helper/notify"
+	"mita/helper/outbound"
 	"mita/helper/publicapi"
 	"mita/helper/settings"
 	"mita/helper/store"
@@ -26,7 +27,7 @@ func commands() map[string]Handler {
 	all := map[string]Handler{}
 	for _, group := range []map[string]Handler{
 		notify.Commands, egress.Commands, geo.Commands, settings.Commands, traffic.Commands,
-		catalog.Commands, publicapi.Commands, store.Commands, adminapi.Commands,
+		catalog.Commands, publicapi.Commands, store.Commands, adminapi.Commands, outbound.Commands,
 	} {
 		for name, handler := range group {
 			all[name] = handler
@@ -54,6 +55,23 @@ func usage() {
 }
 
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "serve-admin" {
+		if err := adminapi.ServeInherited(); err != nil {
+			fmt.Fprintln(os.Stderr, "mita admin HTTP server:", err)
+			os.Exit(1)
+		}
+		return
+	}
+	if len(os.Args) == 2 && os.Args[1] == "awgm-worker" {
+		binary := os.Getenv("MITA_AWGM_BINARY")
+		if binary == "" {
+			binary = "/usr/local/bin/awgm-box"
+		}
+		if err := outbound.ServeBridge(binary, os.Stdin, os.Stdout); err != nil {
+			os.Exit(1)
+		}
+		return
+	}
 	if len(os.Args) == 2 && os.Args[1] == "serve-public" {
 		if err := publicapi.ServeInherited(); err != nil {
 			fmt.Fprintln(os.Stderr, "mita public HTTP server:", err)
