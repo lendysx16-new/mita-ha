@@ -141,7 +141,7 @@ func Serve(ctx context.Context, root string) error {
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
 	}
 	if err := hy.Sync(ctx); err != nil {
-		fmt.Fprintln(os.Stderr, "[web] initial Hysteria configuration sync failed")
+		fmt.Fprintf(os.Stderr, "[web] initial Hysteria configuration sync failed: %v\n", err)
 	}
 	type endpoint struct {
 		address string

@@ -319,17 +319,31 @@ func (s *Service) Run(ctx context.Context) {
 	pollTicker := time.NewTicker(time.Minute)
 	defer syncTicker.Stop()
 	defer pollTicker.Stop()
+	lastSync := ""
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-syncTicker.C:
-			if s.Sync(ctx) != nil && ctx.Err() == nil {
-				log.Print("Hysteria configuration sync failed")
+			err := s.Sync(ctx)
+			if ctx.Err() != nil {
+				continue
+			}
+			message := ""
+			if err != nil {
+				message = err.Error()
+			}
+			if message != lastSync {
+				if message == "" {
+					log.Print("Hysteria configuration sync recovered")
+				} else {
+					log.Printf("Hysteria configuration sync failed: %s", message)
+				}
+				lastSync = message
 			}
 		case <-pollTicker.C:
-			if s.Poll(ctx) != nil && ctx.Err() == nil {
-				log.Print("Hysteria traffic collection failed")
+			if err := s.Poll(ctx); err != nil && ctx.Err() == nil {
+				log.Printf("Hysteria traffic collection failed: %v", err)
 			}
 		}
 	}
@@ -356,7 +370,7 @@ func ServeInherited(ctx context.Context) error {
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
 	}
 	if err := service.Sync(ctx); err != nil {
-		log.Print("initial Hysteria configuration sync failed")
+		log.Printf("initial Hysteria configuration sync failed: %v", err)
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()

@@ -4,7 +4,9 @@
   - Notifications: Telegram and SMTP settings validation and delivery. Error messages and the Telegram outbound route are unchanged. SMTP tries the offered CRAM-MD5, PLAIN and LOGIN mechanisms in turn as before, non-ASCII subjects are folded into short encoded lines, and messages now carry a `Date` header.
   - Geo lists: rule-set files keep the same content hash, so existing snapshots stay valid after the update. Downloads of one `.dat` kind are serialized with a file lock.
   - Share links and Clash YAML subscriptions are parsed as leniently as before: stray `%` in names, `;` in query values, duplicate YAML keys and timestamps are accepted; YAML aliases are still rejected.
-  - JSON state files written by the Go backend list object keys alphabetically.
+  - JSON state files keep their existing key order when rewritten; new keys are appended and new list items follow the order of their neighbours.
+  - awgm-box reads its configuration from stdin, so outbound credentials no longer stay in a `/tmp` file after a crash.
+  - Hysteria configuration sync errors are logged once with their reason instead of every two seconds.
 - The subscription page lists only the apps available for the selected device, because native Safari pickers still show hidden or disabled options (the intent of the closed PR #11, ported to the Preact page).
 - Subscription node names are trimmed and cleaned of control characters, and emoji joiners are allowed, so nodes such as `NL ` or `🏴‍☠️ Pirate` can be saved instead of failing with "subscription server name must be printable".
 - Outbound health alerts now require two confirmation probes, each five seconds apart, before reporting a new outage. A second Cloudflare probe protects against a single blocked test URL, down outbounds are rechecked every 30 seconds, and notification messages and logs include probe failure details.

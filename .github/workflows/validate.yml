@@ -64,6 +64,7 @@ jobs:
         run: |
           bash -n scripts/deploy-compose.sh
           bash -n scripts/frontend-only.sh
+          bash -n scripts/smoke-native.sh
           sh -n hysteria/watch.sh
           bash -n mita/install-linux.sh
           export MITA_INSTALL_ARCH=x86_64
@@ -100,20 +101,9 @@ jobs:
             | docker run --rm -i --network none --entrypoint /usr/local/bin/mita-helper mita-ci telegram-normalize \
             | grep -F '{"result":["-100123","@alerts"]}'
           docker build --target mita-runtime -t mita-server-ci mita
+          bash scripts/smoke-native.sh mita-ci mita-server-ci
           docker run --rm --network none --entrypoint /bin/sh mita-ci -c 'test -x /usr/local/bin/mita-helper && ! command -v python3'
           docker run --rm --network none -e MITA_HTTP_DATA_DIR=/tmp/mita-native-init mita-ci /usr/local/bin/mita-helper init-backend
-          container=$(docker run -d --network none -e MITA_ADMIN_PASSWORD=mita-ci-admin-password-123456 mita-ci)
-          trap 'docker rm -f "$container" >/dev/null' EXIT
-          for attempt in $(seq 1 30); do
-            if docker exec "$container" /usr/local/bin/mita-helper healthcheck; then break; fi
-            sleep 1
-          done
-          if ! docker exec "$container" /usr/local/bin/mita-helper healthcheck; then
-            docker logs "$container"
-            exit 1
-          fi
-          docker rm -f "$container" >/dev/null
-          trap - EXIT
           docker run --rm --network none --entrypoint /bin/sh mita-server-ci -c 'test -x /usr/local/bin/mita-helper && ! command -v python3'
           docker build --target awgm-box-runtime -t awgm-box-ci mita
           docker run --rm --network none awgm-box-ci version
