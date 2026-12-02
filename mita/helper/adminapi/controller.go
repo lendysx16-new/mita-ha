@@ -39,6 +39,7 @@ type RoutingController struct {
 	next      time.Time
 	delay     time.Duration
 	health    map[string]outbound.ProbeResult
+	alerts    alertPublisher
 }
 
 func NewRoutingController(root string) *RoutingController {
