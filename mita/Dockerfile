@@ -1,12 +1,8 @@
-# Build Mita 3.40.0 from source with the per-account outbound patch (mita/upstream).
 FROM golang:1.25-bookworm AS mita-routed-builder
 WORKDIR /src
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates curl patch protobuf-compiler \
     && rm -rf /var/lib/apt/lists/*
-# The Go module proxy occasionally drops downloads mid-stream, and GOPROXY's
-# "direct" fallback only applies to 404/410. Retry, and fetch every module in its
-# own cached layer so the patch/test/build step below needs no network.
 RUN for attempt in 1 2 3 4 5; do \
       go install google.golang.org/protobuf/cmd/protoc-gen-go@v1.34.2 && exit 0; \
       echo "protoc-gen-go install failed (attempt ${attempt}), retrying" >&2; sleep $((attempt * 5)); \
