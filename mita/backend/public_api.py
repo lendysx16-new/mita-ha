@@ -1,4 +1,3 @@
-"""Public HTTP endpoints: subscriptions and the Hysteria auth callback."""
 import json
 import secrets
 import urllib.error
@@ -106,10 +105,9 @@ class SubscriptionHandler(http_base.CommonHandler):
 
 
 class HysteriaAuthHandler(http_base.CommonHandler):
-    """Local-only HTTP authentication endpoint. It never registers new HWIDs."""
 
     def log_message(self, format, *args):
-        pass  # The URL contains a secret and must not appear in logs.
+        pass
 
     def do_POST(self):
         expected = storage.get_settings().get("hysteria2_auth_secret", "")

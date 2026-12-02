@@ -1,4 +1,3 @@
-"""Egress rules and the awgm-box router: its config, process and Mita restarts."""
 import hashlib
 import json
 import os
@@ -19,24 +18,16 @@ def normalize_egress(value, *, extra_proxy_names=()):
     return helper.run("egress-normalize", {"egress": value, "outbound_names": list(extra_proxy_names)})
 
 
-# ---------- sing-box routing ----------
-# Mita sends all traffic to sing-box's "router" inbound; sing-box applies the routing
-# policies (domains, CIDRs, GeoSite/GeoIP rule sets) and picks an outbound, direct or
-# block. Each outbound also gets a "via" inbound, where every outbound target is
-# replaced by that outbound (an account's outbound override), and a "probe" inbound
-# that always uses it (health checks).
 ROUTER_NAME = "router"
 ROUTER_PORT = 1180
 FINAL_TARGETS = ("direct", "block")
 
 
 def egress_extra_proxy_names(settings):
-    """Outbound names routing policies may use."""
     return tuple(entry["name"] for entry in outbounds.outbound_entries(settings))
 
 
 def routing_policies(settings):
-    """Validated routing policies (stored as egress rules for compatibility)."""
     return helper.run("egress-policies", {"egress": settings.get("egress") or {},
                                           "outbound_names": list(egress_extra_proxy_names(settings))})
 
@@ -59,16 +50,13 @@ def routing_enabled(settings):
 
 
 def routing_active(settings):
-    """Whether the Mita config built from these settings routes through sing-box."""
     return routing_enabled(settings) and outbounds.sing_box_available()
 
 
-APPLIED_ROUTER = False  # the running Mita sends its traffic to the sing-box router
+APPLIED_ROUTER = False
 
 
 def sing_box_needed(settings):
-    """sing-box must run while the settings route through it *or* the running Mita still
-    does; otherwise turning routing off would cut traffic until Mita restarts."""
     if os.environ.get("MITA_CONTROL_SOCKET"):
         load_applied_proxy_outbounds()
     return outbounds.sing_box_available() and (routing_enabled(settings) or APPLIED_ROUTER)
@@ -77,7 +65,6 @@ def sing_box_needed(settings):
 def router_password(settings):
     if settings.get("router_password"):
         return settings["router_password"]
-    # Fallback until initialize() stores a random one: derived from outbound secrets.
     seed = json.dumps(sorted(entry["password"] for entry in outbounds.outbound_entries(settings)))
     return hashlib.sha256(b"mita-router:" + seed.encode()).hexdigest()[:32]
 
@@ -89,14 +76,13 @@ def ensure_router_password(settings):
 def validate_postgres_outbound(settings):
     via = settings.get("postgres_outbound") or ""
     if not via or not (settings.get("postgres_dsn") or "").strip():
-        return  # without a connection string the choice has no effect
+        return
     if via not in egress_extra_proxy_names(settings):
         raise ValueError(f"the PostgreSQL connection uses outbound {via!r}, which is not defined")
     postgres.pg_forward_target(settings.get("postgres_dsn") or "")
 
 
 def managed_egress(settings):
-    """The egress config Mita runs: everything goes to the sing-box router."""
     routing_policies(settings)
     routing_final(settings)
     validate_postgres_outbound(settings)
@@ -138,7 +124,6 @@ def sing_box_config(settings):
         inbounds.append({"type": "direct", "tag": "postgres", "listen": "127.0.0.1", "listen_port": postgres.PG_FORWARD_PORT,
                          "network": "tcp", "override_address": host, "override_port": port})
         rules.append({"inbound": ["postgres"], "outbound": f"out-{index[via_db]}"})
-    # Clients may connect by IP; sniffing recovers the host name for domain rules.
     rules.append({"inbound": ["router"], "action": "sniff"})
 
     def target(action, proxy):
@@ -188,21 +173,17 @@ def sing_box_config_or_none(settings):
 
 
 def apply_routing(updated, previous, persist=None):
-    """Bring sing-box in line with updated settings, then persist; roll back on failure."""
     ensure_router_password(updated)
     config = sing_box_config(updated) if sing_box_needed(updated) else None
     SING_BOX.replace(config, sing_box_config_or_none(previous),
                      persist or (lambda: storage.write_json(storage.SETTINGS_PATH, updated)))
 
 
-# Track the router mode the running Mita started with. Switching between direct
-# and sing-box routing requires a Mita restart; changes within sing-box do not.
 def applied_outbounds_path():
-    # Keep the existing marker filename so upgrades retain the running router state.
     return storage.DATA_DIR / "mita-applied-outbounds.json"
 
 
-APPLIED_EGRESS = None  # fingerprint of the egress config the running Mita uses
+APPLIED_EGRESS = None
 
 
 def egress_fingerprint(settings):
@@ -223,7 +204,6 @@ def record_applied_proxy_outbounds(persist=False):
 
 
 def load_applied_proxy_outbounds():
-    """Read what `--init` or the last restart recorded for the running Mita; unknown means nothing is live."""
     global APPLIED_EGRESS, APPLIED_ROUTER
     value = storage.load_json(applied_outbounds_path(), None)
     if isinstance(value, dict):
@@ -234,14 +214,12 @@ def load_applied_proxy_outbounds():
 
 
 def restart_pending(settings):
-    """Only turning the Mita-to-sing-box bridge on/off requires a restart."""
     if os.environ.get("MITA_CONTROL_SOCKET"):
         load_applied_proxy_outbounds()
     return APPLIED_EGRESS is not None and routing_active(settings) != APPLIED_ROUTER
 
 
 def restart_mita():
-    """Apply the saved Mita config without restarting the backend or outbound router."""
     with storage.LOCK:
         mita_server.rebuild_mita_config()
         control_socket = os.environ.get("MITA_CONTROL_SOCKET")
@@ -264,7 +242,6 @@ def restart_mita():
                 raise mita_server.MitaReloadError("Mita restart failed: " + str(answer.get("error", "unknown error")))
             output = ["Mita restarted in its own container"]
         else:
-            # Local development and old single-container installations.
             output = []
             for command in ("stop", "start"):
                 for attempt in range(2):
@@ -278,7 +255,7 @@ def restart_mita():
                     raise mita_server.MitaReloadError(f"mita {command} failed: {proc.stdout.strip()}")
         record_applied_proxy_outbounds(persist=True)
         if not sing_box_needed(storage.get_settings()):
-            SING_BOX.stop()  # Mita no longer routes through it
+            SING_BOX.stop()
     return "\n".join(filter(None, output))
 
 

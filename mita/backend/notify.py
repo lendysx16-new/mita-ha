@@ -1,4 +1,3 @@
-"""Telegram and SMTP notification channels."""
 import os
 
 from . import helper, outbounds, storage
@@ -15,7 +14,6 @@ def notification_settings():
 
 
 def normalize_telegram_chat_ids(value):
-    """Accept old single-ID settings and new JSON arrays without duplicate recipients."""
     return helper.run("telegram-normalize", {"chat_ids": value})
 
 

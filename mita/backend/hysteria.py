@@ -1,4 +1,3 @@
-"""The optional Hysteria 2 server: config, auth, status and traffic accounting."""
 import base64
 import json
 import os
@@ -23,17 +22,11 @@ HY2_STATS_PORT = 9090
 
 
 def hy2_traffic_state():
-    """Load historical hourly totals and the last durable Hysteria counters.
-
-    Old installations stored the hourly buckets directly at the top level.
-    """
     state = storage.load_json(HY2_TRAFFIC_PATH, {})
     if state.get("version") == 3:
         return state
     if state.get("version") != 2:
         state = {"hours": state, "counters": {}}
-    # Older versions wrote [tx, rx] into [download, upload] buckets.
-    # Keep the cumulative baselines in API order so the next poll counts only new bytes.
     state["hours"] = {
         name: {hour: [counts[1], counts[0]] for hour, counts in buckets.items()
                if isinstance(counts, list) and len(counts) == 2}
@@ -67,7 +60,6 @@ def hy2_traffic_rows():
 
 
 def hy2_credential(username, password):
-    """Hysteria takes one password string; encode the existing credential pair losslessly."""
     raw = json.dumps([username, password], separators=(",", ":"), ensure_ascii=False).encode()
     return base64.urlsafe_b64encode(raw).decode().rstrip("=")
 
@@ -84,8 +76,6 @@ def hy2_authenticate(auth):
             and all(isinstance(value, str) for value in credentials)):
         return None
     username, password = credentials
-    # compare_digest(str, str) throws for non-ASCII input. Reject invalid UTF-8
-    # (including JSON lone surrogates) before entering the account loop.
     try:
         username_bytes, password_bytes = username.encode("utf-8"), password.encode("utf-8")
     except UnicodeError:
@@ -101,7 +91,6 @@ def hy2_authenticate(auth):
 
 
 def hy2_accounts(users):
-    """Active credential IDs, secrets, outbound overrides and LAN permission."""
     result = {}
     for user in users:
         records = [(user["username"], user["password"])] if user.get("legacy_enabled", True) else []
@@ -120,7 +109,6 @@ HY2_PRIVATE = ('cidr("10.0.0.0/8")', 'cidr("172.16.0.0/12")',
 
 
 def hysteria2_config(settings, users):
-    """Hysteria 2.14+ ACL mirrors Mita's router and private-IP permissions."""
     port = int(settings.get("hysteria2_port", 443))
     if not 1 <= port <= 65535:
         raise ValueError("invalid Hysteria 2 UDP port")
@@ -181,7 +169,6 @@ HY2_STATUS_CACHE = {"at": 0.0, "value": None}
 
 
 def hysteria2_status():
-    """Whether the optional Hysteria server answers, for the admin panel (cached briefly)."""
     if not storage.get_settings().get("hysteria2_enabled"):
         return {"enabled": False}
     now = time.monotonic()
@@ -205,27 +192,23 @@ def hysteria2_status():
 
 
 def sync_hysteria2_config():
-    """Only rewrite the config on changes; restarting Hysteria drops its QUIC sessions."""
     global HY2_LAST_ACCOUNTS
     with storage.LOCK:
         settings = storage.get_settings()
         accounts = hy2_accounts(storage.get_users())
         if settings.get("hysteria2_enabled"):
             config = hysteria2_config(settings, storage.get_users())
-            encoded = json.dumps(config, indent=2, ensure_ascii=False) + "\n"  # JSON is valid YAML.
+            encoded = json.dumps(config, indent=2, ensure_ascii=False) + "\n"
             exists = HY2_CONFIG_PATH.exists()
             if not exists or HY2_CONFIG_PATH.read_text() != encoded:
-                # The watcher restarts Hysteria on config changes. Save the
-                # counters before the old process disappears, if it is running.
                 if exists:
                     try:
                         poll_hysteria2_traffic()
                     except (ValueError, OSError, storage.StateError, urllib.error.URLError):
-                        pass  # The optional Hysteria container may be stopped.
+                        pass
                 storage.write_json(HY2_CONFIG_PATH, config)
         else:
             HY2_CONFIG_PATH.unlink(missing_ok=True)
-        # Rotation or deletion must also disconnect already-authenticated sessions.
         stale = (sorted(name for name, record in HY2_LAST_ACCOUNTS.items()
                         if accounts.get(name, (None,))[0] != record[0])
                  if HY2_LAST_ACCOUNTS is not None else [])
@@ -245,7 +228,6 @@ def hysteria2_config_worker(stop_event):
 
 
 def poll_hysteria2_traffic():
-    """Checkpoint cumulative counters under the storage lock, without resetting them."""
     with storage.LOCK:
         if not storage.get_settings().get("hysteria2_enabled"):
             return

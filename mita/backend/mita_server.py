@@ -1,4 +1,3 @@
-"""First-run state, migrations, and building and reloading the Mita server config."""
 import os
 import re
 import secrets
@@ -81,7 +80,6 @@ def env_hysteria_port():
 
 def initialize_state():
     if not storage.USERS_PATH.exists():
-        # A first account so clients can connect right away; its password is random.
         storage.write_json(storage.USERS_PATH, [{
             "username": "change-me",
             "password": secrets.token_urlsafe(24),
@@ -133,17 +131,13 @@ def initialize_state():
 
 
 class MitaReloadError(RuntimeError):
-    """Raised when a configuration change could not be applied to mita."""
+    pass
 
 
 def persist_and_reload(path, updated, previous):
-    """Commit state only if mita accepts the corresponding configuration.
-
-    Caller must hold LOCK through the full read/modify/write/reload sequence.
-    """
     try:
         storage.write_json(path, updated)
-    except OSError as exc:  # os.replace is atomic, so the previous file is intact.
+    except OSError as exc:
         raise MitaReloadError(f"unable to save {path.name}: {exc}") from exc
     ok, output = reload_mita()
     if ok:
@@ -154,19 +148,17 @@ def persist_and_reload(path, updated, previous):
         raise MitaReloadError(
             f"{output or 'mita reload failed'}; rollback of {path.name} also failed: {exc}"
         ) from exc
-    # Restore the on-disk mita configuration and retry applying the old state.
     reload_mita()
     raise MitaReloadError(output or "mita reload failed")
 
 
 def migrate_to_router(settings):
-    """Move earlier Mita-side routing data into the sing-box router model."""
     changed = False
     egress = settings.get("egress")
     if isinstance(egress, dict):
         entries = settings.setdefault("outbounds", [])
         names = {entry["name"] for entry in entries}
-        for proxy in egress.get("proxies") or []:  # plain SOCKS5 proxies become sing-box outbounds
+        for proxy in egress.get("proxies") or []:
             name = proxy.get("name")
             if not isinstance(name, str) or name in names:
                 continue
@@ -194,7 +186,6 @@ def migrate_to_router(settings):
                 rule["domainNames"] = [d for d in rule.get("domainNames") or [] if d != "*"]
                 rule["ipRanges"] = [r for r in rule.get("ipRanges") or [] if r != "*"]
                 if not (rule["domainNames"] or rule["ipRanges"] or rule.get("geoUrls")):
-                    # A catch-all policy becomes "Everything else".
                     if not settings.get("routing_final"):
                         action = rule.get("action")
                         settings["routing_final"] = "block" if action == "REJECT" else \
@@ -225,7 +216,6 @@ def migrate_to_router(settings):
 
 
 def migrate_legacy_sing_box(settings):
-    """Turn the old single built-in sing-box into an outbound plus a routing policy."""
     old = settings.pop("sing_box", None)
     if not old:
         return False
@@ -259,13 +249,11 @@ def migrate_legacy_sing_box(settings):
 
 
 def build_mita_config(users, settings):
-    """Construct the Mita config without filesystem or subprocess side effects."""
     dns_policy = "PREFER_IPv4" if settings.get("prefer_ipv4", True) else "USE_FIRST_IP"
     mita_users = []
     for user in users:
         access = {
             "allowPrivateIP": bool(user.get("allow_private_ip", False)),
-            # The admin panel and sing-box listen on the host's loopback (host networking).
             "allowLoopbackIP": False,
         }
         if user.get("legacy_enabled", True):

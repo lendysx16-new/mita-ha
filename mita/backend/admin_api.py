@@ -1,4 +1,3 @@
-"""The admin panel HTTP API."""
 import copy
 import os
 import re
@@ -61,7 +60,6 @@ def find_user(users, username):
 
 
 ADMIN_PAGE_HEADERS = {
-    # The page uses inline code and same-origin traffic modules; it is never framed.
     "Content-Security-Policy": (
         "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; "
         "img-src 'self' data:; connect-src 'self'; form-action 'self'; "
@@ -85,7 +83,7 @@ ADMIN_ROUTES = [
     ("POST", USER + r"/rotate-token", "rotate_token"),
     ("POST", USER + r"/password", "reset_password"),
     ("PATCH", USER, "update_user"),
-    ("PUT", USER + r"/device-settings", "update_user"),  # kept for older UI builds
+    ("PUT", USER + r"/device-settings", "update_user"),
     ("PUT", r"/api/settings", "update_settings"),
     ("GET", r"/api/notifications", "get_notifications"),
     ("PUT", r"/api/notifications", "update_notifications"),
@@ -229,8 +227,6 @@ class AdminHandler(http_base.CommonHandler):
                     self.send_json(HTTPStatus.NOT_FOUND, {"error": "not found"})
             return
         if method != "GET":
-            # A JSON media type cannot be sent cross-site without a CORS preflight,
-            # which this server never approves; this blocks form-based CSRF.
             content_type = self.headers.get("Content-Type", "").split(";")[0].strip().lower()
             if content_type != "application/json":
                 self.send_json(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, {"error": "Content-Type must be application/json"})
@@ -245,7 +241,7 @@ class AdminHandler(http_base.CommonHandler):
             self.send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
         except (mita_server.MitaReloadError, storage.StateError) as exc:
             self.send_json(HTTPStatus.SERVICE_UNAVAILABLE, {"error": str(exc)})
-        except Exception as exc:  # Never drop the connection without a response.
+        except Exception as exc:
             print(f"[web] {method} {path} failed: {exc!r}", flush=True)
             self.send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": "internal error"})
         else:
@@ -262,7 +258,6 @@ class AdminHandler(http_base.CommonHandler):
     def redirect_to(self, path):
         self.send_bytes(HTTPStatus.SEE_OTHER, "text/plain; charset=utf-8", "", headers={"Location": path})
 
-    # ----- read-only -----
     def route_page(self):
         page = (http_base.WEB_DIR / "admin.html").read_bytes()
         self.send_bytes(HTTPStatus.OK, "text/html; charset=utf-8", page, headers=ADMIN_PAGE_HEADERS)
@@ -386,7 +381,6 @@ class AdminHandler(http_base.CommonHandler):
             raise http_base.ApiError(HTTPStatus.BAD_GATEWAY, str(exc)) from None
         return HTTPStatus.OK, {"sent": True}
 
-    # ----- users -----
     def route_create_user(self):
         body = self.read_json()
         with storage.LOCK:
@@ -466,7 +460,6 @@ class AdminHandler(http_base.CommonHandler):
             reload_output = mita_server.persist_and_reload(storage.USERS_PATH, new_users, users)
         return HTTPStatus.OK, {"deleted": username, "mita_reloaded": True, "mita_output": reload_output}
 
-    # ----- settings -----
     def route_restart_mita(self):
         try:
             output = routing.restart_mita()
@@ -555,7 +548,6 @@ class AdminHandler(http_base.CommonHandler):
             settings["outbounds"] = previous + [entry]
             self.apply_outbounds(settings, previous_settings)
             pending = routing.restart_pending(settings)
-        # Policies can use it immediately once sing-box has applied its config.
         return HTTPStatus.CREATED, {"outbound": public_outbound(entry), "restart_required": pending,
                                     "health": outbound_health.check_outbound(name)}
 
@@ -594,7 +586,6 @@ class AdminHandler(http_base.CommonHandler):
                 entry.pop("subscription", None)
             settings["outbounds"] = [entry if e["name"] == name else e for e in previous]
             self.apply_outbounds(settings, previous_settings)
-        # Same local port and credentials: only sing-box restarts, Mita keeps running.
         return HTTPStatus.OK, {"outbound": public_outbound(entry), "restart_required": False,
                                "health": outbound_health.check_outbound(name)}
 
@@ -620,7 +611,7 @@ class AdminHandler(http_base.CommonHandler):
         return HTTPStatus.OK, {"deleted": name, "restart_required": pending}
 
     def route_update_settings(self):
-        body = self.read_json(max_bytes=4 * 1024 * 1024)  # domain lists can be large
+        body = self.read_json(max_bytes=4 * 1024 * 1024)
         downloaded = geo.prefetch_geo_snapshots(body, storage.get_settings())
         with storage.LOCK:
             settings = storage.get_settings()
@@ -635,13 +626,12 @@ class AdminHandler(http_base.CommonHandler):
                 routing.managed_egress(settings)
             reload_output = ""
             if routing_changed:
-                # Policies live in sing-box: restart it with the new rules (Mita keeps running).
                 routing.apply_routing(settings, previous)
             if settings.get("log_level", "INFO") != old_log_level:
                 try:
                     reload_output = mita_server.persist_and_reload(storage.SETTINGS_PATH, settings, previous)
                 except mita_server.MitaReloadError:
-                    if routing_changed:  # settings were restored; bring sing-box back as well
+                    if routing_changed:
                         try:
                             routing.apply_routing(previous, settings)
                         except (ValueError, OSError) as exc:

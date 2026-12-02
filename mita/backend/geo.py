@@ -1,4 +1,3 @@
-"""Geo lists for routing rules: JSON rule sets and geosite/geoip .dat files."""
 import copy
 import re
 import time
@@ -92,7 +91,6 @@ def prefetch_geo_snapshots(body, current):
 
 
 def refresh_geo_sources():
-    """Re-download every list used by a routing policy; keep old data on failure."""
     with storage.LOCK:
         settings = storage.get_settings()
     result = helper.run("geo-refresh", {"settings": settings, "data_dir": str(storage.DATA_DIR)})
@@ -104,14 +102,13 @@ def refresh_geo_sources():
         if merged["changed"]:
             previous = copy.deepcopy(settings)
             settings["geo_snapshots"] = merged["snapshots"]
-            # Updated lists are new files; restart sing-box on them (rolls back on failure).
             routing.apply_routing(settings, previous)
             prune_geo_rule_sets(settings)
             print("[web] Geo lists updated and applied", flush=True)
 
 
 def geo_refresh_worker(stop_event=None):
-    delay = 60  # first check soon after start, then daily
+    delay = 60
     while not (stop_event.wait(delay) if stop_event else time.sleep(delay)):
         delay = GEO_REFRESH_INTERVAL
         try:

@@ -1,4 +1,3 @@
-"""Outbound definitions: validation, share links and native awgm-box JSON."""
 import base64
 import json
 import os
@@ -11,8 +10,6 @@ from . import helper
 
 
 SING_BOX_BINARY = Path("/usr/local/bin/awgm-box")
-# Every outbound runs in one sing-box process. Each gets its own authenticated
-# SOCKS5 inbound on loopback, starting at this port, which Mita uses as a proxy.
 SING_BOX_FIRST_PORT = 1081
 SING_BOX_MAX_OUTBOUNDS = 32
 LEGACY_SING_BOX_NAME = "managed-sing-box"
@@ -178,7 +175,6 @@ def _b64decode(text):
 
 
 def parse_share_link(link):
-    """Convert a common proxy share link into a sing-box outbound and a suggested name."""
     link = link.strip()
     scheme = link.split("://", 1)[0].lower() if "://" in link else ""
     if scheme == "vmess":
@@ -213,14 +209,14 @@ def parse_share_link(link):
     secret = urllib.parse.unquote(parsed.password or "")
 
     if scheme == "ss":
-        if "@" not in parsed.netloc:  # legacy: ss://base64(method:password@host:port)
+        if "@" not in parsed.netloc:
             try:
                 decoded = _b64decode(parsed.netloc + parsed.path)
             except (ValueError, UnicodeDecodeError) as exc:
                 raise ValueError("the ss link is not valid") from exc
             parsed = urllib.parse.urlsplit("ss://" + decoded)
             user, secret = urllib.parse.unquote(parsed.username or ""), urllib.parse.unquote(parsed.password or "")
-        elif not secret:  # SIP002: userinfo is base64(method:password)
+        elif not secret:
             try:
                 user, _, secret = _b64decode(user).partition(":")
             except (ValueError, UnicodeDecodeError) as exc:
@@ -235,7 +231,6 @@ def parse_share_link(link):
         raise ValueError("paste a vless://, vmess://, trojan://, ss://, hysteria2://, tuic://, socks5:// or http:// link, or sing-box JSON")
     server, port = _link_endpoint(parsed)
     if scheme in ("hysteria2", "hy2"):
-        # uTLS fingerprints describe TCP TLS; Hysteria uses QUIC TLS.
         query.pop("fp", None)
         outbound = {"type": "hysteria2", "server": server, "server_port": port,
                     "password": f"{user}:{secret}" if secret else user,
@@ -286,7 +281,6 @@ def parse_share_link(link):
 
 
 def parse_outbound_config(value):
-    """Accept a share link, sing-box JSON text, or a JSON object. Returns (outbound, suggested name)."""
     suggested = ""
     if isinstance(value, str):
         text = value.strip()
@@ -313,7 +307,6 @@ def outbound_entries(settings):
     return settings.get("outbounds") or []
 
 
-# ZWNJ/ZWJ are not "printable" to Python, but emoji sequences (🏴‍☠️, 👨‍💻) and some scripts need them.
 DISPLAY_JOINERS = frozenset("\u200c\u200d")
 
 
@@ -322,7 +315,6 @@ def is_display_text(value):
 
 
 def display_name(value, limit):
-    """A provider's node name as shown and stored: one line, no control characters, trimmed."""
     text = "".join(char if is_display_text(char) else " " for char in value)
     return " ".join(text.split())[:limit].strip()
 
