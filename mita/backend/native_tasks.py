@@ -41,18 +41,21 @@ class NativeTask:
                     try:
                         result = self.publish(event["payload"], self.stop_event)
                         reply = {"ok": True, "down": result or []}
-                    except (ValueError, KeyError, TypeError, OSError, storage.StateError):
+                    except (ValueError, KeyError, TypeError, OSError, RuntimeError):
                         reply = {"ok": False}
                     process.stdin.write(json.dumps(reply) + "\n")
                     process.stdin.flush()
                     delay = 1
-            except (ValueError, OSError):
+            except (ValueError, KeyError, TypeError, OSError):
                 pass
             finally:
                 if process is not None:
                     self.terminate(process)
-                    process.stdin.close()
-                    process.stdout.close()
+                    for stream in (process.stdin, process.stdout):
+                        try:
+                            stream.close()
+                        except OSError:
+                            pass
                     with self.lock:
                         if self.process is process:
                             self.process = None
