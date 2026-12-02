@@ -18,12 +18,13 @@ import (
 )
 
 type Server struct {
-	Username string
-	Password string
-	IPs      []string
-	WebDir   string
-	DataDir  string
-	Backend  http.Handler
+	Username    string
+	Password    string
+	IPs         []string
+	WebDir      string
+	DataDir     string
+	Backend     http.Handler
+	ReloadMieru func() (bool, string, error)
 }
 
 func reply(w http.ResponseWriter, status int, value any) {
@@ -160,6 +161,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.page(w, "admin.html", 200, false)
 	case "asset":
 		s.page(w, filepath.Join("assets", match.Params["asset"]), 200, true)
+	case "create_user", "rotate_token", "reset_password", "update_user", "delete_device", "delete_user":
+		s.mutateUser(w, r, match)
 	case "get_notifications", "update_notifications", "test_notification", "get_smtp_notifications", "update_smtp_notifications", "test_smtp_notification":
 		s.notification(w, r, match.Name)
 	default:
