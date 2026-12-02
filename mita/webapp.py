@@ -6,6 +6,7 @@ import socket
 import subprocess
 import sys
 import tarfile
+import tempfile
 import threading
 from pathlib import Path
 
@@ -49,6 +50,19 @@ def serve():
         public.terminate()
         public.wait()
         raise
+    db_status = tempfile.TemporaryDirectory(prefix="mita-db-status-")
+    backups.NATIVE_STATUS_PATH = Path(db_status.name) / "backup.json"
+    log_forwarder.NATIVE_STATUS_PATH = Path(db_status.name) / "logs.json"
+    try:
+        db_worker = subprocess.Popen([helper.helper_bin(), "database-worker"], stdin=subprocess.PIPE, env={
+            **os.environ, "MITA_HTTP_DATA_DIR": str(storage.DATA_DIR), "MITA_DB_STATUS_DIR": db_status.name,
+        })
+    except BaseException:
+        for process in (public, admin_front):
+            process.terminate()
+            process.wait()
+        db_status.cleanup()
+        raise
     http_failed = threading.Event()
 
     def shutdown_handler(signum, frame):
@@ -73,8 +87,8 @@ def serve():
     threading.Thread(target=hy2_auth.serve_forever, name="hysteria2-auth", daemon=True).start()
     threading.Thread(target=hysteria.hysteria2_config_worker, args=(stop_bridge,), name="hysteria2-config", daemon=True).start()
     threading.Thread(target=hysteria.hysteria2_traffic_worker, args=(stop_bridge,), name="hysteria2-traffic", daemon=True).start()
-    threading.Thread(target=log_forwarder.log_db_worker, name="postgres-log-forwarder", daemon=True).start()
-    threading.Thread(target=backups.backup_db_worker, name="postgres-backup-worker", daemon=True).start()
+    threading.Thread(target=supervise_http, args=(db_worker, "database-worker"),
+                     name="database-worker-supervisor", daemon=True).start()
     if outbounds.sing_box_available():
         threading.Thread(target=routing.supervise_sing_box, args=(stop_bridge,), name="awgm-box-supervisor", daemon=True).start()
         threading.Thread(target=geo.geo_refresh_worker, args=(stop_bridge,), name="github-geo-refresh", daemon=True).start()
@@ -86,7 +100,8 @@ def serve():
         admin.serve_forever()
     finally:
         stop_bridge.set()
-        for process in (public, admin_front):
+        db_worker.stdin.close()
+        for process in (public, admin_front, db_worker):
             if process.poll() is None:
                 process.terminate()
                 try:
@@ -101,6 +116,9 @@ def serve():
         admin.server_close()
         sub.server_close()
         hy2_auth.server_close()
+        backups.NATIVE_STATUS_PATH = None
+        log_forwarder.NATIVE_STATUS_PATH = None
+        db_status.cleanup()
     if http_failed.is_set():
         raise SystemExit(1)
 
