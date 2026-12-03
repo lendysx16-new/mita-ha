@@ -243,7 +243,7 @@ mita-routing { display: block; }
 .traffic-table .traffic-parent-row { cursor: pointer; }
 .traffic-user { font-weight: 650; }
 /* Daily traffic dialog: a fixed size that never scrolls; loading and empty states overlay the chart. */
-#trafficHistoryDialog { width: min(820px, calc(100vw - 32px)); max-height: none; overflow: hidden; }
+#trafficHistoryDialog { width: min(820px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); overflow: auto; }
 .traffic-history { padding: 20px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
 .traffic-history-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
 .traffic-history-header > div { min-width: 0; }

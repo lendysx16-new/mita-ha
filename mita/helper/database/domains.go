@@ -16,6 +16,7 @@ import (
 )
 
 const domainSchema = "CREATE TABLE IF NOT EXISTS mita_domain_traffic (bucket TIMESTAMPTZ NOT NULL, account TEXT NOT NULL, domain TEXT NOT NULL, download BIGINT NOT NULL CHECK(download >= 0), upload BIGINT NOT NULL CHECK(upload >= 0), PRIMARY KEY(bucket, account, domain))"
+const domainIndex = "CREATE INDEX IF NOT EXISTS mita_domain_traffic_account_bucket ON mita_domain_traffic (account, bucket)"
 const domainPurge = "DELETE FROM mita_domain_traffic WHERE bucket <= NOW() - INTERVAL '47 hours 59 minutes'"
 
 type DomainSample struct {
@@ -117,6 +118,9 @@ func writeDomainRows(ctx context.Context, conn *pgx.Conn, rows []DomainSample) e
 	if _, err := conn.Exec(ctx, domainSchema); err != nil {
 		return err
 	}
+	if _, err := conn.Exec(ctx, domainIndex); err != nil {
+		return err
+	}
 	if _, err := conn.Exec(ctx, domainPurge); err != nil {
 		return err
 	}
@@ -196,20 +200,26 @@ func (w Worker) DomainTotals(ctx context.Context, accounts []string) ([]DomainTo
 	if _, err := conn.Exec(ctx, domainSchema); err != nil {
 		return result, true, errors.New("domain statistics unavailable")
 	}
+	result, err = readDomainTotals(ctx, conn, accounts)
+	if err != nil {
+		return []DomainTotal{}, true, errors.New("domain statistics unavailable")
+	}
+	return result, true, nil
+}
+
+func readDomainTotals(ctx context.Context, conn *pgx.Conn, accounts []string) ([]DomainTotal, error) {
+	result := []DomainTotal{}
 	rows, err := conn.Query(ctx, "SELECT domain, SUM(download)::bigint, SUM(upload)::bigint FROM mita_domain_traffic WHERE account = ANY($1::text[]) AND bucket > NOW() - INTERVAL '48 hours' GROUP BY domain ORDER BY SUM(download)+SUM(upload) DESC, domain LIMIT 200", accounts)
 	if err != nil {
-		return result, true, errors.New("domain statistics unavailable")
+		return result, err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var total DomainTotal
 		if err := rows.Scan(&total.Domain, &total.Down, &total.Up); err != nil {
-			return []DomainTotal{}, true, errors.New("domain statistics unavailable")
+			return nil, err
 		}
 		result = append(result, total)
 	}
-	if rows.Err() != nil {
-		return []DomainTotal{}, true, errors.New("domain statistics unavailable")
-	}
-	return result, true, nil
+	return result, rows.Err()
 }

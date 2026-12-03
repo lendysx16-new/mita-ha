@@ -17,13 +17,14 @@ RUN for attempt in 1 2 3 4 5; do \
     done; exit 1
 COPY upstream/traffic-history.patch /tmp/traffic-history.patch
 COPY upstream/domain-traffic.patch /tmp/domain-traffic.patch
-COPY upstream/domain_traffic.go pkg/socks5/
+COPY upstream/domain_traffic.go upstream/domain_traffic_test.go pkg/socks5/
 COPY upstream/traffic_history.go upstream/traffic_history_test.go pkg/cli/
 RUN patch --batch --fuzz=0 -p1 < /tmp/domain-traffic.patch \
     && patch --batch --fuzz=0 -p1 < /tmp/traffic-history.patch \
     && protoc -I pkg --go_out=pkg/appctl --go_opt=module=github.com/enfein/mieru/v3/pkg/appctl \
          pkg/appctl/proto/base.proto \
     && go test ./pkg/cli -run TestWriteUserTrafficHistory \
+    && go test ./pkg/socks5 -run TestDomainTraffic \
     && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/mita ./cmd/mita
 
 FROM golang:1.25-bookworm AS helper-builder
