@@ -37,8 +37,8 @@ func TestDeviceClientIPs(t *testing.T) {
 	}
 	s.addClientIPs(context.Background(), users, projected, cfg)
 	var devices []struct {
-		Mieru []string `json:"mita_ips"`
-		Hy2 string `json:"hy2_last_ip"`
+		Mieru    []string `json:"mita_ips"`
+		Hy2      string `json:"hy2_last_ip"`
 		Password string
 	}
 	if err := json.Unmarshal(projected[0]["devices"], &devices); err != nil {
