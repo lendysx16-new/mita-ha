@@ -114,7 +114,7 @@ class DomainTraffic extends Component {
   render(_, {rows, enabled, error}) {
     return html`<section class="domain-traffic">
       <div class="traffic-history-header"><div><h3>Domains · last 48 hours</h3>
-        <p class="field-help">Mieru TCP and Hysteria2 · known hostnames · up to 200 domains</p></div>
+        <p class="field-help">Routed TCP/UDP · known hostnames · up to 200 domains</p></div>
         <${Button} variant="secondary" size="sm" onClick=${() => this.load()}>Refresh<//></div>
       ${error ? html`<p role="status">${error}</p>` : !rows ? html`<p>Loading…</p>`
         : !enabled ? html`<p>Domain statistics are disabled or PostgreSQL is not configured.</p>`

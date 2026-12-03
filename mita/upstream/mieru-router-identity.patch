@@ -1,0 +1,8 @@
+--- a/pkg/socks5/handler.go
++++ b/pkg/socks5/handler.go
+@@ -206,1 +206,4 @@
+-	common.SetReadTimeout(egressConn, s.config.HandshakeTimeout)
++	if credential != nil && forwardHost == "127.0.0.1" && forwardPort == 1180 && credential.User == "mita" {
++		credential = domainRouterCredential(proxyConn, credential)
++	}
++	common.SetReadTimeout(egressConn, s.config.HandshakeTimeout)

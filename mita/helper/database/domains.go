@@ -59,6 +59,9 @@ func validDomainSample(row DomainSample, now time.Time) bool {
 }
 
 func (w Worker) domainListener(ctx context.Context, queue chan<- []DomainSample) {
+	if err := os.MkdirAll("/run/mita-domain-stats", 0700); err != nil {
+		return
+	}
 	path := "/run/mita-domain-stats/collector.sock"
 	if info, err := os.Lstat(path); err == nil {
 		if info.Mode()&os.ModeSocket == 0 {

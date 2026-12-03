@@ -50,7 +50,11 @@ func loopback(tag string, port int, password string) configObject {
 
 func BuildConfig(req ConfigRequest) (configObject, error) {
 	index := map[string]int{}
-	inbounds := []configObject{loopback("router", 1180, req.Password)}
+	router := loopback("router", 1180, req.Password)
+	if DomainStatsEnabled() {
+		router["users"] = append(router["users"].([]configObject), configObject{"username": "mita-account-master", "password": req.Password})
+	}
+	inbounds := []configObject{router}
 	outbounds := []configObject{}
 	endpoints := []configObject{}
 	rules := []configObject{}

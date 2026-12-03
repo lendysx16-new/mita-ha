@@ -1,0 +1,18 @@
+--- a/route/route.go
++++ b/route/route.go
+@@ -161,3 +161,4 @@
+-	for _, tracker := range r.trackers {
+-		conn = tracker.RoutedConnection(ctx, conn, metadata, selectedRule, selectedOutbound)
+-	}
++	conn = domainTCPConn(conn, metadata)
++	for _, tracker := range r.trackers {
++		conn = tracker.RoutedConnection(ctx, conn, metadata, selectedRule, selectedOutbound)
++	}
+@@ -320,3 +321,4 @@
+-	for _, tracker := range r.trackers {
+-		conn = tracker.RoutedPacketConnection(ctx, conn, metadata, selectedRule, selectedOutbound)
+-	}
++	conn = domainPacketConn(conn, metadata)
++	for _, tracker := range r.trackers {
++		conn = tracker.RoutedPacketConnection(ctx, conn, metadata, selectedRule, selectedOutbound)
++	}

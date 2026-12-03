@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"mita/helper/errs"
+	"mita/helper/outbound"
 	"mita/helper/py"
 )
 
@@ -203,6 +204,23 @@ func Config(settings object, users []User, cert, key string) (map[string]any, er
 		outbounds = []map[string]any{{"name": "router", "type": "socks5", "socks5": map[string]string{
 			"addr": "127.0.0.1:1180", "username": "mita", "password": password,
 		}}}
+		if outbound.DomainStatsEnabled() {
+			names := make([]string, 0, len(Accounts(users)))
+			for name := range Accounts(users) {
+				if name != "" && len(name) <= 128 {
+					names = append(names, name)
+				}
+			}
+			sort.Strings(names)
+			for i, name := range names {
+				tag := fmt.Sprintf("account-%d", i)
+				username, credential := outbound.RouterAccount(name, password)
+				outbounds = append(outbounds, map[string]any{"name": tag, "type": "socks5", "socks5": map[string]string{
+					"addr": "127.0.0.1:1180", "username": username, "password": credential,
+				}})
+				rules = append(rules, map[string]string{"outbound": tag, "match": "auth.id == " + string(py.Marshal(name))})
+			}
+		}
 	}
 	rules = append(rules, map[string]string{"outbound": target})
 	return map[string]any{
