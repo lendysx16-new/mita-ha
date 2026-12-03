@@ -1,6 +1,7 @@
 package adminapi
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"sort"
@@ -12,8 +13,12 @@ import (
 
 func parseMieruIPs(raw []byte) map[string][]string {
 	var rows map[string][]string
-	if json.Unmarshal(raw, &rows) != nil {
-		return map[string][]string{}
+	for _, line := range bytes.Split(raw, []byte("\n")) {
+		line = bytes.TrimSpace(line)
+		if len(line) > 0 && line[0] == '{' && json.Unmarshal(line, &rows) == nil {
+			break
+		}
+		rows = nil
 	}
 	result := map[string][]string{}
 	for account, endpoints := range rows {

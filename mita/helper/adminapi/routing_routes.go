@@ -295,8 +295,13 @@ func (s *Server) nativeState(w http.ResponseWriter, r *http.Request) {
 	pending := restartRequired(s.DataDir, cfg)
 	lease.Close()
 	lease = nil
-	s.addClientIPs(r.Context(), users, projected, cfg)
+	ipsDone := make(chan struct{})
+	go func() {
+		defer close(ipsDone)
+		s.addClientIPs(r.Context(), users, projected, cfg)
+	}()
 	hy := hysteriaStatus(r.Context(), cfg)
+	<-ipsDone
 	reply(w, 200, map[string]any{"users": projected, "settings": settings, "outbound_enabled": true,
 		"sing_box_available": c.Available, "sing_box_running": running, "outbound_health": health,
 		"restart_pending": pending, "geo_dat": geoStatus, "routing_active": c.Available && routingConfigured(cfg),

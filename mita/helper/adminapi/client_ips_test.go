@@ -26,7 +26,7 @@ func TestDeviceClientIPs(t *testing.T) {
 			if !reflect.DeepEqual(args, []string{"get", "connections", "json"}) {
 				t.Fatal("wrong management command")
 			}
-			return []byte("{\"dev_a\":[\"192.0.2.1:12\",\"192.0.2.1:13\",\"[2001:db8::1]:14\",\"bad\"],\"dev_b\":[\"192.0.2.1:22\"],\"unknown\":[\"198.51.100.1:33\"]}"), nil
+			return []byte("INFO starting\n{\"dev_a\":[\"192.0.2.1:12\",\"192.0.2.1:13\",\"[2001:db8::1]:14\",\"bad\"],\"dev_b\":[\"192.0.2.1:22\"],\"unknown\":[\"198.51.100.1:33\"]}"), nil
 		},
 		HysteriaClientIPs: func(accounts map[string]string, enabled bool) map[string]string {
 			if !enabled || accounts["dev_b"] != "secret-b" || len(accounts) != 2 {
@@ -38,7 +38,7 @@ func TestDeviceClientIPs(t *testing.T) {
 	s.addClientIPs(context.Background(), users, projected, cfg)
 	var devices []struct {
 		Mieru    []string `json:"mita_ips"`
-		Hy2      string `json:"hy2_last_ip"`
+		Hy2      string   `json:"hy2_last_ip"`
 		Password string
 	}
 	if err := json.Unmarshal(projected[0]["devices"], &devices); err != nil {
