@@ -188,6 +188,7 @@ func Serve(ctx context.Context, root string) error {
 		db.Run(ctx)
 		return nil
 	})
+	run(func() error { database.Worker{Root: root}.RunDomains(ctx); return nil })
 	if router.Available {
 		run(func() error { router.Run(ctx); return nil })
 		for _, kind := range []string{"health", "geo", "subscriptions"} {

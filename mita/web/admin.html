@@ -512,6 +512,8 @@ const api = {
   traffic: () => request('api/traffic'),
   deviceTraffic: (username, id) => request(userPath(username, 'devices', id, 'traffic')),
   userTraffic: username => request(userPath(username, 'traffic')),
+  userDomains: username => request(userPath(username, 'domains')),
+  deviceDomains: (username, id) => request(userPath(username, 'devices', id, 'domains')),
   logDbStatus: () => request('api/log-db-status'),
   backupStatus: () => request('api/backup-status'),
   createUser: body => request('api/users', {method: 'POST', body}),
@@ -999,6 +1001,7 @@ function bindRouterViews() {
     clock: {parseTime, displayTime, displayRelativeTime}, displayClock,
     readTraffic: api.traffic,
     readHistory: (username, deviceId) => deviceId ? api.deviceTraffic(username, deviceId) : api.userTraffic(username),
+    readDomains: (username, deviceId) => deviceId ? api.deviceDomains(username, deviceId) : api.userDomains(username),
   };
   $('#settingsView').services = {
     saveSettings: async body => { await api.saveSettings(body); await refreshState(); },

@@ -210,6 +210,7 @@ Hysteria 2, add `COMPOSE_PROFILES=hysteria2` there so deployment updates it too.
 | `MITA_MIERU_LISTEN_PORTS` | no | Comma-separated TCP ports to bind on the server (default `2022`) |
 | `MITA_SUBSCRIPTION_BASE_URL` | first start | public HTTPS base of subscription links |
 | `MITA_POSTGRES_DSN` | no | PostgreSQL connection for backups and logs |
+| `MITA_DOMAIN_STATS` | no | Set `true` to collect Mieru TCP domain totals in PostgreSQL (48-hour maximum while cleanup runs) |
 | `MITA_HY2_HOST`, `MITA_HY2_PORT` | no | Hysteria defaults (editable in the panel) |
 | `HYSTERIA_CERT_DIR` | no | host directory mounted at `/certs` for Hysteria (default `./hysteria/certs`) |
 | `MITA_HY2_TLS_CERT`, `MITA_HY2_TLS_KEY` | no | certificate/key paths inside `/certs` |
@@ -246,3 +247,7 @@ Hysteria 2, add `COMPOSE_PROFILES=hysteria2` there so deployment updates it too.
 node --test tests/*.mjs
 ```
 CI also builds the images and checks generated awgm-box and Hysteria configs with the real binaries.
+
+### Domain traffic
+
+Set `MITA_DOMAIN_STATS=true` in `.env`, configure PostgreSQL and recreate both the backend and Mieru containers. Open a user or device in Traffic to see known hostnames and upload/download totals for the last 48 hours. This is opt-in and admin-only. Only Mieru TCP requests containing a hostname are counted; UDP, Hysteria2 and IP-only destinations are not included. No reverse DNS, HTTP paths or payload contents are collected. Counters are buffered only in memory and may be dropped if the collector or database is unavailable. The application purges expired minute buckets every 30 seconds; while the backend or database is unavailable, physical deletion cannot run. Queries always exclude data older than 48 hours. Use a PostgreSQL-side scheduled deletion as well if physical retention must be enforced independently of the backend. Disable or limit upstream database backups if they must follow the same retention policy.

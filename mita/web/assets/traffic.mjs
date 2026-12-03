@@ -94,6 +94,40 @@ function TrafficCells({row, clock}) {
   <//>`;
 }
 
+class DomainTraffic extends Component {
+  state = {rows: null, enabled: true, error: ''};
+
+  componentDidMount() {
+    this.load();
+  }
+
+  async load() {
+    this.setState({rows: null, error: ''});
+    try {
+      const result = await this.props.readDomains(this.props.username, this.props.deviceId || null);
+      this.setState({rows: result.domains || [], enabled: result.enabled});
+    } catch (error) {
+      this.setState({error: error.message || 'Domain statistics unavailable.'});
+    }
+  }
+
+  render(_, {rows, enabled, error}) {
+    return html`<section class="domain-traffic">
+      <div class="traffic-history-header"><div><h3>Domains · last 48 hours</h3>
+        <p class="field-help">Mieru TCP only · known hostnames · up to 200 domains</p></div>
+        <${Button} variant="secondary" size="sm" onClick=${() => this.load()}>Refresh<//></div>
+      ${error ? html`<p role="status">${error}</p>` : !rows ? html`<p>Loading…</p>`
+        : !enabled ? html`<p>Domain statistics are disabled or PostgreSQL is not configured.</p>`
+        : !rows.length ? html`<p>No domain traffic recorded.</p>`
+        : html`<div class="table-scroll" style="max-height:240px;overflow:auto"><table>
+          <thead><tr><th>Domain</th><th>Download</th><th>Upload</th></tr></thead>
+          <tbody>${rows.map(row => html`<tr key=${row.domain}><td data-label="Domain" style="overflow-wrap:anywhere">${row.domain}</td>
+            <td data-label="Download">${formatBytes(row.down)}</td><td data-label="Upload">${formatBytes(row.up)}</td></tr>`)}</tbody>
+        </table></div>`}
+    </section>`;
+  }
+}
+
 class TrafficHistory extends Component {
   // selected: '' for the whole account, or a device_id.
   state = {selected: this.props.initial || '', buckets: null, loading: true, error: '', range: 7};
@@ -126,7 +160,7 @@ class TrafficHistory extends Component {
     }
   }
 
-  render({username, devices, close}, {selected, buckets, loading, error, range}) {
+  render({username, devices, close, readDomains}, {selected, buckets, loading, error, range}) {
     const device = devices.find(item => item.device_id === selected);
     const subject = device ? username + ' · ' + device.name : username;
     const days = groupByLocalDay(buckets || [], range).reverse();
@@ -154,6 +188,7 @@ class TrafficHistory extends Component {
         </div>
       </div>
       <${DailyTrafficChart} days=${days} label=${'Daily traffic for ' + subject} empty=${empty} />
+      ${readDomains && html`<${DomainTraffic} key=${selected} username=${username} deviceId=${selected} readDomains=${readDomains}/>`}
     </section>`;
   }
 }
@@ -251,7 +286,7 @@ class TrafficView extends Component {
       <${Modal} id="trafficHistoryDialog" ref=${this.dialog} className="traffic-modal"
         labelledby="trafficHistoryTitle" onClose=${() => this.closed()}>
         ${history && html`<${TrafficHistory} key=${history.username + '/' + history.initial}
-          username=${history.username} devices=${history.devices} initial=${history.initial} readHistory=${services.readHistory}
+          username=${history.username} devices=${history.devices} initial=${history.initial} readHistory=${services.readHistory} readDomains=${services.readDomains}
           close=${() => this.dialog.current?.close()} />`}
       <//>`;
   }

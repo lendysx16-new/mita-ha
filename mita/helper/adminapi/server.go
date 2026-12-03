@@ -177,6 +177,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	case "update_settings":
 		s.updateSettings(w, r)
+	case "get_user_domains", "get_device_domains":
+		s.domainTraffic(w, r, match)
 	case "get_traffic", "get_user_traffic", "get_device_traffic":
 		s.traffic(w, r, match)
 	case "outbound_subscription", "outbound_subscription_source":
