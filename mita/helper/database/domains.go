@@ -7,7 +7,6 @@ import (
 	"io"
 	"net"
 	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -17,7 +16,7 @@ import (
 
 const domainSchema = "CREATE TABLE IF NOT EXISTS mita_domain_traffic (bucket TIMESTAMPTZ NOT NULL, account TEXT NOT NULL, domain TEXT NOT NULL, download BIGINT NOT NULL CHECK(download >= 0), upload BIGINT NOT NULL CHECK(upload >= 0), PRIMARY KEY(bucket, account, domain))"
 const domainIndex = "CREATE INDEX IF NOT EXISTS mita_domain_traffic_account_bucket ON mita_domain_traffic (account, bucket)"
-const domainPurge = "DELETE FROM mita_domain_traffic WHERE bucket <= NOW() - INTERVAL '47 hours 59 minutes'"
+const domainPurge = "DELETE FROM mita_domain_traffic WHERE bucket <= NOW() - INTERVAL '47 hours'"
 
 type DomainSample struct {
 	Account string `json:"account"`
@@ -60,7 +59,7 @@ func validDomainSample(row DomainSample, now time.Time) bool {
 }
 
 func (w Worker) domainListener(ctx context.Context, queue chan<- []DomainSample) {
-	path := filepath.Join(w.Root, "mita-domain-stats.sock")
+	path := "/run/mita-domain-stats/collector.sock"
 	if info, err := os.Lstat(path); err == nil {
 		if info.Mode()&os.ModeSocket == 0 {
 			return
@@ -114,29 +113,33 @@ func (w Worker) domainListener(ctx context.Context, queue chan<- []DomainSample)
 	}
 }
 
-func writeDomainRows(ctx context.Context, conn *pgx.Conn, rows []DomainSample) error {
+func initializeDomains(ctx context.Context, conn *pgx.Conn) error {
 	if _, err := conn.Exec(ctx, domainSchema); err != nil {
 		return err
 	}
-	if _, err := conn.Exec(ctx, domainIndex); err != nil {
-		return err
-	}
-	if _, err := conn.Exec(ctx, domainPurge); err != nil {
-		return err
-	}
+	_, err := conn.Exec(ctx, domainIndex)
+	return err
+}
+
+func purgeDomains(ctx context.Context, conn *pgx.Conn) error {
+	_, err := conn.Exec(ctx, domainPurge)
+	return err
+}
+
+func writeDomainRows(ctx context.Context, conn *pgx.Conn, rows []DomainSample) error {
 	if len(rows) == 0 {
 		return nil
 	}
-	batch := &pgx.Batch{}
-	for _, row := range rows {
-		batch.Queue("INSERT INTO mita_domain_traffic (bucket, account, domain, download, upload) SELECT $1::timestamptz, $2::text, $3::text, $4::bigint, $5::bigint WHERE $1::timestamptz > NOW() - INTERVAL '47 hours 59 minutes' ON CONFLICT(bucket, account, domain) DO UPDATE SET download = mita_domain_traffic.download + EXCLUDED.download, upload = mita_domain_traffic.upload + EXCLUDED.upload",
-			time.Unix(row.Minute, 0).UTC(), row.Account, row.Domain, row.Down, row.Up)
+	raw, err := json.Marshal(rows)
+	if err != nil {
+		return err
 	}
-	return conn.SendBatch(ctx, batch).Close()
+	_, err = conn.Exec(ctx, "INSERT INTO mita_domain_traffic (bucket, account, domain, download, upload) SELECT to_timestamp(minute), account, domain, SUM(down)::bigint, SUM(up)::bigint FROM jsonb_to_recordset($1::jsonb) AS x(minute bigint, account text, domain text, down bigint, up bigint) WHERE to_timestamp(minute) > NOW() - INTERVAL '47 hours' GROUP BY minute, account, domain ON CONFLICT(bucket, account, domain) DO UPDATE SET download = mita_domain_traffic.download + EXCLUDED.download, upload = mita_domain_traffic.upload + EXCLUDED.upload", string(raw))
+	return err
 }
 
 func (w Worker) RunDomains(ctx context.Context) {
-	queue := make(chan []DomainSample, 4)
+	queue := make(chan []DomainSample, 32)
 	var group sync.WaitGroup
 	if DomainsEnabled() {
 		group.Add(1)
@@ -146,11 +149,15 @@ func (w Worker) RunDomains(ctx context.Context) {
 		}()
 	}
 	defer group.Wait()
-	ticker := time.NewTicker(30 * time.Second)
+	ticker := time.NewTicker(time.Minute)
 	defer ticker.Stop()
+	var active Config
+	var conn *pgx.Conn
+	var lastCleanup time.Time
+	defer func() { closeConn(conn) }()
 	flush := func() {
 		rows := []DomainSample{}
-		for len(rows) < 16384 {
+		for len(rows) < 32768 {
 			select {
 			case batch := <-queue:
 				rows = append(rows, batch...)
@@ -162,15 +169,39 @@ func (w Worker) RunDomains(ctx context.Context) {
 		job, cancel := context.WithTimeout(ctx, 15*time.Second)
 		defer cancel()
 		cfg, err := w.config(job)
-		if err != nil || cfg.DSN == "" {
-			return
-		}
-		conn, err := Connect(job, cfg.DSN, cfg.Outbound != "")
 		if err != nil {
 			return
 		}
-		defer closeConn(conn)
-		_ = writeDomainRows(job, conn, rows)
+		if cfg != active {
+			closeConn(conn)
+			conn, active, lastCleanup = nil, cfg, time.Time{}
+		}
+		if cfg.DSN == "" {
+			return
+		}
+		cleanup := lastCleanup.IsZero() || time.Since(lastCleanup) >= time.Hour
+		if len(rows) == 0 && !cleanup {
+			return
+		}
+		if conn == nil || conn.IsClosed() {
+			conn, err = Connect(job, cfg.DSN, cfg.Outbound != "")
+			if err == nil {
+				err = initializeDomains(job, conn)
+			}
+		}
+		if err == nil && cleanup {
+			err = purgeDomains(job, conn)
+			if err == nil {
+				lastCleanup = time.Now()
+			}
+		}
+		if err == nil && DomainsEnabled() {
+			err = writeDomainRows(job, conn, rows)
+		}
+		if err != nil {
+			closeConn(conn)
+			conn = nil
+		}
 	}
 	flush()
 	for {
@@ -197,9 +228,6 @@ func (w Worker) DomainTotals(ctx context.Context, accounts []string) ([]DomainTo
 		return result, true, errors.New("domain statistics database unavailable")
 	}
 	defer closeConn(conn)
-	if _, err := conn.Exec(ctx, domainSchema); err != nil {
-		return result, true, errors.New("domain statistics unavailable")
-	}
 	result, err = readDomainTotals(ctx, conn, accounts)
 	if err != nil {
 		return []DomainTotal{}, true, errors.New("domain statistics unavailable")

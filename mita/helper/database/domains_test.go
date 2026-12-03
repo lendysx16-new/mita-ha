@@ -60,21 +60,24 @@ func TestDomainTrafficPostgres(t *testing.T) {
 		{Account: "bob", Domain: "example.com", Minute: now.Unix(), Down: 999, Up: 999},
 		{Account: "alice", Domain: "expired.example", Minute: now.Add(-49 * time.Hour).Unix(), Down: 100},
 	}
+	if err := initializeDomains(ctx, conn); err != nil {
+		t.Fatal(safeDBError(err))
+	}
 	if err := writeDomainRows(ctx, conn, samples); err != nil {
 		t.Fatal(safeDBError(err))
 	}
-	if _, err := conn.Exec(ctx, "INSERT INTO mita_domain_traffic VALUES (NOW() - INTERVAL '49 hours', 'alice', 'old.example', 500, 0)"); err != nil {
+	if _, err := conn.Exec(ctx, "INSERT INTO mita_domain_traffic VALUES (NOW() - INTERVAL '47 hours 30 minutes', 'bob', 'old.example', 500, 0)"); err != nil {
 		t.Fatal(safeDBError(err))
 	}
 	totals, err := readDomainTotals(ctx, conn, []string{"alice", "dev_a"})
 	if err != nil || !reflect.DeepEqual(totals, []DomainTotal{{Domain: "example.com", Down: 90, Up: 120}}) {
 		t.Fatalf("aggregation, account isolation or read retention failed: %v", err)
 	}
-	if err := writeDomainRows(ctx, conn, nil); err != nil {
+	if err := purgeDomains(ctx, conn); err != nil {
 		t.Fatal(safeDBError(err))
 	}
 	var count int
-	if err := conn.QueryRow(ctx, "SELECT COUNT(*) FROM mita_domain_traffic WHERE bucket <= NOW() - INTERVAL '48 hours'").Scan(&count); err != nil || count != 0 {
+	if err := conn.QueryRow(ctx, "SELECT COUNT(*) FROM mita_domain_traffic WHERE bucket <= NOW() - INTERVAL '47 hours'").Scan(&count); err != nil || count != 0 {
 		t.Fatal("expired data was not deleted")
 	}
 }

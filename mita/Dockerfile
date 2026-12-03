@@ -17,7 +17,7 @@ RUN for attempt in 1 2 3 4 5; do \
     done; exit 1
 COPY upstream/traffic-history.patch /tmp/traffic-history.patch
 COPY upstream/domain-traffic.patch /tmp/domain-traffic.patch
-COPY upstream/domain_traffic.go upstream/domain_traffic_test.go pkg/socks5/
+COPY upstream/domain_collector.go upstream/domain_traffic.go upstream/domain_traffic_test.go pkg/socks5/
 COPY upstream/traffic_history.go upstream/traffic_history_test.go pkg/cli/
 RUN patch --batch --fuzz=0 -p1 < /tmp/domain-traffic.patch \
     && patch --batch --fuzz=0 -p1 < /tmp/traffic-history.patch \
@@ -26,6 +26,27 @@ RUN patch --batch --fuzz=0 -p1 < /tmp/domain-traffic.patch \
     && go test ./pkg/cli -run TestWriteUserTrafficHistory \
     && go test ./pkg/socks5 -run TestDomainTraffic \
     && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/mita ./cmd/mita
+
+FROM golang:1.26-bookworm AS hysteria-builder
+WORKDIR /src
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates curl patch \
+    && rm -rf /var/lib/apt/lists/*
+RUN curl -fL --retry 3 -o /tmp/hysteria.tar.gz \
+      https://codeload.github.com/HyNetworks/hysteria/tar.gz/refs/tags/app/v2.14.0 \
+    && tar -xzf /tmp/hysteria.tar.gz --strip-components=1 \
+    && rm /tmp/hysteria.tar.gz
+COPY upstream/hysteria-domain-traffic.patch /tmp/hysteria-domain-traffic.patch
+COPY upstream/domain_collector.go /tmp/domain_collector.go
+COPY upstream/hysteria_domain_traffic.go core/server/domain_traffic.go
+COPY upstream/hysteria_domain_traffic_test.go core/server/domain_traffic_test.go
+RUN sed '1s/package socks5/package server/' /tmp/domain_collector.go > core/server/domain_collector.go \
+    && patch --batch --fuzz=0 -p1 < /tmp/hysteria-domain-traffic.patch \
+    && cd core && go test ./server -run TestDomainTraffic
+RUN cd app && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/hysteria .
+
+FROM tobyxdd/hysteria:v2.14.0 AS hysteria-runtime
+COPY --from=hysteria-builder /out/hysteria /usr/local/bin/hysteria
 
 FROM golang:1.25-bookworm AS helper-builder
 WORKDIR /src
