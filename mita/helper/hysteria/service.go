@@ -274,6 +274,7 @@ func (s *Service) Sync(ctx context.Context) error {
 		return err
 	}
 	accounts := Accounts(users)
+	s.pruneClientIPs(accounts, enabled(settings))
 	if enabled(settings) {
 		cfg, err := Config(settings, users, s.Cert, s.Key)
 		if err != nil {

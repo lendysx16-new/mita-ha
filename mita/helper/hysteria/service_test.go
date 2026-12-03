@@ -77,7 +77,7 @@ func TestAuthAndSync(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		body, err := json.Marshal(map[string]string{"auth": base64.RawURLEncoding.EncodeToString(encoded)})
+		body, err := json.Marshal(map[string]string{"auth": base64.RawURLEncoding.EncodeToString(encoded), "addr": "[2001:db8::1]:54321"})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -88,6 +88,9 @@ func TestAuthAndSync(t *testing.T) {
 	}
 	if status, body := auth("/auth/auth-secret", "dev_a", "device-password"); status != 200 || !strings.Contains(body, "\"ok\":true") {
 		t.Fatal("valid device rejected")
+	}
+	if got := s.ClientIPs(map[string]string{"dev_a": "device-password"}, true)["dev_a"]; got != "2001:db8::1" {
+		t.Fatal("successful authentication IP missing")
 	}
 	if status, _ := auth("/auth/wrong", "alice", "old"); status != 404 {
 		t.Fatal("bad auth URL accepted")
@@ -104,6 +107,9 @@ func TestAuthAndSync(t *testing.T) {
 	}
 	if status, body := auth("/auth/auth-secret", "dev_a", "device-password"); status != 200 || !strings.Contains(body, "\"ok\":false") {
 		t.Fatal("deleted device accepted")
+	}
+	if len(s.ClientIPs(map[string]string{"dev_a": "device-password"}, true)) != 0 {
+		t.Fatal("removed device retained an authentication IP")
 	}
 	if err := s.Poll(ctx); err != nil {
 		t.Fatal(err)

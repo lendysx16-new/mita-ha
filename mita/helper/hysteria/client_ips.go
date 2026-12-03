@@ -8,9 +8,9 @@ import (
 )
 
 type authAddress struct {
-	IP string
+	IP         string
 	Credential [32]byte
-	Seen time.Time
+	Seen       time.Time
 }
 
 func (s *Service) rememberClientIP(account, password, endpoint string) {
@@ -48,4 +48,15 @@ func (s *Service) ClientIPs(accounts map[string]string, enabled bool) map[string
 		result[name] = entry.IP
 	}
 	return result
+}
+
+func (s *Service) pruneClientIPs(accounts map[string]Account, enabled bool) {
+	s.ipMu.Lock()
+	defer s.ipMu.Unlock()
+	for name, entry := range s.clientIPs {
+		account, exists := accounts[name]
+		if !enabled || !exists || entry.Credential != sha256.Sum256([]byte(account.Password)) {
+			delete(s.clientIPs, name)
+		}
+	}
 }

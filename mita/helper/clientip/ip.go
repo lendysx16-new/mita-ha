@@ -1,8 +1,6 @@
 package clientip
 
-import (
-	"net/netip"
-)
+import "net/netip"
 
 func ParseEndpoint(value string) string {
 	if len(value) > 128 {
