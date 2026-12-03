@@ -1,0 +1,8 @@
+--- a/pkg/socks5/handler.go
++++ b/pkg/socks5/handler.go
+@@ -114,1 +114,1 @@
+-	return common.BidiCopy(proxyConn, target)
++	return common.BidiCopy(domainTrafficConn(proxyConn, req.DstAddr.FQDN, false), target)
+@@ -222,1 +222,1 @@
+-		return common.BidiCopy(proxyConn, common.NewWriteTimeoutConn(egressConn, forwardingWriteTimeout))
++		return common.BidiCopy(domainTrafficConn(proxyConn, req.DstAddr.FQDN, true), common.NewWriteTimeoutConn(egressConn, forwardingWriteTimeout))

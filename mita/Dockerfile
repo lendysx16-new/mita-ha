@@ -16,8 +16,11 @@ RUN for attempt in 1 2 3 4 5; do \
       echo "go mod download failed (attempt ${attempt}), retrying" >&2; sleep $((attempt * 5)); \
     done; exit 1
 COPY upstream/traffic-history.patch /tmp/traffic-history.patch
+COPY upstream/domain-traffic.patch /tmp/domain-traffic.patch
+COPY upstream/domain_traffic.go pkg/socks5/
 COPY upstream/traffic_history.go upstream/traffic_history_test.go pkg/cli/
-RUN patch --batch --fuzz=0 -p1 < /tmp/traffic-history.patch \
+RUN patch --batch --fuzz=0 -p1 < /tmp/domain-traffic.patch \
+    && patch --batch --fuzz=0 -p1 < /tmp/traffic-history.patch \
     && protoc -I pkg --go_out=pkg/appctl --go_opt=module=github.com/enfein/mieru/v3/pkg/appctl \
          pkg/appctl/proto/base.proto \
     && go test ./pkg/cli -run TestWriteUserTrafficHistory \
