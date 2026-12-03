@@ -1,0 +1,5 @@
+--- a/vendor/github.com/sagernet/sing/protocol/socks/handshake.go
++++ b/vendor/github.com/sagernet/sing/protocol/socks/handshake.go
+@@ -219,1 +219,1 @@
+-				return E.New("socks5: authentication failed, username=", usernamePasswordAuthRequest.Username, ", password=", usernamePasswordAuthRequest.Password)
++				return E.New("socks5: authentication failed, username=", usernamePasswordAuthRequest.Username)

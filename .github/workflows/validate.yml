@@ -112,7 +112,7 @@ jobs:
         if: steps.changes.outputs.image == 'true'
         run: |
           out="$PWD/ci-router"
-          (cd mita/helper && go run ./cmd/ci-fixtures router "$out")
+          (cd mita/helper && MITA_DOMAIN_STATS=true go run ./cmd/ci-fixtures router "$out")
           docker run --rm --network none -v "$out:$out:ro" \
             --entrypoint /usr/local/bin/awgm-box mita-ci check -c "$out/config.json"
 
@@ -142,6 +142,11 @@ jobs:
           }
           check_acl reject --ipv4 10.0.0.1 --auth alice 10.0.0.1:80
           check_acl router --ipv4 10.0.0.1 --auth bob 10.0.0.1:80
+          check_acl reject --ipv4 127.0.0.1 --auth bob 127.0.0.1:80
+          (cd mita/helper && MITA_DOMAIN_STATS=true go run ./cmd/ci-fixtures hysteria "$out")
+          check_acl reject --ipv4 10.0.0.1 --auth alice 10.0.0.1:80
+          check_acl account-1 --ipv4 10.0.0.1 --auth bob 10.0.0.1:80
+          check_acl account-0 --auth alice example.com:443
           check_acl reject --ipv4 127.0.0.1 --auth bob 127.0.0.1:80
 
   deploy:

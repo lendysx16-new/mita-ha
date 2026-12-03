@@ -18,7 +18,7 @@ RUN for attempt in 1 2 3 4 5; do \
 COPY upstream/traffic-history.patch /tmp/traffic-history.patch
 COPY upstream/client-ips.patch /tmp/client-ips.patch
 COPY upstream/mieru-router-identity.patch /tmp/mieru-router-identity.patch
-COPY upstream/mieru_router_identity.go pkg/socks5/
+COPY upstream/mieru_router_identity.go upstream/mieru_router_identity_test.go pkg/socks5/
 COPY upstream/traffic_history.go upstream/traffic_history_test.go upstream/client_ips.go upstream/client_ips_test.go pkg/cli/
 RUN patch --batch --fuzz=0 -p1 < /tmp/mieru-router-identity.patch \
     && patch --batch --fuzz=0 -p1 < /tmp/client-ips.patch \
@@ -26,6 +26,7 @@ RUN patch --batch --fuzz=0 -p1 < /tmp/mieru-router-identity.patch \
     && protoc -I pkg --go_out=pkg/appctl --go_opt=module=github.com/enfein/mieru/v3/pkg/appctl \
          pkg/appctl/proto/base.proto pkg/appctl/proto/misc.proto \
     && go test ./pkg/cli -run 'TestWriteUserTrafficHistory|TestWriteConnectionIPs' \
+    && go test ./pkg/socks5 -run TestDomainRouterCredential \
     && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/mita ./cmd/mita
 
 FROM golang:1.25-bookworm AS helper-builder
@@ -46,11 +47,17 @@ RUN curl -fL --retry 3 -o /tmp/awgm.tar.gz \
     && rm /tmp/awgm.tar.gz
 COPY upstream/awgm-router-auth.patch /tmp/awgm-router-auth.patch
 COPY upstream/awgm-domain-traffic.patch /tmp/awgm-domain-traffic.patch
-COPY upstream/domain_collector.go upstream/awgm_domain_traffic.go route/
+COPY upstream/awgm-auth-redaction.patch /tmp/awgm-auth-redaction.patch
+COPY upstream/awgm_router_auth_test.go /tmp/awgm_router_auth_test.go
+COPY upstream/domain_collector.go upstream/awgm_domain_traffic.go upstream/awgm_domain_traffic_test.go route/
 RUN go mod vendor \
     && patch --batch --fuzz=0 -p1 < /tmp/awgm-router-auth.patch \
     && patch --batch --fuzz=0 -p1 < /tmp/awgm-domain-traffic.patch \
-    && CGO_ENABLED=0 go build -mod=vendor -trimpath -tags "$(cat release/DEFAULT_BUILD_TAGS_OTHERS),with_awg" -ldflags="-s -w" -o /out/awgm-box ./cmd/sing-box
+    && patch --batch --fuzz=0 -p1 < /tmp/awgm-auth-redaction.patch \
+    && cp /tmp/awgm_router_auth_test.go vendor/github.com/sagernet/sing/common/auth/mita_router_auth_test.go \
+    && go test -mod=vendor github.com/sagernet/sing/common/auth -run TestMitaRouterAuth \
+    && CGO_ENABLED=0 go test -mod=vendor -tags "$(cat release/DEFAULT_BUILD_TAGS_OTHERS),with_awg,with_purego" ./route -run TestMitaDomain \
+    && CGO_ENABLED=0 go build -mod=vendor -trimpath -tags "$(cat release/DEFAULT_BUILD_TAGS_OTHERS),with_awg,with_purego" -ldflags="-s -w" -o /out/awgm-box ./cmd/sing-box
 
 FROM debian:bookworm-slim AS awgm-box-runtime
 COPY --from=awgm-box-builder /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt

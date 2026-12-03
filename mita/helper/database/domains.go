@@ -16,7 +16,7 @@ import (
 
 const domainSchema = "CREATE TABLE IF NOT EXISTS mita_domain_traffic (bucket TIMESTAMPTZ NOT NULL, account TEXT NOT NULL, domain TEXT NOT NULL, download BIGINT NOT NULL CHECK(download >= 0), upload BIGINT NOT NULL CHECK(upload >= 0), PRIMARY KEY(bucket, account, domain))"
 const domainIndex = "CREATE INDEX IF NOT EXISTS mita_domain_traffic_account_bucket ON mita_domain_traffic (account, bucket)"
-const domainPurge = "DELETE FROM mita_domain_traffic WHERE bucket <= NOW() - INTERVAL '47 hours'"
+const domainPurge = "DELETE FROM mita_domain_traffic WHERE bucket <= NOW() - INTERVAL '46 hours 59 minutes'"
 
 type DomainSample struct {
 	Account string `json:"account"`
@@ -195,7 +195,7 @@ func (w Worker) RunDomains(ctx context.Context) {
 		if err == nil && cleanup {
 			err = purgeDomains(job, conn)
 			if err == nil {
-				lastCleanup = time.Now()
+				lastCleanup = time.Now().Truncate(time.Minute)
 			}
 		}
 		if err == nil && DomainsEnabled() {
