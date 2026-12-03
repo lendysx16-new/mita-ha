@@ -15,6 +15,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"mita/helper/errs"
@@ -32,6 +33,8 @@ type Service struct {
 	StatsURL   string
 	last       map[string]Account
 	pending    map[string]bool
+	ipMu       sync.Mutex
+	clientIPs  map[string]authAddress
 }
 
 func (s *Service) state() (object, []User, error) {
@@ -90,9 +93,14 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	id := ""
 	if bodyErr == nil && len(data) > 0 && len(data) <= 8192 {
-		var req struct{ Auth string }
+		var req struct{ Auth, Addr string }
 		if json.Unmarshal(data, &req) == nil {
 			id = Authenticate(req.Auth, users)
+			if id != "" && enabled(settings) {
+				if account, ok := Accounts(users)[id]; ok {
+					s.rememberClientIP(id, account.Password, req.Addr)
+				}
+			}
 		}
 	}
 	_ = json.NewEncoder(w).Encode(map[string]any{"ok": id != "", "id": id})

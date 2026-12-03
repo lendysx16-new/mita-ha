@@ -1,0 +1,79 @@
+--- a/pkg/appctl/proto/misc.proto
++++ b/pkg/appctl/proto/misc.proto
+@@ -58,7 +58,8 @@
+     optional google.protobuf.Timestamp lastRecvTime = 10;
+     optional uint32 lastRecvSeq = 11;
+     optional google.protobuf.Timestamp lastSendTime = 12;
+-    optional uint32 lastSendSeq = 13;
++    optional uint32 lastSendSeq = 13;
++    optional string userName = 14;
+ }
+ 
+ message SessionInfoList {
+--- a/pkg/protocol/session.go
++++ b/pkg/protocol/session.go
+@@ -460,7 +460,8 @@
+ // ToSessionInfo creates related SessionInfo protobuf object.
+ func (s *Session) ToSessionInfo() *appctlpb.SessionInfo {
+ 	info := &appctlpb.SessionInfo{
+-		Id:         proto.String(fmt.Sprintf("%d", s.id)),
++		Id:         proto.String(fmt.Sprintf("%d", s.id)),
++		UserName:   proto.String(s.UserName()),
+ 		LocalAddr:  proto.String("-"),
+ 		RemoteAddr: proto.String("-"),
+ 		State:      proto.String(sessionState(s.state.Load()).String()),
+@@ -471,7 +472,7 @@
+ 	}
+ 	if s.conn != nil {
+ 		info.LocalAddr = proto.String(s.conn.LocalAddr().String())
+-		info.RemoteAddr = proto.String(s.conn.RemoteAddr().String())
++		info.RemoteAddr = proto.String(s.RemoteAddr().String())
+ 		if _, ok := s.conn.(*StreamUnderlay); ok {
+ 			info.Protocol = proto.String("TCP")
+ 			lastRXTime := time.UnixMicro(s.lastRXTime.Load())
+--- a/pkg/cli/server.go
++++ b/pkg/cli/server.go
+@@ -16,7 +16,8 @@
+ package cli
+ 
+ import (
+-	"context"
++	"context"
++	"encoding/json"
+ 	"fmt"
+ 	"net"
+ 	"os"
+@@ -186,9 +187,12 @@
+ 		serverGetMetricsFunc,
+ 	)
+ 	RegisterCallback(
+-		[]string{"", "get", "connections"},
+-		func(s []string) error {
+-			return unexpectedArgsError(s, 3)
++		[]string{"", "get", "connections"},
++		func(s []string) error {
++			if len(s) == 4 && s[3] == "json" {
++				return nil
++			}
++			return unexpectedArgsError(s, 3)
+ 		},
+ 		serverGetConnectionsFunc,
+ 	)
+@@ -881,7 +885,16 @@
+ 	if err != nil {
+ 		return fmt.Errorf(stderror.GetConnectionsFailedErr, err)
+ 	}
+-	printSessionInfoList(info)
++	if len(s) == 4 {
++		result := make(map[string][]string)
++		for _, session := range info.GetItems() {
++			if session.GetUserName() != "" && session.GetState() == "ESTABLISHED" {
++				result[session.GetUserName()] = append(result[session.GetUserName()], session.GetRemoteAddr())
++			}
++		}
++		return json.NewEncoder(os.Stdout).Encode(result)
++	}
++	printSessionInfoList(info)
+ 	return nil
+ }
+ 
