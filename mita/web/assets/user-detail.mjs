@@ -1,16 +1,8 @@
-// <mita-user-detail>: one user's subscription link, credentials, access settings and devices.
-//
-// Properties (set by admin.html after every state reload):
-//   user                   the user from /api/state, or null
-//   canDelete              false when this is the last user
-//   services               {clock, api: {updateUser, resetPassword, rotateToken, deleteUser, removeDevice},
-//                           refresh() -> Promise (reload panel state), confirm(title, text, action) -> Promise<bool>,
-//                           copyText(text) -> Promise, toast(message, kind)}
-// Settings edits are kept inside a shared modal so polling never overwrites them.
 import {Component, createRef} from './vendor/preact.mjs';
 import {FALLBACK_CLOCK, PreactElement, TimeToggle, html} from './ui.mjs';
 import {accessBadges, avatarTone} from './users.mjs';
 import {Modal} from './modal.mjs';
+import {ClientIps} from './devices.mjs';
 import {Button, Form, Input} from './components.mjs';
 
 function settingsOf(user) {
@@ -43,7 +35,6 @@ class UserDetailView extends Component {
     this.setState({draft: settingsOf(this.props.user), editing: true}, () => this.settingsModal.current?.showModal());
   }
 
-  /** Run one action: mark its button busy, report errors, then reload the panel state. */
   async act(key, task, success) {
     const {services} = this.props;
     if (this.state.busy) return null;
@@ -184,10 +175,11 @@ class UserDetailView extends Component {
         </div><span class="badge badge-subtle">${count}</span></div>
         <p class="field-help device-settings-note">With legacy disabled, clients without X-HWID cannot fetch the subscription. Supported clients can still register a new HWID on their first refresh.</p>
         ${devices.length ? html`<div class="table-scroll"><table class="device-list">
-            <thead><tr><th>Device</th><th>HWID</th><th>Last subscription refresh</th><th><span class="sr-only">Actions</span></th></tr></thead>
+            <thead><tr><th>Device</th><th>HWID</th><th>Client IP</th><th>Last subscription refresh</th><th><span class="sr-only">Actions</span></th></tr></thead>
             <tbody>${devices.map(device => html`<tr key=${device.id}>
               <td data-label="Device"><${DeviceIdentity} device=${device} /></td>
               <td data-label="HWID"><code title=${device.hwid}>${device.hwid}</code></td>
+              <td data-label="Client IP"><${ClientIps} device=${device}/></td>
               <td data-label="Last refresh"><${TimeToggle} value=${device.last_seen} clock=${services.clock} /></td>
               <td class="row-actions"><${Button} variant="danger" size="sm" disabled=${lockLast || !!busy}
                 busy=${busy === 'device:' + device.id}

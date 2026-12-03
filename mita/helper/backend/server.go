@@ -140,6 +140,7 @@ func Serve(ctx context.Context, root string) error {
 		Client: &http.Client{Timeout: 3 * time.Second, Transport: &http.Transport{Proxy: nil},
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
 	}
+	admin.HysteriaClientIPs = hy.ClientIPs
 	if err := hy.Sync(ctx); err != nil {
 		fmt.Fprintf(os.Stderr, "[web] initial Hysteria configuration sync failed: %v\n", err)
 	}

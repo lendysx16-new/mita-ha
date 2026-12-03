@@ -102,3 +102,15 @@ test('untrusted device names and IDs are escaped; empty and error states are rea
   await tick();
   assert.match(view.textContent, /Unable to load devices: backend down/);
 });
+
+test('shows protocol-specific IPs and filters by address', async () => {
+  const data = users();
+  data[1].devices[0].mita_ips = ['192.0.2.12', '2001:db8::1'];
+  data[1].devices[0].hy2_last_ip = '198.51.100.5';
+  const view = await mount(data);
+  assert.match(rows(view)[0].textContent, /Mieru: 192\.0\.2\.12/);
+  assert.match(rows(view)[0].textContent, /2001:db8::1/);
+  assert.match(rows(view)[0].textContent, /Hysteria2 \(last auth\): 198\.51\.100\.5/);
+  assert.equal(filterDevices(sortedDevices(data, parseTime), '2001:db8').length, 1);
+  assert.equal(filterDevices(sortedDevices(data, parseTime), '198.51.100.5').length, 1);
+});
