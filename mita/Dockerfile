@@ -16,11 +16,13 @@ RUN for attempt in 1 2 3 4 5; do \
       echo "go mod download failed (attempt ${attempt}), retrying" >&2; sleep $((attempt * 5)); \
     done; exit 1
 COPY upstream/traffic-history.patch /tmp/traffic-history.patch
-COPY upstream/traffic_history.go upstream/traffic_history_test.go pkg/cli/
-RUN patch --batch --fuzz=0 -p1 < /tmp/traffic-history.patch \
+COPY upstream/client-ips.patch /tmp/client-ips.patch
+COPY upstream/traffic_history.go upstream/traffic_history_test.go upstream/client_ips.go upstream/client_ips_test.go pkg/cli/
+RUN patch --batch --fuzz=0 -p1 < /tmp/client-ips.patch \
+    && patch --batch --fuzz=0 -p1 < /tmp/traffic-history.patch \
     && protoc -I pkg --go_out=pkg/appctl --go_opt=module=github.com/enfein/mieru/v3/pkg/appctl \
-         pkg/appctl/proto/base.proto \
-    && go test ./pkg/cli -run TestWriteUserTrafficHistory \
+         pkg/appctl/proto/base.proto pkg/appctl/proto/misc.proto \
+    && go test ./pkg/cli -run 'TestWriteUserTrafficHistory|TestWriteConnectionIPs' \
     && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/mita ./cmd/mita
 
 FROM golang:1.25-bookworm AS helper-builder

@@ -1,0 +1,51 @@
+--- a/pkg/appctl/proto/misc.proto
++++ b/pkg/appctl/proto/misc.proto
+@@ -59,6 +59,7 @@
+     optional uint32 lastRecvSeq = 11;
+     optional google.protobuf.Timestamp lastSendTime = 12;
+     optional uint32 lastSendSeq = 13;
++    optional string userName = 14;
+ }
+ 
+ message SessionInfoList {
+--- a/pkg/cli/server.go
++++ b/pkg/cli/server.go
+@@ -188,6 +188,9 @@
+ 	RegisterCallback(
+ 		[]string{"", "get", "connections"},
+ 		func(s []string) error {
++			if len(s) == 4 && s[3] == "json" {
++				return nil
++			}
+ 			return unexpectedArgsError(s, 3)
+ 		},
+ 		serverGetConnectionsFunc,
+@@ -880,6 +883,9 @@
+ 	info, err := client.GetSessionInfoList(timedctx, &emptypb.Empty{})
+ 	if err != nil {
+ 		return fmt.Errorf(stderror.GetConnectionsFailedErr, err)
++	}
++	if len(s) == 4 {
++		return writeConnectionIPs(info, os.Stdout)
+ 	}
+ 	printSessionInfoList(info)
+ 	return nil
+--- a/pkg/protocol/session.go
++++ b/pkg/protocol/session.go
+@@ -461,6 +461,7 @@
+ func (s *Session) ToSessionInfo() *appctlpb.SessionInfo {
+ 	info := &appctlpb.SessionInfo{
+ 		Id:         proto.String(fmt.Sprintf("%d", s.id)),
++		UserName:   proto.String(s.UserName()),
+ 		LocalAddr:  proto.String("-"),
+ 		RemoteAddr: proto.String("-"),
+ 		State:      proto.String(sessionState(s.state.Load()).String()),
+@@ -471,7 +472,7 @@
+ 	}
+ 	if s.conn != nil {
+ 		info.LocalAddr = proto.String(s.conn.LocalAddr().String())
+-		info.RemoteAddr = proto.String(s.conn.RemoteAddr().String())
++		info.RemoteAddr = proto.String(s.RemoteAddr().String())
+ 		if _, ok := s.conn.(*StreamUnderlay); ok {
+ 			info.Protocol = proto.String("TCP")
+ 			lastRXTime := time.UnixMicro(s.lastRXTime.Load())

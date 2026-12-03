@@ -30,6 +30,7 @@ type Server struct {
 	FetchSubscription func(string, map[string]string) (string, error)
 	DBStatusDir       string
 	Routing           *RoutingController
+	HysteriaClientIPs func(map[string]string, bool) map[string]string
 }
 
 func reply(w http.ResponseWriter, status int, value any) {
