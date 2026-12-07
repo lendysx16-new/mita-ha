@@ -48,6 +48,12 @@ func ParseOutbound(raw json.RawMessage) (object, string, error) {
 			if !json.Valid(raw) {
 				return nil, "", errs.Invalidf("the outbound JSON is not valid")
 			}
+		} else if IsAWGConfig(value) {
+			out, suggested, err := ParseAWGConfig(value)
+			if err != nil {
+				return nil, "", err
+			}
+			raw, name = py.Marshal(out), suggested
 		} else {
 			out, suggested, err := ParseShareLink(value)
 			if err != nil {
@@ -73,6 +79,11 @@ func ParseOutbound(raw json.RawMessage) (object, string, error) {
 	}
 	if err := Validate(out, len(py.DumpsSorted(value))); err != nil {
 		return nil, "", err
+	}
+	if text(out["type"]) == "awg" {
+		if err := validateAWG(out); err != nil {
+			return nil, "", err
+		}
 	}
 	return out, name, nil
 }

@@ -177,3 +177,32 @@ func lastLine(value []byte) string {
 	}
 	return fmt.Sprint(string(line))
 }
+
+func validateAWG(out object) error {
+	var peers []json.RawMessage
+	_ = json.Unmarshal(out["peers"], &peers)
+	if key := text(out["header_protection_key"]); key != "" {
+		decoded, err := base64.StdEncoding.DecodeString(key)
+		if err != nil || len(decoded) != 32 {
+			return errs.Invalidf("AmneziaWG header_protection_key must be a base64 32-byte key")
+		}
+		for _, field := range []string{"s1", "s2", "s3", "s4"} {
+			if size, _ := py.Int(out[field]); size < 12 {
+				return errs.Invalidf("AmneziaWG %s must be at least 12 when header_protection_key is set", field)
+			}
+		}
+	}
+	jmin, _ := py.Int(out["jmin"])
+	jmax, _ := py.Int(out["jmax"])
+	if jmin > 0 && jmax > 0 && jmin > jmax {
+		return errs.Invalidf("AmneziaWG jmin must not exceed jmax")
+	}
+	for _, raw := range peers {
+		peer := asObject(raw)
+		port, _ := py.Int(peer["port"])
+		if py.Strip(text(peer["address"])) == "" || port < 1 || port > 65535 || py.Strip(text(peer["public_key"])) == "" {
+			return errs.Invalidf("each AmneziaWG peer needs an address, a port and a public_key")
+		}
+	}
+	return nil
+}

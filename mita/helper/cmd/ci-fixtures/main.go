@@ -59,6 +59,7 @@ func router(root string) error {
 		{"mieru", map[string]any{"type": "mieru", "server": "mieru.example", "server_port": 2022, "transport": "TCP", "username": "user", "password": "pass"}},
 		{"awg", map[string]any{"type": "awg", "private_key": wgKey, "address": []string{"10.8.0.2/32"}, "jc": 4, "jmin": 40, "jmax": 70,
 			"peers": []map[string]any{{"address": "awg.example", "port": 51820, "public_key": wgKey, "allowed_ips": []string{"0.0.0.0/0", "::/0"}}}}},
+		{"awg31", "[Interface]\nPrivateKey = " + wgKey + "\nAddress = 10.9.0.2/32, fd00::2/128\nMTU = 1280\nJc = 4\nJmin = 40\nJmax = 70\nS1 = 15\nS2 = 16\nS3 = 17\nS4 = 18\nH1 = 100-200\nH2 = 300-400\nH3 = 500-600\nH4 = 700-800\nI1 = <b 0xf6ab3267fa><r 10>\nHeaderProtectionKey = " + wgKey + "\nContentPaddingAddition = 0-16\nRekeyAfterTime = 100-140\nRandomTrailers = true\nDisableCookies = true\n\n[Peer]\nPublicKey = " + wgKey + "\nPresharedKey = " + wgKey + "\nEndpoint = awg31.example:51821\nAllowedIPs = 0.0.0.0/0, ::/0\nPersistentKeepalive = 20-30\n"},
 	}
 	entries := []map[string]any{}
 	for i, link := range links {

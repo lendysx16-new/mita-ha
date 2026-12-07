@@ -288,9 +288,10 @@ class OutboundsView extends Component {
               <label>Name<${Input} inputRef=${this.nameInput} name="name" maxLength="128" readOnly=${!!e.editing}
                 value=${e.name} onInput=${event => edit('name', event.currentTarget.value)}/>
                 <span class="field-help">Up to 64 characters. Used in Routing and alerts. Cannot be renamed later.</span></label>
-              <label class="span-2">Share link or sing-box JSON<${Input} as="textarea" inputRef=${this.configInput} name="config"
+              <label class="span-2">Share link, sing-box JSON or AmneziaWG .conf<${Input} as="textarea" inputRef=${this.configInput} name="config"
                 rows="6" required spellcheck="false" value=${e.config}
-                onInput=${event => edit('config', event.currentTarget.value)} /></label>
+                onInput=${event => edit('config', event.currentTarget.value)} />
+                <span class="field-help">AmneziaWG configs up to 3.1 are accepted as exported, including HeaderProtectionKey, RandomTrailers and DisableCookies.</span></label>
             </div>
             ${e.refreshVisible && html`<label class="check"><${Input} type="checkbox" name="refresh" checked=${e.refresh}
               onChange=${event => edit('refresh', event.currentTarget.checked)}/>Refresh the selected server daily</label>`}
