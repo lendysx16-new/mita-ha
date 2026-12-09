@@ -15,6 +15,8 @@ func TestProfile(t *testing.T) {
 	profile := Profile(user, cred, cfg)
 	auth := base64.RawURLEncoding.EncodeToString([]byte(`["dev_abc","secret:with:colon"]`))
 	for _, expected := range []string{
+		"mode: global\n",
+		"\nrules:\n  - MATCH,PROXY\n",
 		`name: "Mieru alice · Phone"`,
 		`name: "Hysteria 2 alice · Phone"`,
 		`server: "hy.example.com"`,

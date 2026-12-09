@@ -84,6 +84,7 @@ func Profile(user ProfileUser, credential *Credential, cfg ProfileSettings) stri
 	if hyName != "" {
 		fmt.Fprintf(&b, "      - %s\n", jsonText(hyName))
 	}
+	b.WriteString("\nrules:\n  - MATCH,PROXY\n")
 	return b.String()
 }
 
