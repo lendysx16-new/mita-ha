@@ -2,6 +2,7 @@ package outbound
 
 import (
 	"net"
+	"net/netip"
 	"regexp"
 	"strconv"
 	"strings"
@@ -47,6 +48,22 @@ func awgList(value string) []string {
 	return items
 }
 
+func awgAddresses(value string, bare bool) ([]string, error) {
+	values := awgList(value)
+	if len(values) == 0 {
+		return nil, errs.Invalidf("empty AmneziaWG address list")
+	}
+	for _, v := range values {
+		if _, err := netip.ParsePrefix(v); err == nil {
+			continue
+		}
+		if ip, err := netip.ParseAddr(v); bare && err == nil && ip.Zone() == "" {
+			continue
+		}
+		return nil, errs.Invalidf("invalid AmneziaWG network address")
+	}
+	return values, nil
+}
 func awgBool(key, value string) (bool, error) {
 	switch strings.ToLower(value) {
 	case "true", "on", "yes", "1":
@@ -147,7 +164,11 @@ func awgInterface(out object, name, key, value string) error {
 	}
 	switch key {
 	case "address":
-		out["address"] = py.Marshal(awgList(value))
+		addresses, err := awgAddresses(value, true)
+		if err != nil {
+			return err
+		}
+		out["address"] = py.Marshal(addresses)
 	case "mtu":
 		number, err := awgUint(name, value, 65535)
 		if err != nil {
@@ -188,7 +209,11 @@ func awgPeer(peer object, name, key, value string) error {
 	case "presharedkey":
 		peer["preshared_key"] = py.Marshal(value)
 	case "allowedips":
-		peer["allowed_ips"] = py.Marshal(awgList(value))
+		addresses, err := awgAddresses(value, false)
+		if err != nil {
+			return err
+		}
+		peer["allowed_ips"] = py.Marshal(addresses)
 	case "persistentkeepalive":
 		if strings.EqualFold(value, "off") || value == "0" {
 			return nil

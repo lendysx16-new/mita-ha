@@ -15,6 +15,7 @@ import (
 	"mita/helper/database"
 	"mita/helper/egress"
 	"mita/helper/errs"
+	"mita/helper/ports"
 	"mita/helper/py"
 	"mita/helper/store"
 )
@@ -75,7 +76,7 @@ func ManagedEgress(settings object, available bool) (json.RawMessage, error) {
 	}
 	return py.Marshal(map[string]any{
 		"proxies": []map[string]any{{"name": "router", "protocol": "SOCKS5_PROXY_PROTOCOL", "host": "127.0.0.1",
-			"port": 1180, "socks5Authentication": map[string]string{"user": "mita", "password": password}}},
+			"port": ports.Router, "socks5Authentication": map[string]string{"user": "mita", "password": password}}},
 		"rules": []map[string]any{{"domainNames": []string{"*"}, "ipRanges": []string{"*"}, "action": "PROXY", "proxyNames": []string{"router"}}},
 	}), nil
 }

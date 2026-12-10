@@ -17,9 +17,10 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"mita/helper/errs"
+	"mita/helper/ports"
 )
 
-const forwardPort = 1179
+const forwardPort = ports.Forward
 
 func connString(params map[string]string) string {
 	keys := []string{"host", "port", "dbname", "user", "password"}

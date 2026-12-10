@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"mita/helper/errs"
+	"mita/helper/netguard"
 	"mita/helper/py"
 )
 
@@ -46,10 +47,19 @@ func testOrigin(target string) string {
 }
 
 func transport(timeout time.Duration) *http.Transport {
-	dialer := &net.Dialer{Timeout: timeout}
+	dial := netguard.Dial(timeout)
+	if origin, err := url.Parse(os.Getenv("MITA_HELPER_TEST_GEO_ORIGIN")); err == nil && net.ParseIP(origin.Hostname()).IsLoopback() {
+		local := net.Dialer{Timeout: timeout}
+		dial = func(ctx context.Context, network, address string) (net.Conn, error) {
+			if address == origin.Host {
+				return local.DialContext(ctx, network, address)
+			}
+			return netguard.Dial(timeout)(ctx, network, address)
+		}
+	}
 	return &http.Transport{
 		Proxy:                 nil,
-		DialContext:           dialer.DialContext,
+		DialContext:           dial,
 		TLSHandshakeTimeout:   timeout,
 		ResponseHeaderTimeout: timeout,
 		DisableKeepAlives:     true,

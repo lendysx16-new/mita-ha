@@ -16,9 +16,13 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"mita/helper/httpguard"
 )
 
 type Server struct {
+	limit             httpguard.Window
+	sessions          sessions
 	Username          string
 	Password          string
 	IPs               []string
@@ -84,8 +88,22 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	path := r.URL.EscapedPath()
-	auth := Basic(r.Header.Get("Authorization"), s.Username, s.Password) ||
-		ValidSession(r.Header.Get("Cookie"), s.Username, s.Password, time.Now().Unix())
+	var token string
+	if c, err := r.Cookie("mita_session"); err == nil {
+		token = c.Value
+	}
+	basicHeader := r.Header.Get("Authorization")
+	attempt := basicHeader != "" || (path == "/api/login" && r.Method == "POST")
+	if attempt && !s.limit.Allow(host, 20, false) {
+		fail(w, 429, "too many authentication attempts")
+		return
+	}
+	basic := Basic(basicHeader, s.Username, s.Password)
+	if basicHeader != "" && !basic && !s.limit.Allow(host, 20, true) {
+		fail(w, 429, "too many authentication attempts")
+		return
+	}
+	auth := basic || s.sessions.valid(token, time.Now())
 	if path == "/login" && r.Method == "GET" {
 		if auth {
 			w.Header().Set("Location", "/")
@@ -119,10 +137,18 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if !Equal(stringValue(body["username"]), s.Username) || !Equal(stringValue(body["password"]), s.Password) {
+			if (basicHeader == "" || basic) && !s.limit.Allow(host, 20, true) {
+				fail(w, 429, "too many authentication attempts")
+				return
+			}
 			fail(w, 401, "Incorrect username or password")
 			return
 		}
-		value := SessionToken(s.Username, s.Password, time.Now().Unix()+SessionSeconds)
+		value := s.sessions.issue(time.Now())
+		if value == "" {
+			fail(w, 503, "session capacity reached")
+			return
+		}
 		w.Header().Set("Set-Cookie", fmt.Sprintf("mita_session=%s; Path=/; HttpOnly; SameSite=Strict; Max-Age=%d", value, SessionSeconds))
 		reply(w, 200, map[string]bool{"ok": true})
 		return
@@ -140,6 +166,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			fail(w, 415, "Content-Type must be application/json")
 			return
 		}
+		s.sessions.revoke(token)
 		for _, prefix := range []string{"/", "/admin"} {
 			w.Header().Add("Set-Cookie", "mita_session=; Path="+prefix+"; HttpOnly; SameSite=Strict; Max-Age=0")
 		}
@@ -237,6 +264,8 @@ func ServeInherited() error {
 			DBStatusDir: os.Getenv("MITA_DB_STATUS_DIR"),
 		},
 		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		WriteTimeout:      10 * time.Minute,
 		IdleTimeout:       60 * time.Second,
 		ErrorLog:          log.New(io.Discard, "", 0),
 	}

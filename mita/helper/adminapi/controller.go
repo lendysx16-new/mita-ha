@@ -25,6 +25,7 @@ import (
 	"mita/helper/geo"
 	"mita/helper/mieru"
 	"mita/helper/outbound"
+	"mita/helper/ports"
 	"mita/helper/py"
 	"mita/helper/store"
 )
@@ -113,7 +114,7 @@ func (c *RoutingController) Config(cfg object) (json.RawMessage, error) {
 		if !hostOK || !portOK {
 			return nil, errors.New("invalid database forwarding target")
 		}
-		forward = &outbound.Forward{Outbound: via, Host: host, Port: port, Listen: 1179}
+		forward = &outbound.Forward{Outbound: via, Host: host, Port: port, Listen: ports.Forward}
 	}
 	var applied object
 	raw, _ := store.Read(filepath.Join(c.Root, "mita-applied-outbounds.json"), json.RawMessage("{}"), false)

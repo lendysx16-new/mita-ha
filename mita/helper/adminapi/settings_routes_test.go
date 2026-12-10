@@ -1,14 +1,18 @@
 package adminapi
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
+	"mita/helper/geo"
 	"mita/helper/store"
 )
 
@@ -82,5 +86,49 @@ func TestNativeSettingsUpdate(t *testing.T) {
 	}
 	if code, _ := call("{\"routing_final\":\"direct\"}"); code != 200 || forwarded != 1 {
 		t.Fatal("routing coordinator was bypassed")
+	}
+}
+
+func TestGeoSaveRetriesOneConcurrentChange(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "settings.json")
+	write := func(category string) error {
+		data := `{"public_mieru_host":"vpn.example","public_mieru_port":2022,"subscription_base_url":"https://vpn.example","egress":{"rules":[{"action":"DIRECT","geoUrls":["` + geo.CategoryURL("geosite", category) + `"]}]}}`
+		return store.Write(path, []byte(data))
+	}
+	if err := write("first"); err != nil {
+		t.Fatal(err)
+	}
+	var requests atomic.Int32
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), time.Second)
+		defer cancel()
+		lease, err := store.LockDirectory(ctx, root, true)
+		if err != nil {
+			t.Error("network request held state lock")
+			w.WriteHeader(500)
+			return
+		}
+		defer lease.Close()
+		switch requests.Add(1) {
+		case 1:
+			err = write("second")
+		case 2:
+			err = write("third")
+		default:
+			t.Error("unbounded retry")
+		}
+		if err != nil {
+			t.Error(err)
+		}
+		_, _ = w.Write([]byte(`{"version":2,"rules":[{"domain":["example.org"]}]}`))
+	}))
+	defer origin.Close()
+	t.Setenv("MITA_HELPER_TEST_GEO_ORIGIN", origin.URL)
+	s := Server{DataDir: root, Routing: NewRoutingController(root)}
+	w := httptest.NewRecorder()
+	s.updateRoutingSettings(w, httptest.NewRequest("PUT", "/api/settings", nil), object{"geo_sources": json.RawMessage("{}")})
+	if requests.Load() != 2 || !strings.Contains(w.Body.String(), "a Geo list changed") {
+		t.Fatalf("requests=%d response=%s", requests.Load(), w.Body.String())
 	}
 }

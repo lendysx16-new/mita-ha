@@ -15,11 +15,30 @@ stop_server() {
 }
 trap 'stop_server; exit 0' INT TERM
 
+backoff=2
+retry_at=0
+started=0
 previous=
 while :; do
   if [ -s "$config" ]; then
     current=$(sha256sum "$config" | cut -d ' ' -f 1)
-    if [ "$current" != "$previous" ] || [ -z "$pid" ] || ! kill -0 "$pid" 2>/dev/null; then
+    now=$(date +%s)
+    if [ "$current" != "$previous" ]; then
+      stop_server
+      backoff=2
+      retry_at=0
+    elif [ -n "$pid" ]; then
+      if ! kill -0 "$pid" 2>/dev/null; then
+        stop_server
+        retry_at=$((now + backoff))
+        backoff=$((backoff * 2))
+        [ "$backoff" -le 60 ] || backoff=60
+      elif [ $((now - started)) -ge 60 ]; then
+        backoff=2
+      fi
+    fi
+    if [ -z "$pid" ] && [ "$now" -ge "$retry_at" ]; then
+      started=$now
       stop_server
       # Notify the backend of each new counter epoch. Hysteria's mounts contain
       # only its own generated config, certificate chain and this marker.
