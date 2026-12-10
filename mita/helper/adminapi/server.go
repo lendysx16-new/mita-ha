@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"log"
-	"mita/helper/httpguard"
 	"net"
 	"net/http"
 	"net/http/httputil"
@@ -17,6 +16,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"mita/helper/httpguard"
 )
 
 type Server struct {
@@ -136,7 +137,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if !Equal(stringValue(body["username"]), s.Username) || !Equal(stringValue(body["password"]), s.Password) {
-			if basicHeader == "" && !s.limit.Allow(host, 20, true) {
+			if (basicHeader == "" || basic) && !s.limit.Allow(host, 20, true) {
 				fail(w, 429, "too many authentication attempts")
 				return
 			}
@@ -263,9 +264,10 @@ func ServeInherited() error {
 			DBStatusDir: os.Getenv("MITA_DB_STATUS_DIR"),
 		},
 		ReadHeaderTimeout: 5 * time.Second,
-		ReadTimeout:       30 * time.Second, WriteTimeout: 10 * time.Minute,
-		IdleTimeout: 60 * time.Second,
-		ErrorLog:    log.New(io.Discard, "", 0),
+		ReadTimeout:       30 * time.Second,
+		WriteTimeout:      10 * time.Minute,
+		IdleTimeout:       60 * time.Second,
+		ErrorLog:          log.New(io.Discard, "", 0),
 	}
 	return server.Serve(listener)
 }

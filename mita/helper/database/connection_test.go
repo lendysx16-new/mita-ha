@@ -79,6 +79,18 @@ func TestPostgresBackupIntegration(t *testing.T) {
 	if _, err := conn.Exec(ctx, "SET search_path TO "+schema); err != nil {
 		t.Fatal(safeDBError(err))
 	}
+	if _, err := conn.Exec(ctx, "CREATE TABLE mita_logs(created_at timestamptz NOT NULL); INSERT INTO mita_logs VALUES(now()),(now()-interval '5 days'),(now()-interval '8 days')"); err != nil {
+		t.Fatal(err)
+	}
+	for i, days := range []string{"", "3"} {
+		if err := pruneLogs(ctx, conn, days); err != nil {
+			t.Fatal(err)
+		}
+		var rows int
+		if err := conn.QueryRow(ctx, "SELECT count(*) FROM mita_logs").Scan(&rows); err != nil || rows != 2-i {
+			t.Fatal(rows, err)
+		}
+	}
 	worker := Worker{Root: root, Status: t.TempDir()}
 	if _, err := worker.save(ctx, Config{DSN: dsn}, "startup"); err != nil {
 		t.Fatal(safeDBError(err))

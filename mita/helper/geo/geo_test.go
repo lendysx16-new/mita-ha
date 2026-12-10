@@ -1,6 +1,7 @@
 package geo
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -391,5 +392,15 @@ func TestNormalizeURLsAndSources(t *testing.T) {
 		"https://user@github.com/a.dat", "https://github.com:8443/a.dat"} {
 		_, err := NormalizeSources(py.Marshal(map[string]string{"geosite": bad}))
 		wantError(t, err, "geosite.dat must be an https link to a .dat file on GitHub or jsDelivr")
+	}
+}
+
+func TestGeoRejectsPrivateDial(t *testing.T) {
+	t.Setenv("MITA_HELPER_TEST_GEO_ORIGIN", "")
+	for _, address := range []string{"127.0.0.1:443", "[::1]:443"} {
+		_, err := transport(time.Second).DialContext(context.Background(), "tcp", address)
+		if err == nil || !strings.Contains(err.Error(), "public") {
+			t.Fatalf("private dial %s: %v", address, err)
+		}
 	}
 }

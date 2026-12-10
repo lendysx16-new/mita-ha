@@ -2,10 +2,11 @@ package netguard
 
 import (
 	"context"
-	"mita/helper/errs"
 	"net"
 	"net/netip"
 	"time"
+
+	"mita/helper/errs"
 )
 
 var forbiddenNetworks = []netip.Prefix{

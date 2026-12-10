@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"mita/helper/ports"
 	"os"
 	"path/filepath"
 	"sort"
@@ -16,6 +15,7 @@ import (
 	"mita/helper/database"
 	"mita/helper/egress"
 	"mita/helper/errs"
+	"mita/helper/ports"
 	"mita/helper/py"
 	"mita/helper/store"
 )

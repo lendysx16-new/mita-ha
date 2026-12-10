@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"mita/helper/netguard"
 	"net"
 	"net/http"
 	"net/url"
@@ -18,6 +17,7 @@ import (
 	"unicode/utf8"
 
 	"mita/helper/errs"
+	"mita/helper/netguard"
 )
 
 var subscriptionHeaderName = regexp.MustCompile("^[!#$%&'*+.^_\x60|~0-9A-Za-z-]+$")

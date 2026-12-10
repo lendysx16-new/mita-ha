@@ -36,3 +36,27 @@ func TestSessionLifecycle(t *testing.T) {
 		t.Fatal("expired session accepted")
 	}
 }
+
+func TestBasicAndLoginShareFailureLimit(t *testing.T) {
+	s := Server{Username: "admin", Password: "a-long-test-password-for-admin", IPs: []string{"127.0.0.1"}}
+	for i := 0; i < 21; i++ {
+		r := httptest.NewRequest("GET", "/api/state", nil)
+		if i%2 == 0 {
+			r.SetBasicAuth("admin", "incorrect")
+		} else {
+			r = httptest.NewRequest("POST", "/api/login", strings.NewReader("{}"))
+			r.Header.Set("Content-Type", "application/json")
+		}
+		r.RemoteAddr = "127.0.0.1:1000"
+		r.Header.Set("X-Forwarded-For", strings.Repeat("x", i))
+		w := httptest.NewRecorder()
+		s.ServeHTTP(w, r)
+		expected := 401
+		if i == 20 {
+			expected = 429
+		}
+		if w.Code != expected {
+			t.Fatal(i, w.Code)
+		}
+	}
+}

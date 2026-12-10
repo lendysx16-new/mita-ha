@@ -145,10 +145,11 @@ func Serve(ctx context.Context, root string) error {
 		fmt.Fprintf(os.Stderr, "[web] initial Hysteria configuration sync failed: %v\n", err)
 	}
 	type endpoint struct {
-		address string
-		handler http.Handler
+		address      string
+		handler      http.Handler
+		writeTimeout time.Duration
 	}
-	endpoints := []endpoint{{"127.0.0.1:8098", admin}, {"127.0.0.1:8099", public}, {"127.0.0.1:8097", hy}}
+	endpoints := []endpoint{{"127.0.0.1:8098", admin, 10 * time.Minute}, {"127.0.0.1:8099", public, 60 * time.Second}, {"127.0.0.1:8097", hy, 10 * time.Second}}
 	servers := []*http.Server{}
 	listeners := []net.Listener{}
 	defer func() {
@@ -163,7 +164,8 @@ func Serve(ctx context.Context, root string) error {
 		}
 		listeners = append(listeners, listener)
 		servers = append(servers, &http.Server{Handler: endpoint.handler, ReadHeaderTimeout: 5 * time.Second,
-			ReadTimeout: 30 * time.Second, WriteTimeout: 10 * time.Minute, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 32 * 1024, ErrorLog: log.New(io.Discard, "", 0)})
+			ReadTimeout:  30 * time.Second,
+			WriteTimeout: endpoint.writeTimeout, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 32 * 1024, ErrorLog: log.New(io.Discard, "", 0)})
 	}
 	var group sync.WaitGroup
 	failures := make(chan error, 8)

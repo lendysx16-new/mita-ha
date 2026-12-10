@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"log"
-	"mita/helper/httpguard"
 	"net"
 	"net/http"
 	"net/http/httputil"
@@ -20,6 +19,7 @@ import (
 
 	"mita/helper/catalog"
 	"mita/helper/errs"
+	"mita/helper/httpguard"
 	"mita/helper/store"
 )
 
@@ -214,9 +214,10 @@ func ServeInherited() error {
 			Clients:  encodedClients,
 		},
 		ReadHeaderTimeout: 5 * time.Second,
-		ReadTimeout:       30 * time.Second, WriteTimeout: 60 * time.Second,
-		IdleTimeout: 60 * time.Second,
-		ErrorLog:    log.New(io.Discard, "", 0),
+		ReadTimeout:       30 * time.Second,
+		WriteTimeout:      60 * time.Second,
+		IdleTimeout:       60 * time.Second,
+		ErrorLog:          log.New(io.Discard, "", 0),
 	}
 	if err := server.Serve(listener); !errors.Is(err, http.ErrServerClosed) {
 		return err

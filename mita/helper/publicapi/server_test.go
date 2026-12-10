@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -76,5 +77,18 @@ func TestNativePublicServer(t *testing.T) {
 	}
 	if w := get(base + "/assets/subscription.mjs"); w.Code != 503 {
 		t.Fatal("corrupt state did not fail closed")
+	}
+}
+
+func TestPublicRateLimitIgnoresForwardedAddress(t *testing.T) {
+	s := Server{}
+	for i := 0; i <= 600; i++ {
+		r := httptest.NewRequest("GET", "/missing", nil)
+		r.Header.Set("X-Forwarded-For", strings.Repeat("x", i))
+		w := httptest.NewRecorder()
+		s.ServeHTTP(w, r)
+		if (w.Code == 429) != (i == 600) {
+			t.Fatal(i, w.Code)
+		}
 	}
 }

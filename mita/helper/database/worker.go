@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -241,6 +240,21 @@ func (w Worker) commitOffset(offset int64) error {
 	return store.Write(filepath.Join(w.Root, "log-forwarder-state.json"), raw)
 }
 
+func pruneLogs(ctx context.Context, conn *pgx.Conn, retention string) error {
+	days := 7
+	if retention != "" {
+		n, err := strconv.Atoi(retention)
+		if err != nil || n < 1 || n > 36500 {
+			return errors.New("invalid log retention")
+		}
+		days = n
+	}
+	if _, err := conn.Exec(ctx, "CREATE INDEX IF NOT EXISTS mita_logs_created_at_idx ON mita_logs (created_at)"); err != nil {
+		return err
+	}
+	_, err := conn.Exec(ctx, "DELETE FROM mita_logs WHERE created_at < NOW() - make_interval(days => $1)", days)
+	return err
+}
 func (w Worker) logForwarder(ctx context.Context) {
 	status := LogStatus{}
 	w.publish("logs", status)
@@ -279,19 +293,7 @@ func (w Worker) logForwarder(ctx context.Context) {
 		}
 		if err == nil && !time.Now().Before(nextCleanup) {
 			nextCleanup = time.Now().Add(time.Hour)
-			_, err = conn.Exec(job, "CREATE INDEX IF NOT EXISTS mita_logs_created_at_idx ON mita_logs (created_at)")
-			if err == nil {
-				days := 7
-				if raw := os.Getenv("MITA_LOG_RETENTION_DAYS"); raw != "" {
-					days, err = strconv.Atoi(raw)
-					if err == nil && (days < 1 || days > 36500) {
-						err = fmt.Errorf("invalid log retention")
-					}
-				}
-				if err == nil {
-					_, err = conn.Exec(job, "DELETE FROM mita_logs WHERE created_at < NOW() - make_interval(days => $1)", days)
-				}
-			}
+			err = pruneLogs(job, conn, os.Getenv("MITA_LOG_RETENTION_DAYS"))
 		}
 		if err == nil {
 			var batch Batch

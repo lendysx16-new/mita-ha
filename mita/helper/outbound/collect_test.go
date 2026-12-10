@@ -2,6 +2,7 @@ package outbound
 
 import (
 	"encoding/json"
+	"errors"
 	"testing"
 )
 
@@ -35,5 +36,11 @@ func TestCollectRefresh(t *testing.T) {
 		})
 	if err != nil || calls != 1 || len(results) != 2 || results["a"].Server == nil || results["b"].Server == nil {
 		t.Fatalf("unexpected refresh result: calls=%d, results=%d, err=%v", calls, len(results), err)
+	}
+	results, err = CollectRefresh([]json.RawMessage{entry("a", true)}, 1800000000, func(string, map[string]string) (string, error) {
+		return "", errors.New("https://user:secret@example.com/token Authorization: Bearer private")
+	})
+	if err != nil || results["a"].Error != "Could not load the subscription" {
+		t.Fatal("unsafe subscription fetch error")
 	}
 }

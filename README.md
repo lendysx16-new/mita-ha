@@ -148,6 +148,10 @@ first start). Snapshots are written on start and every 24 h (newest 30 kept) to 
 `mita_backups`. If the direct path to the database is unreliable, choose an outbound in
 **Connect via**.
 
+PostgreSQL log rows in `mita_logs` expire after seven days by default. Set
+`MITA_LOG_RETENTION_DAYS` in the Compose environment before upgrading to keep a longer history.
+The hourly cleanup includes rows written before the upgrade.
+
 Restore into a new, empty installation (before its first start):
 ```sh
 echo 'MITA_POSTGRES_DSN=postgresql://user:password@host:5432/db' >> .env
