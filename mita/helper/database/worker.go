@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -245,6 +247,7 @@ func (w Worker) logForwarder(ctx context.Context) {
 	var active Config
 	var conn *pgx.Conn
 	defer func() { closeConn(conn) }()
+	var nextCleanup time.Time
 	offset := w.offset()
 	for ctx.Err() == nil {
 		cfg, err := w.config(ctx)
@@ -258,6 +261,7 @@ func (w Worker) logForwarder(ctx context.Context) {
 		if cfg != active {
 			closeConn(conn)
 			conn, active = nil, cfg
+			nextCleanup = time.Time{}
 		}
 		if !status.Enabled {
 			status.Connected, status.LastError = false, ""
@@ -271,6 +275,22 @@ func (w Worker) logForwarder(ctx context.Context) {
 			conn, err = Connect(job, cfg.DSN, cfg.Outbound != "")
 			if err == nil {
 				_, err = conn.Exec(job, "CREATE TABLE IF NOT EXISTS mita_logs (id BIGSERIAL PRIMARY KEY, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), level TEXT, message TEXT NOT NULL)")
+			}
+		}
+		if err == nil && !time.Now().Before(nextCleanup) {
+			nextCleanup = time.Now().Add(time.Hour)
+			_, err = conn.Exec(job, "CREATE INDEX IF NOT EXISTS mita_logs_created_at_idx ON mita_logs (created_at)")
+			if err == nil {
+				days := 7
+				if raw := os.Getenv("MITA_LOG_RETENTION_DAYS"); raw != "" {
+					days, err = strconv.Atoi(raw)
+					if err == nil && (days < 1 || days > 36500) {
+						err = fmt.Errorf("invalid log retention")
+					}
+				}
+				if err == nil {
+					_, err = conn.Exec(job, "DELETE FROM mita_logs WHERE created_at < NOW() - make_interval(days => $1)", days)
+				}
 			}
 		}
 		if err == nil {

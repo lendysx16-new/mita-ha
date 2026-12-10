@@ -141,6 +141,9 @@ func (s *Server) updateSettings(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) updateRoutingSettings(w http.ResponseWriter, r *http.Request, body object) {
+	s.tryRoutingSettings(w, r, body, true)
+}
+func (s *Server) tryRoutingSettings(w http.ResponseWriter, r *http.Request, body object, retry bool) {
 	path := filepath.Join(s.DataDir, "settings.json")
 	current, err := loadObject(path)
 	if err != nil {
@@ -159,7 +162,11 @@ func (s *Server) updateRoutingSettings(w http.ResponseWriter, r *http.Request, b
 		fail(w, 503, "state is busy")
 		return
 	}
-	defer lease.Close()
+	defer func() {
+		if lease != nil {
+			lease.Close()
+		}
+	}()
 	previous, err := loadObject(path)
 	if err != nil {
 		nativeError(w, err, 503)
@@ -172,6 +179,12 @@ func (s *Server) updateRoutingSettings(w http.ResponseWriter, r *http.Request, b
 	}
 	plan, err := settings.Update(settings.UpdateRequest{Body: py.Marshal(body), Settings: py.Marshal(previous),
 		Downloaded: py.Marshal(downloaded), OutboundNames: names, DataDir: s.DataDir})
+	if retry && err == settings.ErrGeoChanged {
+		lease.Close()
+		lease = nil
+		s.tryRoutingSettings(w, r, body, false)
+		return
+	}
 	if err != nil {
 		nativeError(w, err, 503)
 		return

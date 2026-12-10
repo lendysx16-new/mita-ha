@@ -163,7 +163,7 @@ func Serve(ctx context.Context, root string) error {
 		}
 		listeners = append(listeners, listener)
 		servers = append(servers, &http.Server{Handler: endpoint.handler, ReadHeaderTimeout: 5 * time.Second,
-			ReadTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 32 * 1024, ErrorLog: log.New(io.Discard, "", 0)})
+			ReadTimeout: 30 * time.Second, WriteTimeout: 10 * time.Minute, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 32 * 1024, ErrorLog: log.New(io.Discard, "", 0)})
 	}
 	var group sync.WaitGroup
 	failures := make(chan error, 8)

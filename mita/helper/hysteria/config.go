@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"mita/helper/ports"
 	"sort"
 	"strings"
 	"unicode/utf8"
@@ -201,7 +202,7 @@ func Config(settings object, users []User, cert, key string) (map[string]any, er
 			password = hex.EncodeToString(digest[:])[:32]
 		}
 		outbounds = []map[string]any{{"name": "router", "type": "socks5", "socks5": map[string]string{
-			"addr": "127.0.0.1:1180", "username": "mita", "password": password,
+			"addr": fmt.Sprintf("127.0.0.1:%d", ports.Router), "username": "mita", "password": password,
 		}}}
 	}
 	rules = append(rules, map[string]string{"outbound": target})

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"mita/helper/httpguard"
 	"net"
 	"net/http"
 	"net/http/httputil"
@@ -23,6 +24,7 @@ import (
 )
 
 type Server struct {
+	limit    httpguard.Window
 	DataDir  string
 	Users    string
 	WebDir   string
@@ -77,6 +79,11 @@ func firstQuery(values url.Values, key string) string {
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	host, _, _ := net.SplitHostPort(r.RemoteAddr)
+	if !s.limit.Allow(host, 600, true) {
+		respondJSON(w, 429, "too many requests")
+		return
+	}
 	w.Header().Set("Cache-Control", "no-store")
 	if r.Method != http.MethodGet {
 		respondJSON(w, http.StatusNotImplemented, "unsupported method")
@@ -207,8 +214,9 @@ func ServeInherited() error {
 			Clients:  encodedClients,
 		},
 		ReadHeaderTimeout: 5 * time.Second,
-		IdleTimeout:       60 * time.Second,
-		ErrorLog:          log.New(io.Discard, "", 0),
+		ReadTimeout:       30 * time.Second, WriteTimeout: 60 * time.Second,
+		IdleTimeout: 60 * time.Second,
+		ErrorLog:    log.New(io.Discard, "", 0),
 	}
 	if err := server.Serve(listener); !errors.Is(err, http.ErrServerClosed) {
 		return err

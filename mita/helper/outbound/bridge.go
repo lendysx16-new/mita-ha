@@ -112,17 +112,21 @@ func (b *Bridge) Start(config json.RawMessage) error {
 		close(done)
 	}()
 	for i := 0; i < 50 && b.Running(); i++ {
-		for port := range ports {
-			conn, err := net.DialTimeout("tcp4", "127.0.0.1:"+strconv.Itoa(port), 100*time.Millisecond)
-			if err == nil {
-				conn.Close()
-				delete(ports, port)
-			}
+		ready, err := processListeners(cmd.Process.Pid, ports)
+		if err != nil && b.Running() {
+			b.Stop()
+			return fmt.Errorf("cannot inspect awgm-box listeners: %w", err)
 		}
-		if len(ports) == 0 && b.Running() {
+		if ready && b.Running() {
 			return nil
 		}
 		time.Sleep(100 * time.Millisecond)
+	}
+	if !b.Running() {
+		<-done
+		state := cmd.ProcessState
+		b.Stop()
+		return fmt.Errorf("awgm-box exited before binding its listeners: %v", state)
 	}
 	b.Stop()
 	return errors.New("awgm-box could not start its local SOCKS5 listeners")

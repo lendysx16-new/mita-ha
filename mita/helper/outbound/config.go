@@ -3,6 +3,7 @@ package outbound
 import (
 	"encoding/json"
 	"fmt"
+	"mita/helper/ports"
 	"path/filepath"
 	"strings"
 
@@ -50,7 +51,7 @@ func loopback(tag string, port int, password string) configObject {
 
 func BuildConfig(req ConfigRequest) (configObject, error) {
 	index := map[string]int{}
-	inbounds := []configObject{loopback("router", 1180, req.Password)}
+	inbounds := []configObject{loopback("router", ports.Router, req.Password)}
 	outbounds := []configObject{}
 	endpoints := []configObject{}
 	rules := []configObject{}

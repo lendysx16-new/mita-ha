@@ -10,6 +10,8 @@ import (
 	"mita/helper/py"
 )
 
+var ErrGeoChanged = errs.Invalidf("a Geo list changed while saving; save again")
+
 type UpdateRequest struct {
 	Body          json.RawMessage `json:"body"`
 	Settings      json.RawMessage `json:"settings"`
@@ -138,7 +140,7 @@ func Update(req UpdateRequest) (UpdateResult, error) {
 		settings.SetValue("geo_sources", sources)
 		snapshots := merged(settings.Object("geo_snapshots"), downloaded)
 		if len(geo.Stale(geo.PolicyURLs(settings.Get("egress")), snapshots, sources, req.DataDir)) > 0 {
-			return UpdateResult{}, errs.Invalidf("a Geo list changed while saving; save again")
+			return UpdateResult{}, ErrGeoChanged
 		}
 		settings.SetValue("geo_snapshots", snapshots)
 	}
@@ -155,7 +157,7 @@ func Update(req UpdateRequest) (UpdateResult, error) {
 			sources = settings.Object("geo_sources")
 		}
 		if len(geo.Stale(used, snapshots, sources, req.DataDir)) > 0 {
-			return UpdateResult{}, errs.Invalidf("a Geo list changed while saving; save again")
+			return UpdateResult{}, ErrGeoChanged
 		}
 		kept := py.NewObject()
 		for _, url := range snapshots.Keys() {

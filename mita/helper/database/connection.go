@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"mita/helper/ports"
 	"net"
 	"net/url"
 	"os"
@@ -19,7 +20,7 @@ import (
 	"mita/helper/errs"
 )
 
-const forwardPort = 1179
+const forwardPort = ports.Forward
 
 func connString(params map[string]string) string {
 	keys := []string{"host", "port", "dbname", "user", "password"}
