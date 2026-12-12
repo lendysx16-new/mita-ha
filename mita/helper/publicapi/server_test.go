@@ -92,3 +92,23 @@ func TestPublicRateLimitIgnoresForwardedAddress(t *testing.T) {
 		}
 	}
 }
+
+func TestCaddyLimitsSeparateClients(t *testing.T) {
+	s := Server{}
+	request := func(ip string) int {
+		r := httptest.NewRequest("GET", "/missing", nil)
+		r.RemoteAddr = "127.0.0.1:1234"
+		r.Header.Set("X-Forwarded-For", "192.0.2.1, "+ip)
+		w := httptest.NewRecorder()
+		s.ServeHTTP(w, r)
+		return w.Code
+	}
+	for i := 0; i < 600; i++ {
+		if request("192.0.2.2") == 429 {
+			t.Fatal(i)
+		}
+	}
+	if request("::ffff:192.0.2.2") != 429 || request("2001:db8::1") == 429 {
+		t.Fatal("incorrect proxy client isolation")
+	}
+}

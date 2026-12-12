@@ -11,10 +11,12 @@ import (
 	"net"
 	"net/http"
 	"net/http/httputil"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	"mita/helper/catalog"
@@ -25,6 +27,7 @@ import (
 
 type Server struct {
 	limit    httpguard.Window
+	total    httpguard.Window
 	DataDir  string
 	Users    string
 	WebDir   string
@@ -78,9 +81,27 @@ func firstQuery(values url.Values, key string) string {
 	return ""
 }
 
-func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+func clientAddress(r *http.Request) string {
 	host, _, _ := net.SplitHostPort(r.RemoteAddr)
-	if !s.limit.Allow(host, 600, true) {
+	peer, err := netip.ParseAddr(host)
+	if err != nil {
+		return host
+	}
+	peer = peer.Unmap()
+	if peer.IsLoopback() {
+		values := r.Header.Values("X-Forwarded-For")
+		if len(values) > 0 {
+			last := values[len(values)-1]
+			if ip, err := netip.ParseAddr(strings.TrimSpace(last[strings.LastIndexByte(last, ',')+1:])); err == nil && ip.Zone() == "" {
+				return ip.Unmap().String()
+			}
+		}
+	}
+	return peer.String()
+}
+
+func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if !s.limit.Allow(clientAddress(r), 600, true) || !s.total.Allow("public", 6000, true) {
 		respondJSON(w, 429, "too many requests")
 		return
 	}

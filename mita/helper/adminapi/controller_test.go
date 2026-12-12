@@ -55,3 +55,26 @@ func TestAlertMessage(t *testing.T) {
 		t.Fatal("Telegram formatting or fallback reason lost")
 	}
 }
+
+func TestRestoreMissingGeo(t *testing.T) {
+	root := t.TempDir()
+	c := NewRoutingController(root)
+	c.Available = true
+	name := "0123456789abcdef0123456789abcdef.json"
+	url := "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/youtube.json"
+	cfg := object{"egress": json.RawMessage(`{"rules":[{"geoUrls":["` + url + `"],"action":"REJECT"}]}`), "geo_snapshots": json.RawMessage(`{"` + url + `":{"file":"` + name + `","source":"json","sha256":"same"}}`)}
+	if _, err := c.Config(cfg); err == nil || !strings.Contains(err.Error(), "required Geo") {
+		t.Fatal("missing rule silently dropped", err)
+	}
+	dir := filepath.Join(root, "geo-cache", "rules")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, name), []byte("{}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := c.Config(cfg)
+	if err != nil || !strings.Contains(string(raw), name) {
+		t.Fatal("restored rule missing", err)
+	}
+}
