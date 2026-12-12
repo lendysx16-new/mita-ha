@@ -33,6 +33,7 @@ type Service struct {
 	StatsURL   string
 	last       map[string]Account
 	pending    map[string]bool
+	syncMu     sync.Mutex
 	ipMu       sync.Mutex
 	clientIPs  map[string]authAddress
 }
@@ -209,6 +210,11 @@ func (s *Service) checkpoint(ctx context.Context, settings object) error {
 	if err != nil {
 		return err
 	}
+	lease, err := store.LockDirectory(ctx, s.Root, true)
+	if err != nil {
+		return err
+	}
+	defer lease.Close()
 	after, err := s.generation()
 	if err != nil || before != after {
 		return errors.New("Hysteria restarted during traffic collection")
@@ -242,14 +248,16 @@ func (s *Service) checkpoint(ctx context.Context, settings object) error {
 }
 
 func (s *Service) Poll(ctx context.Context) error {
+	s.syncMu.Lock()
+	defer s.syncMu.Unlock()
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	lease, err := store.LockDirectory(ctx, s.Root, true)
 	if err != nil {
 		return err
 	}
-	defer lease.Close()
 	settings, _, err := s.state()
+	lease.Close()
 	if err != nil {
 		return err
 	}
@@ -261,42 +269,59 @@ func sameJSON(a, b []byte) bool {
 	return json.Unmarshal(a, &left) == nil && json.Unmarshal(b, &right) == nil && reflect.DeepEqual(left, right)
 }
 
-func (s *Service) Sync(ctx context.Context) error {
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
+func (s *Service) syncConfig(ctx context.Context, collect bool) (object, map[string]Account, error) {
 	lease, err := store.LockDirectory(ctx, s.Root, true)
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
-	defer lease.Close()
+	defer func() {
+		if lease != nil {
+			lease.Close()
+		}
+	}()
 	settings, users, err := s.state()
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
 	accounts := Accounts(users)
 	s.pruneClientIPs(accounts, enabled(settings))
-	if enabled(settings) {
-		cfg, err := Config(settings, users, s.Cert, s.Key)
-		if err != nil {
-			return err
+	if !enabled(settings) {
+		if err := os.Remove(s.ConfigPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return nil, nil, err
 		}
-		data, err := json.Marshal(cfg)
-		if err != nil {
-			return err
-		}
-		old, err := os.ReadFile(s.ConfigPath)
-		if err != nil && !errors.Is(err, os.ErrNotExist) {
-			return err
-		}
-		if !sameJSON(old, data) {
-			if err == nil {
-				_ = s.checkpoint(ctx, settings)
-			}
-			if err := store.Write(s.ConfigPath, data); err != nil {
-				return err
-			}
-		}
-	} else if err := os.Remove(s.ConfigPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return settings, accounts, nil
+	}
+	cfg, err := Config(settings, users, s.Cert, s.Key)
+	if err != nil {
+		return nil, nil, err
+	}
+	data, err := json.Marshal(cfg)
+	if err != nil {
+		return nil, nil, err
+	}
+	old, err := os.ReadFile(s.ConfigPath)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, nil, err
+	}
+	if sameJSON(old, data) {
+		return settings, accounts, nil
+	}
+	if err == nil && collect {
+		lease.Close()
+		lease = nil
+		_ = s.checkpoint(ctx, settings)
+		return s.syncConfig(ctx, false)
+	}
+	return settings, accounts, store.Write(s.ConfigPath, data)
+}
+
+func (s *Service) Sync(ctx context.Context) error {
+	s.syncMu.Lock()
+	defer s.syncMu.Unlock()
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	settings, accounts, err := s.syncConfig(ctx, true)
+	if err != nil {
 		return err
 	}
 	if s.pending == nil {

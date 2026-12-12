@@ -238,7 +238,8 @@ func runHealth(ctx context.Context, root string, publish publishFunc) error {
 }
 
 func runGeo(ctx context.Context, root string, publish publishFunc) error {
-	for delay := time.Minute; wait(ctx, delay); delay = 24 * time.Hour {
+	for delay := time.Second; wait(ctx, delay); {
+		delay = 5 * time.Minute
 		raw, err := settings(ctx, root)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "[web] Geo update failed; keeping the previous lists")
@@ -257,6 +258,8 @@ func runGeo(ctx context.Context, root string, publish publishFunc) error {
 		}
 		if !ack.OK {
 			fmt.Fprintln(os.Stderr, "[web] Geo update failed; keeping the previous lists")
+		} else {
+			delay = 24 * time.Hour
 		}
 	}
 	return nil

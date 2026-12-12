@@ -1,6 +1,7 @@
 package adminapi
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -140,8 +141,10 @@ func (c *RoutingController) Config(cfg object) (json.RawMessage, error) {
 				path := filepath.Join(c.Root, "geo-cache", "rules", name)
 				if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() {
 					paths[url] = path
+					continue
 				}
 			}
+			return nil, errs.Invalidf("required Geo list unavailable; waiting for refresh")
 		}
 	}
 	result, err := outbound.BuildConfig(req)
@@ -317,7 +320,16 @@ func (c *RoutingController) applyGeo(ctx context.Context, fresh json.RawMessage)
 	}
 	merged := geo.Merge(geo.RefreshRequest{Settings: py.Marshal(previous), Fresh: fresh, DataDir: c.Root})
 	if !merged.Changed {
-		return nil
+		config, err := c.Config(previous)
+		if err != nil {
+			return err
+		}
+		c.mu.Lock()
+		current := bytes.Equal(config, c.desired)
+		c.mu.Unlock()
+		if current {
+			return nil
+		}
 	}
 	updated := copyFields(previous)
 	updated["geo_snapshots"] = py.Marshal(merged.Snapshots)

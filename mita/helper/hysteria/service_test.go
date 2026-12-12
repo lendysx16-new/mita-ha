@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"mita/helper/store"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -12,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 func testState(t *testing.T, path, value string) {
@@ -33,6 +35,14 @@ func TestAuthAndSync(t *testing.T) {
 	var kicks []string
 	var kicksMu sync.Mutex
 	stats := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), time.Second)
+		defer cancel()
+		lease, err := store.LockDirectory(ctx, root, true)
+		if err != nil {
+			t.Error("Hysteria request held directory lock")
+		} else {
+			lease.Close()
+		}
 		if r.Header.Get("Authorization") != "stats-secret" {
 			t.Error("stats secret not passed")
 		}
