@@ -5,7 +5,7 @@ import {installDom, fire} from './dom_shim.mjs';
 const document = installDom();
 const {options} = await import('../mita/web/assets/vendor/preact.mjs');
 options.requestAnimationFrame = queueMicrotask;
-const {buildPolicy, geoLabel, policySummary, uniqueLines} = await import('../mita/web/assets/routing.mjs');
+const {dropIndex, buildPolicy, geoLabel, policySummary, uniqueLines} = await import('../mita/web/assets/routing.mjs');
 const tick = () => new Promise(resolve => setTimeout(resolve, 0));
 
 const geoUrl = 'https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/youtube.json';
@@ -269,10 +269,40 @@ test('drop inserts a policy without reversing the remaining policies', async () 
   const rules = [rule, {...rule, name: 'B'}, {...rule, name: 'C'}];
   const {view, calls} = await mount({egress: {rules}});
   const cards = view.querySelectorAll('article.ob-card');
-  const event = new CustomEvent('dragstart', {bubbles: true});
-  event.dataTransfer = {setData() {}};
-  cards[0].querySelector('.ob-grip').dispatchEvent(event);
-  fire(cards[2], 'drop');
+  const grip = cards[0].querySelector('.ob-grip');
+  const board = view.querySelector('.ob-policies');
+  const rects = cards.map((_, i) => ({top: 100 + i * 100, bottom: 190 + i * 100, height: 90}));
+  grip.ownerDocument = {defaultView: {scrollY: 0, innerHeight: 800, cancelAnimationFrame() {},
+    addEventListener() {}, removeEventListener() {}}};
+  for (const node of [board, ...cards]) node.classList = {add() {}, remove() {}};
+  for (const [i, card] of cards.entries()) card.getBoundingClientRect = () => rects[i];
+  grip.closest = () => board;
+  grip.setPointerCapture = () => {};
+  grip.hasPointerCapture = () => false;
+  const pointer = (type, clientY) => grip.dispatchEvent(Object.assign(new CustomEvent(type),
+    {pointerId: 1, isPrimary: true, button: 0, clientY}));
+  pointer('pointerdown', 110);
+  pointer('pointerup', 310);
   await tick();
   assert.deepEqual(calls.find(([kind]) => kind === 'egress')[1].rules, [rules[1], rules[2], rules[0]]);
+});
+
+test('drag thresholds follow different card heights', () => {
+  const rects = [{top: 0, bottom: 100, height: 100}, {top: 110, bottom: 410, height: 300},
+    {top: 420, bottom: 520, height: 100}];
+  assert.equal(dropIndex(rects, 0, 159), 0);
+  assert.equal(dropIndex(rects, 0, 161), 1);
+  assert.equal(dropIndex(rects, 2, -161), 1);
+  assert.equal(dropIndex(rects, 2, -400), 0);
+});
+
+test('Direct and Block follow routing activity while proxy checks stay independent', async () => {
+  const {view} = await mount({egress: {rules: [{...rule, action: 'DIRECT'}, {...rule, action: 'REJECT'}, rule]}});
+  const states = () => view.querySelectorAll('.ob-dot').map(dot => dot.getAttribute('data-state'));
+  view.health = {[rule.proxyNames[0]]: {ok: false}};
+  assert.deepEqual(states(), ['', '', 'error']);
+  view.routingActive = true;
+  assert.deepEqual(states(), ['ok', 'ok', 'error']);
+  view.routingActive = false;
+  assert.deepEqual(states(), ['', '', 'error']);
 });

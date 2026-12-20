@@ -191,7 +191,7 @@ test('backdrop closes the editor without saving', async () => {
   assert.equal(calls.some(call => call[0] === 'saveOutbound'), false);
 });
 
-test('late subscription credentials never overwrite a URL typed in the editor', async () => {
+test('autofill while reading a saved subscription cannot replace its URL or suppress headers', async () => {
   const pending = Promise.withResolvers();
   const {view} = await mount({services: {savedSource: () => pending.promise}});
   view.open(saved.name);
@@ -200,8 +200,16 @@ test('late subscription credentials never overwrite a URL typed in the editor', 
   fire(url, 'input', {value: 'https://new.example/sub'});
   pending.resolve({url: 'https://old.example/sub', headers: 'old credentials'});
   await tick();
-  assert.equal(url.value, 'https://new.example/sub');
+  assert.equal(url.value, 'https://old.example/sub');
+  assert.equal(view.querySelector('textarea[name="headers"]').value, 'old credentials');
+  assert.equal(url.getAttribute('type'), 'text');
+  assert.equal(url.getAttribute('autocomplete'), 'off');
+  fire(url, 'input', {value: 'https://new.example/sub'});
+  await tick();
   assert.equal(view.querySelector('textarea[name="headers"]').value, '');
+  fire(button(view, 'Restore saved source'), 'click');
+  await tick();
+  assert.equal(view.querySelector('textarea[name="headers"]').value, 'old credentials');
 });
 
 test('changing the source invalidates an in-flight server list', async () => {
@@ -240,4 +248,20 @@ test('duplicate saves run once and cannot close a different editor', async () =>
   pending.resolve({outbound: saved});
   await tick();
   assert.equal(dialog.open, true);
+});
+
+test('a failed source read is explicit and retry restores both fields', async () => {
+  let failed = true;
+  const {view} = await mount({services: {savedSource: async () => {
+    if (failed) throw new Error('state is busy');
+    return {url: 'https://provider.example/sub', headers: 'User-Agent: Test'};
+  }}});
+  view.open(saved.name);
+  await tick();
+  assert.match(view.textContent, /Cannot display saved URL and headers: state is busy/);
+  failed = false;
+  fire(button(view, 'Retry'), 'click');
+  await tick();
+  assert.equal(view.querySelector('input[name="url"]').value, 'https://provider.example/sub');
+  assert.equal(view.querySelector('textarea[name="headers"]').value, 'User-Agent: Test');
 });

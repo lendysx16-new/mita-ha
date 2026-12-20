@@ -447,6 +447,8 @@ test('outbound status shows the last check and Test refreshes it', async () => {
 
 test('restart bar and Geo sources reflect the server state', async () => {
   const {ctx, element, state} = setup({outboundEnabled: true});
+  state.routing_active = true;
+  state.sing_box_running = true;
   state.restart_pending = true;
   state.settings.geo_sources = {geosite: 'https://github.com/o/r/releases/latest/download/geosite.dat'};
   state.geo_dat = {geosite: {url: 'https://github.com/o/r/releases/latest/download/geosite.dat', downloaded_at: '2026-11-24T20:00:00Z', bytes: 3145728}};
@@ -454,6 +456,10 @@ test('restart bar and Geo sources reflect the server state', async () => {
   assert.equal(element('#restartBarOutbounds').dataset.state, 'warn');
   assert.match(element('#restartBarOutbounds').innerHTML, /needs a restart[\s\S]*data-routing="restart-mita"/);
   assert.equal(element('#routingView').restartPending, true);
+  assert.equal(element('#routingView').routingActive, true);
+  state.sing_box_running = false;
+  await ctx.load();
+  assert.equal(element('#routingView').routingActive, false);
   assert.equal(element('#routingView').geoDat.geosite.bytes, 3145728);
   assert.deepEqual(JSON.parse(JSON.stringify(element('#routingView').geoSources)), state.settings.geo_sources);
 

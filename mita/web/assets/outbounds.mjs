@@ -73,8 +73,38 @@ function OutboundsView({outbounds, health, rules, available, services, openRef})
     if (key !== 'url' && key !== 'headers') return patch({[key]: value});
     sequence.current++;
     loadingRef.current = false;
-    patch({[key]: value, sourceEdited: true, loading: false, servers: [], groups: [],
+    const previous = editorRef.current;
+    const changingURL = key === 'url' && previous.savedSource && !previous.headersEdited;
+    // Do not forward saved credentials to another subscription endpoint.
+    patch({[key]: value, headersEdited: previous.headersEdited || key === 'headers',
+      ...(changingURL ? {headers: value.trim() === previous.savedSource.url ? previous.savedSource.headers : ''} : {}),
+      loading: false, servers: [], groups: [],
       group: '', serverIndex: '', loadedSource: null, status: '', testStatus: ''});
+  }
+
+  function readSource(name, version) {
+    patch({readingSource: true, sourceError: '', status: 'Loading saved subscription…'});
+    services.savedSource(name).then(source => {
+      if (version !== generation.current) return;
+      setEditor(previous => {
+        if (!previous) return null;
+        return {...previous, savedSource: source, url: source.url, headers: source.headers || '', readingSource: false,
+          status: 'Load servers from the saved subscription, or edit the source.'};
+      });
+    }).catch(error => {
+      if (version === generation.current) patch({readingSource: false, sourceError: error.message, status: ''});
+    });
+  }
+
+  function restoreSource() {
+    const {savedSource: source, selected, editing} = editorRef.current;
+    const saved = outbounds.find(item => item.name === editing);
+    sequence.current++;
+    loadingRef.current = false;
+    patch({url: source.url, headers: source.headers, headersEdited: false,
+      ...(selected && !selected.stored && saved && {config: JSON.stringify(saved.outbound, null, 2)}),
+      loading: false, loadedSource: null, selected: null, servers: [],
+      group: '', groups: [], serverIndex: '', testStatus: '', status: 'Saved source restored.'});
   }
 
   function open(name = '') {
@@ -89,15 +119,7 @@ function OutboundsView({outbounds, health, rules, available, services, openRef})
     loadingRef.current = false;
     setTestingServer(false);
     setEditor(editor);
-    if (saved?.subscription) {
-      services.savedSource(saved.name).then(source => {
-        if (version !== generation.current) return;
-        setEditor(previous => previous && {...previous, savedSource: source,
-          ...(!previous.sourceEdited && {url: source.url, headers: source.headers})});
-      }).catch(error => {
-        if (version === generation.current) patch({status: error.message});
-      });
-    }
+    if (saved?.subscription) readSource(saved.name, version);
   }
 
   function closed() {
@@ -108,7 +130,7 @@ function OutboundsView({outbounds, health, rules, available, services, openRef})
 
   async function loadServers() {
     const e = editorRef.current;
-    if (!e || e.loading || loadingRef.current) return;
+    if (!e || e.readingSource || e.loading || loadingRef.current) return;
     const source = {url: e.url.trim(), headers: e.headers};
     const saved = e.editing && (!source.url && !source.headers || sameSource(source, e.savedSource));
     if (!source.url && !saved) { services.toast('Enter a subscription URL.', 'error'); return; }
@@ -181,7 +203,7 @@ function OutboundsView({outbounds, health, rules, available, services, openRef})
   async function save(event) {
     event.preventDefault();
     const e = editorRef.current;
-    if (!e || busy || e.loading) return;
+    if (!e || busy || e.readingSource || e.loading) return;
     const source = e.selected?.stored || !e.selected ? e.savedSource : e.selected;
     const fields = {url: e.url.trim(), headers: e.headers};
     if ((fields.url || fields.headers) && !sameSource(fields, source)
@@ -229,6 +251,7 @@ function OutboundsView({outbounds, health, rules, available, services, openRef})
     if (await run('remove', () => services.remove(name))) services.toast('Outbound deleted.');
   }
 
+  const locked = !!e && (e.readingSource || !!e.sourceError);
   const groups = e && [...new Set(e.servers.flatMap(server => server.groups))];
   const servers = e && e.servers.map((server, index) => ({server, index}))
     .filter(({server}) => !e.group || server.groups.includes(Number(e.group)));
@@ -280,11 +303,24 @@ function OutboundsView({outbounds, health, rules, available, services, openRef})
           }}>
             <summary>Import from subscription URL</summary>
             <div class="form-grid">
-              <label class="span-2">HTTPS subscription URL<${Input} type="password" name="url" maxLength="4096"
-                autocomplete="off" value=${e.url} onInput=${event => edit('url', event.currentTarget.value)} /></label>
+              <label class="span-2">HTTPS subscription URL<${Input} type="text" inputmode="url" name="url" spellcheck="false" autocapitalize="none" autocorrect="off" maxLength="4096"
+                autocomplete="off" readOnly=${locked} value=${e.url}
+                onInput=${event => {
+                  if (locked) { event.currentTarget.value = e.url; return; }
+                  edit('url', event.currentTarget.value);
+                }} /></label>
               <label class="span-2">Request headers (optional)<${Input} as="textarea" name="headers" rows="3" maxLength="4096"
-                spellcheck="false" value=${e.headers} onInput=${event => edit('headers', event.currentTarget.value)} /></label>
-              <div class="span-2"><${Button} variant="secondary" busy=${e.loading}
+                spellcheck="false" autocomplete="off" readOnly=${locked} value=${e.headers}
+                onInput=${event => {
+                  if (locked) { event.currentTarget.value = e.headers; return; }
+                  edit('headers', event.currentTarget.value);
+                }} /></label>
+              ${e.sourceError && html`<div class="span-2" role="alert">Cannot display saved URL and headers: ${e.sourceError}
+                <${Button} variant="secondary" onClick=${() => readSource(e.editing, generation.current)}>Retry<//></div>`}
+              <div class="span-2 actions">
+                ${e.savedSource && !sameSource(e, e.savedSource) && html`<${Button} variant="secondary"
+                  onClick=${restoreSource}>Restore saved source<//>`}
+                <${Button} variant="secondary" disabled=${e.readingSource} busy=${e.loading}
                 onClick=${() => loadServers()}>${e.loading ? 'Loading…' : 'Load servers'}<//></div>
               ${groups.length > 0 && html`<label>Group<${Input} as="select" value=${e.group} onChange=${event => edit('group', event.currentTarget.value)}>
                 <option value="">All servers</option>${groups.map(index => html`<option value=${index}>${e.groups[index]}</option>`)}
@@ -313,7 +349,7 @@ function OutboundsView({outbounds, health, rules, available, services, openRef})
             onChange=${event => edit('refresh', event.currentTarget.checked)}/>Refresh the selected server daily</label>`}
         </div>
         <div class="modal-footer"><${Button} variant="secondary" onClick=${() => modal.current?.close()}>Cancel<//>
-          <${Button} type="submit" busy=${busy}>Save outbound<//></div>
+          <${Button} type="submit" disabled=${e.readingSource} busy=${busy}>Save outbound<//></div>
       <//>`}
     <//>
   </section>`;

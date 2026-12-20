@@ -88,7 +88,123 @@ export function destinations(text) {
   return {domainNames, ipRanges: [...new Set(ipRanges)], geoUrls};
 }
 
-function PolicyCard({rule, index, rules, targets, health, snapshots, services, busy, save, edit, remove, move, drag}) {
+// Vertical handle drag, following react-draggable's transform-based approach.
+// Keep the DOM order stable until the server returns the saved policies.
+export function dropIndex(rects, from, delta) {
+  const box = rects[from];
+  let to = from;
+  while (to + 1 < rects.length && box.bottom + delta > rects[to + 1].top + rects[to + 1].height / 2) to++;
+  while (to > 0 && box.top + delta < rects[to - 1].top + rects[to - 1].height / 2) to--;
+  return to;
+}
+
+function usePolicyDrag(rules, busy, move) {
+  const session = useRef(null);
+  useLayoutEffect(() => () => session.current?.cancel(), []);
+  useLayoutEffect(() => {
+    const active = session.current;
+    if (!active) return;
+    const replaced = active.rules !== rules && JSON.stringify(rules) !== active.order;
+    if (replaced || (busy && !active.saving)) active.cancel();
+  }, [rules, busy]);
+
+  return (event, from) => {
+    if (busy || session.current || event.button !== 0 || !event.isPrimary || rules.length < 2) return;
+    const grip = event.currentTarget;
+    const viewport = grip.ownerDocument.defaultView;
+    const board = grip.closest('.ob-policies');
+    const cards = [...board.querySelectorAll('article.ob-card')];
+    const rects = cards.map(card => card.getBoundingClientRect());
+    const gap = rects[1].top - rects[0].bottom;
+    const box = rects[from];
+    const start = event.clientY + viewport.scrollY;
+    const pointer = event.pointerId;
+    let y = event.clientY, to = from, frame = 0;
+    const active = {rules, order: JSON.stringify(rules), cancel, saving: false};
+    session.current = active;
+
+    function paint() {
+      frame = 0;
+      const edge = 56;
+      const speed = Math.min(20, Math.max(-20, (y - Math.max(edge, Math.min(viewport.innerHeight - edge, y))) / 2));
+      if (speed) viewport.scrollBy(0, speed);
+      const delta = Math.max(rects[0].top - box.top,
+        Math.min(rects.at(-1).bottom - box.bottom, y + viewport.scrollY - start));
+      const next = dropIndex(rects, from, delta);
+      if (next !== to) {
+        to = next;
+        cards.forEach((card, i) => {
+          if (i === from) return;
+          const direction = i > from && i <= to ? -1 : i < from && i >= to ? 1 : 0;
+          card.style.transform = direction ? 'translateY(' + direction * (box.height + gap) + 'px)' : '';
+        });
+      }
+      cards[from].style.transform = 'translateY(' + delta + 'px)';
+      if (speed) frame = viewport.requestAnimationFrame(paint);
+    }
+
+    function track(e) {
+      if (e.pointerId !== pointer) return;
+      y = e.clientY;
+      if (!frame) frame = viewport.requestAnimationFrame(paint);
+    }
+
+    function detach() {
+      viewport.cancelAnimationFrame(frame);
+      grip.removeEventListener('pointermove', track);
+      grip.removeEventListener('pointerup', release);
+      grip.removeEventListener('pointercancel', cancel);
+      grip.removeEventListener('lostpointercapture', cancel);
+      viewport.removeEventListener('blur', cancel);
+      viewport.removeEventListener('keydown', escape);
+      if (grip.hasPointerCapture(pointer)) grip.releasePointerCapture(pointer);
+    }
+
+    function escape(e) { if (e.key === 'Escape') cancel(); }
+
+    function cancel() {
+      if (session.current !== active) return;
+      if (!active.saving) detach();
+      session.current = null;
+      board.classList.remove('ob-sorting');
+      cards[from].classList.remove('ob-floating');
+      for (const card of cards) card.style.transform = '';
+    }
+
+    async function release(e) {
+      if (e.pointerId !== pointer) return;
+      viewport.cancelAnimationFrame(frame);
+      y = e.clientY;
+      paint();
+      detach();
+      active.saving = true;
+      cards[from].classList.remove('ob-floating');
+      const offset = to > from ? rects[to].bottom - box.bottom : rects[to].top - box.top;
+      cards[from].style.transform = 'translateY(' + offset + 'px)';
+      try {
+        if (to !== from) await move(from, to - from);
+      } finally {
+        if (session.current === active) {
+          // A cancelled or failed save returns every card to its original position.
+          for (const card of cards) card.style.transform = '';
+          setTimeout(cancel, 190);
+        }
+      }
+    }
+
+    grip.setPointerCapture(pointer);
+    board.classList.add('ob-sorting');
+    cards[from].classList.add('ob-floating');
+    grip.addEventListener('pointermove', track);
+    grip.addEventListener('pointerup', release);
+    grip.addEventListener('pointercancel', cancel);
+    grip.addEventListener('lostpointercapture', cancel);
+    viewport.addEventListener('blur', cancel);
+    viewport.addEventListener('keydown', escape);
+  };
+}
+
+function PolicyCard({rule, index, rules, targets, health, routingActive, snapshots, services, busy, save, edit, remove, move, drag}) {
   const [expanded, setExpanded] = useState(true);
   const [choice, setChoice] = useState(null);
   const picker = useRef(null);
@@ -109,7 +225,10 @@ function PolicyCard({rule, index, rules, targets, health, snapshots, services, b
   const domains = list.domainNames.length + list.geoUrls.length + list.ipRanges.length - networks;
   const update = value => setDraft(previous => value === original ? null :
     {text: value, snapshot: previous?.snapshot ?? JSON.stringify(rule)});
-  const status = rule.action === 'PROXY' ? health[rule.proxyNames[0]] : null;
+  const local = rule.action === 'DIRECT' || rule.action === 'REJECT';
+  const status = local ? (routingActive ? {ok: true} : null) : health[rule.proxyNames[0]];
+  const statusTitle = local ? (routingActive ? 'Routing active' : 'Routing inactive')
+    : status ? (status.ok ? 'Online' : 'Offline') : 'Not checked';
   const changed = draft && draft.snapshot !== JSON.stringify(rule);
   const name = rule.name || 'Unnamed policy';
 
@@ -128,22 +247,11 @@ function PolicyCard({rule, index, rules, targets, health, snapshots, services, b
       proxyNames: proxy ? [choice.target.slice(6)] : []})) setChoice(null);
   }
 
-  return html`<article class="ob-card" id=${'policy-' + index} tabindex="-1"
-      onDragOver=${event => { if (drag.current) event.preventDefault(); }}
-      onDrop=${event => {
-        event.preventDefault();
-        const from = drag.current;
-        drag.current = null;
-        if (from && from.order === JSON.stringify(rules) && from.index !== index) move(from.index, index - from.index);
-      }}>
+  return html`<article class="ob-card" id=${'policy-' + index} tabindex="-1">
     <div class="ob-head">
-      <span class="ob-grip" title="Drag to reorder" draggable=${!busy}
-        onDragStart=${event => {
-          drag.current = {index, order: JSON.stringify(rules)};
-          event.dataTransfer.setData('text/plain', String(index));
-        }} onDragEnd=${() => { drag.current = null; }}>⠿</span>
+      <span class="ob-grip" title="Drag to reorder" onPointerDown=${event => drag(event, index)}>⠿</span>
       <button class="ob-summary" type="button" aria-expanded=${String(expanded)} onClick=${() => setExpanded(!expanded)}>
-        <span class="ob-dot" title=${status ? status.ok ? 'Online' : 'Offline' : 'Not checked'}
+        <span class="ob-dot" title=${statusTitle} aria-label=${statusTitle} role="img"
           data-state=${!status ? '' : status.ok ? 'ok' : 'error'}></span>
         <strong>${name}</strong>
         <svg class="ob-chevron" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2"
@@ -158,7 +266,7 @@ function PolicyCard({rule, index, rules, targets, health, snapshots, services, b
         ${choice && html`<div class="ob-menu" role="group" aria-label="Choose outbound">
           <strong>Choose outbound</strong>
           <div class="ob-options">${targets.map(target => {
-            const check = target.value.startsWith('proxy:') && health[target.label];
+            const check = target.value.startsWith('proxy:') ? health[target.label] : routingActive && {ok: true};
             return html`<label key=${target.value}><input type="radio" name=${'connection-' + index} checked=${choice.target === target.value}
               onChange=${() => setChoice({...choice, target: target.value})}/>${target.label}
               ${check && html`<span class="ob-dot" data-state=${check.ok ? 'ok' : 'error'}></span>`}</label>`;
@@ -208,7 +316,7 @@ function RoutingView(props) {
   const geoModal = useRef(null);
   const nameInput = useRef(null);
   const versionRef = useRef(0);
-  const drag = useRef(null);
+  const drag = usePolicyDrag(props.egress.rules, busy, movePolicy);
   const latest = useRef(props.egress);
   latest.current = props.egress;
   const editorRef = useRef(editor);
@@ -311,12 +419,12 @@ function RoutingView(props) {
 
   async function movePolicy(index, step) {
     if (busy) return;
-    const rules = [...props.egress.rules];
+    const rules = [...latest.current.rules];
     const destination = index + step;
     if (destination < 0 || destination >= rules.length) return;
     const [item] = rules.splice(index, 1);
     rules.splice(destination, 0, item);
-    await perform(() => props.services.saveEgress({...props.egress, rules}, 'Policy order saved.'));
+    await perform(() => props.services.saveEgress({...latest.current, rules}, 'Policy order saved.'));
   }
 
   async function saveFinal(event) {
@@ -368,7 +476,7 @@ function RoutingView(props) {
         const ordinal = occurrences.get(rule.name) || 0;
         occurrences.set(rule.name, ordinal + 1);
         return html`<${PolicyCard} key=${JSON.stringify([rule.name, ordinal])}
-        rule=${rule} index=${index} rules=${rules} targets=${targets} health=${props.health} snapshots=${snapshots}
+        rule=${rule} index=${index} rules=${rules} targets=${targets} health=${props.health} routingActive=${props.routingActive} snapshots=${snapshots}
         services=${props.services} busy=${busy} drag=${drag} edit=${() => openEditor(index)}
         remove=${() => deletePolicy(index)} move=${movePolicy} save=${next => perform(() => props.services.saveEgress(
           {...egress, rules: rules.map((item, i) => i === index ? next : item)}, 'Policy saved.'))} />`; })
@@ -463,9 +571,9 @@ function RoutingView(props) {
 }
 
 export class MitaRouting extends PreactElement {
-  static properties = ['health', 'egress', 'outbounds', 'snapshots', 'finalTarget', 'geoSources', 'geoDat',
+  static properties = ['routingActive', 'health', 'egress', 'outbounds', 'snapshots', 'finalTarget', 'geoSources', 'geoDat',
     'route', 'restartPending', 'services'];
-  static defaults = {health: {}, egress: {proxies: [], rules: []}, outbounds: [], snapshots: {}, finalTarget: 'direct',
+  static defaults = {routingActive: false, health: {}, egress: {proxies: [], rules: []}, outbounds: [], snapshots: {}, finalTarget: 'direct',
     geoSources: {}, geoDat: {}, route: null, restartPending: false,
     services: {clock: {displayRelativeTime: String}, toast: () => {}, confirm: async () => false}};
 
