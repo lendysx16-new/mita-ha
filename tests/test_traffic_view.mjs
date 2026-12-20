@@ -3,6 +3,9 @@ import assert from 'node:assert/strict';
 import {installDom, fire} from './dom_shim.mjs';
 
 const document = installDom();
+const {options} = await import('../mita/web/assets/vendor/preact.mjs');
+// Flush hook effects without waiting for a browser paint in the DOM shim.
+options.requestAnimationFrame = queueMicrotask;
 const {groupByLocalDay, localDayKey, isOnline} = await import('../mita/web/assets/traffic.mjs');
 
 const tick = () => new Promise(resolve => setTimeout(resolve, 0));
@@ -187,4 +190,16 @@ test('device badges show who is online: activity under two minutes ago', async (
   assert.match(badges[1].getAttribute('title'), /^Offline · last activity rel:/);
   assert.equal(badges[2].getAttribute('title'), 'Offline · no activity yet');
   assert.match(badges[0].textContent, /Phone\s*, online/);
+});
+
+test('manual refresh and polling share an in-flight traffic request', async () => {
+  let calls = 0;
+  const pending = Promise.withResolvers();
+  const {view} = await mount({readTraffic: () => { calls++; return pending.promise; }});
+  const requests = [view.refresh(), view.refresh()];
+  pending.resolve(TRAFFIC);
+  await Promise.all(requests);
+  await tick();
+  assert.equal(calls, 1);
+  assert.match(view.querySelector('.traffic-updated').textContent, /Updated 12:00/);
 });

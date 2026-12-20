@@ -1,4 +1,5 @@
-import {Component, createRef} from './vendor/preact.mjs';
+import {useState, useMemo} from './vendor/hooks.mjs';
+import {createRef} from './vendor/preact.mjs';
 import {FALLBACK_CLOCK, PreactElement, TimeToggle, html} from './ui.mjs';
 import {avatarTone} from './users.mjs';
 import {Button, Input} from './components.mjs';
@@ -66,53 +67,47 @@ function DeviceRow({username, device, clock, now, onOpen}) {
   </tr>`;
 }
 
-class DevicesView extends Component {
-  state = {query: ''};
-  searchInput = createRef();
-
-  focusSearch() {
-    this.searchInput.current?.focus();
-  }
-
-  render({users, error, services, onOpen}, {query}) {
-    const all = sortedDevices(users, services.clock.parseTime);
-    const visible = filterDevices(all, query);
-    const count = all.length === 1 ? '1 device' : all.length + ' devices';
-    const empty = error ? 'Unable to load devices: ' + error
-      : !users ? 'Loading devices…'
-      : !all.length ? 'No registered devices yet. Devices appear after a supported client refreshes its subscription.'
-      : !visible.length ? 'No devices match your search.' : '';
-    return html`<section class="card">
-      <div class="card-header">
-        <div><h2>Registered devices</h2>
-          <p class="card-subtitle">${count} · most recent first. Open a user to edit limits or remove devices.</p></div>
-        <div class="list-tools"><label class="search-box"><span class="sr-only">Search devices</span>
-          <${Input} inputRef=${this.searchInput} type="search" placeholder="Name, owner, HWID, IP…" aria-keyshortcuts="/"
-            autocomplete="off" value=${query} onInput=${event => this.setState({query: event.currentTarget.value})}/>
-        </label></div>
-      </div>
-      <div class="table-scroll"><table class="device-directory-table">
-        <thead><tr><th>Device</th><th>Owner</th><th>HWID</th><th>Client IP</th><th>Last refresh</th><th><span class="sr-only">Actions</span></th></tr></thead>
-        <tbody>${visible.map(({username, device}) => html`<${DeviceRow}
-          key=${username + ':' + device.id} username=${username} device=${device} clock=${services.clock}
-          now=${Date.now()} onOpen=${onOpen}/>`)}
-        ${empty && html`<tr><td colspan="6" class="table-empty" role="status">${empty}</td></tr>`}</tbody>
-      </table></div>
-    </section>`;
-  }
+function DevicesView({users, error, services, onOpen, searchInput}) {
+  const [query, setQuery] = useState('');
+  const {parseTime} = services.clock;
+  const all = useMemo(() => sortedDevices(users, parseTime), [users, parseTime]);
+  const now = Date.now();
+  const visible = filterDevices(all, query);
+  const count = all.length === 1 ? '1 device' : all.length + ' devices';
+  const empty = error ? 'Unable to load devices: ' + error
+    : !users ? 'Loading devices…'
+    : !all.length ? 'No registered devices yet. Devices appear after a supported client refreshes its subscription.'
+    : !visible.length ? 'No devices match your search.' : '';
+  return html`<section class="card">
+    <div class="card-header">
+      <div><h2>Registered devices</h2>
+        <p class="card-subtitle">${count} · most recent first. Open a user to edit limits or remove devices.</p></div>
+      <div class="list-tools"><label class="search-box"><span class="sr-only">Search devices</span>
+        <${Input} inputRef=${searchInput} type="search" placeholder="Name, owner, HWID, IP…" aria-keyshortcuts="/"
+          autocomplete="off" value=${query} onInput=${event => setQuery(event.currentTarget.value)}/>
+      </label></div>
+    </div>
+    <div class="table-scroll"><table class="device-directory-table">
+      <thead><tr><th>Device</th><th>Owner</th><th>HWID</th><th>Client IP</th><th>Last refresh</th><th><span class="sr-only">Actions</span></th></tr></thead>
+      <tbody>${visible.map(({username, device}) => html`<${DeviceRow}
+        key=${username + ':' + device.id} username=${username} device=${device} clock=${services.clock}
+        now=${now} onOpen=${onOpen}/>`)}
+      ${empty && html`<tr><td colspan="6" class="table-empty" role="status">${empty}</td></tr>`}</tbody>
+    </table></div>
+  </section>`;
 }
 
 export class MitaDevices extends PreactElement {
   static properties = ['users', 'error', 'services'];
   static defaults = {users: null, error: '', services: {clock: FALLBACK_CLOCK}};
-  #view = createRef();
+  #searchInput = createRef();
 
   focusSearch() {
-    this.#view.current?.focusSearch();
+    this.#searchInput.current?.focus();
   }
 
   view(props) {
-    return html`<${DevicesView} ref=${this.#view} ...${props}
+    return html`<${DevicesView} searchInput=${this.#searchInput} ...${props}
       services=${{clock: FALLBACK_CLOCK, ...props.services}}
       onOpen=${username => this.emit('open-user', {username})}/>`;
   }

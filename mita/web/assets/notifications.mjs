@@ -7,7 +7,10 @@
 // Methods:
 //   load() -> Promise   fetch the saved settings once (the panel calls it when the tab opens)
 // Stored secrets never come back from the server: a blank token or password keeps the saved one.
-import {Component, createRef} from './vendor/preact.mjs';
+import {useState, useRef, useLayoutEffect, useImperativeHandle} from './vendor/hooks.mjs';
+import {QueryClient, useQuery} from './vendor/query.mjs';
+import {usePanelAction} from './admin-state.mjs';
+import {createRef} from './vendor/preact.mjs';
 import {PreactElement, html} from './ui.mjs';
 import {Modal} from './modal.mjs';
 import {Button, Form, Input} from './components.mjs';
@@ -30,62 +33,49 @@ function smtpForm(saved) {
 }
 
 /** One read-only card and a modal form per notification channel. */
-class Channel extends Component {
-  state = {draft: null, busy: '', editing: false};
-  modal = createRef();
+function Channel({saved, toForm, kind, title, subtitle, summary, fields, canTest, testLabel,
+                  saveLabel, onTest, testedMessage, onSave, savedMessage, toast}) {
+  const {run, busy} = usePanelAction({toast});
+  const [draft, setDraft] = useState(null);
+  const modal = useRef(null);
+  const editing = !!draft;
+  useLayoutEffect(() => {
+    if (editing) modal.current?.showModal();
+  }, [editing]);
 
-  open() {
-    this.setState({draft: this.props.toForm(this.props.saved), editing: true}, () => this.modal.current?.showModal());
-  }
-
-  closed() { this.setState({draft: null, editing: false}); }
-
-  async run(key, task, success) {
-    if (this.state.busy) return false;
-    this.setState({busy: key});
-    try {
-      await task();
-      this.props.toast(success, 'success');
-      return true;
-    } catch (error) {
-      this.props.toast(error.message || String(error), 'error');
-      return false;
-    } finally {
-      this.setState({busy: ''});
-    }
-  }
-
-  async save(event) {
+  const edit = (key, value) => setDraft(previous => ({...previous, [key]: value}));
+  async function save(event) {
     event.preventDefault();
-    const values = this.state.draft || this.props.toForm(this.props.saved);
-    if (await this.run('save', () => this.props.onSave(values), this.props.savedMessage)) this.modal.current?.close();
+    if (!draft || !await run('save', () => onSave(draft))) return;
+    toast(savedMessage, 'success');
+    modal.current?.close();
   }
 
-  render({saved, toForm, kind, title, subtitle, summary, fields, canTest, testLabel, saveLabel, onTest, testedMessage}, {draft, busy, editing}) {
-    const values = draft || toForm(saved);
-    const edit = (key, value) => this.setState(state => ({draft: {...(state.draft || toForm(this.props.saved)), [key]: value}}));
-    const modalId = kind + 'SettingsModal';
-    return html`<section class="card">
-      <div class="card-header"><div><h2>${title}</h2><p class="card-subtitle">${subtitle}</p></div>
-        <${Button} variant="secondary" disabled=${!!busy} onClick=${() => this.open()}>Edit settings<//></div>
-      <div class="card-body"><div class="settings-summary">
-        <div><span class="field-help">Status</span><strong>${saved.enabled ? 'Enabled' : 'Disabled'}</strong></div>
-        <div><span class="field-help">Delivery</span><strong>${summary}</strong></div>
-      </div></div>
-      <div class="card-actions"><${Button} variant="secondary" disabled=${!canTest || !!busy || editing}
-        busy=${busy === 'test'} onClick=${() => this.run('test', onTest, testedMessage)}>${testLabel}<//></div>
-    </section>
-    <${Modal} ref=${this.modal} id=${modalId} className="settings-modal" labelledby=${modalId + 'Title'}
-      onClose=${() => this.closed()}>
-      ${editing && html`<${Form} className="modal-form" autocomplete="off" onSubmit=${e => this.save(e)}>
-        <div class="modal-header"><div><h2 id=${modalId + 'Title'}>Edit ${title}</h2><p class="card-subtitle">${subtitle}</p></div>
-          <${Button} variant="secondary" size="sm" onClick=${() => this.modal.current?.close()}>Close<//></div>
-        <div class="modal-content"><div class="form-grid">${fields(values, edit)}</div></div>
-        <div class="modal-footer"><${Button} variant="secondary" onClick=${() => this.modal.current?.close()}>Cancel<//>
-          <${Button} type="submit" disabled=${!!busy} busy=${busy === 'save'}>${saveLabel}<//></div>
-      <//>`}
-    <//>`;
+  async function test() {
+    if (await run('test', onTest)) toast(testedMessage, 'success');
   }
+
+  const modalId = kind + 'SettingsModal';
+  return html`<section class="card">
+    <div class="card-header"><div><h2>${title}</h2><p class="card-subtitle">${subtitle}</p></div>
+      <${Button} variant="secondary" disabled=${!!busy} onClick=${() => setDraft(toForm(saved))}>Edit settings<//></div>
+    <div class="card-body"><div class="settings-summary">
+      <div><span class="field-help">Status</span><strong>${saved.enabled ? 'Enabled' : 'Disabled'}</strong></div>
+      <div><span class="field-help">Delivery</span><strong>${summary}</strong></div>
+    </div></div>
+    <div class="card-actions"><${Button} variant="secondary" disabled=${!canTest || !!busy || editing}
+      busy=${busy === 'test'} onClick=${() => test()}>${testLabel}<//></div>
+  </section>
+  <${Modal} modalRef=${modal} id=${modalId} className="settings-modal" labelledby=${modalId + 'Title'}
+    onClose=${() => setDraft(null)}>
+    ${editing && html`<${Form} className="modal-form" autocomplete="off" onSubmit=${e => save(e)}>
+      <div class="modal-header"><div><h2 id=${modalId + 'Title'}>Edit ${title}</h2><p class="card-subtitle">${subtitle}</p></div>
+        <${Button} variant="secondary" size="sm" onClick=${() => modal.current?.close()}>Close<//></div>
+      <div class="modal-content"><div class="form-grid">${fields(draft, edit)}</div></div>
+      <div class="modal-footer"><${Button} variant="secondary" onClick=${() => modal.current?.close()}>Cancel<//>
+        <${Button} type="submit" disabled=${!!busy} busy=${busy === 'save'}>${saveLabel}<//></div>
+    <//>`}
+  <//>`;
 }
 
 function telegramFields(outbounds, saved) {
@@ -134,62 +124,64 @@ function smtpFields(saved) {
   };
 }
 
-class NotificationsView extends Component {
-  state = {telegram: null, smtp: null, loading: false, error: ''};
+// Keep independent results so a failed provider never blocks the other editor.
+function useChannelSettings(client, title, read, fields) {
+  const queryKey = ['notifications', title];
+  const publicFields = result => Object.fromEntries(fields.filter(key => key in result).map(key => [key, result[key]]));
+  const {data, error, isFetching, refetch} = useQuery({
+    queryKey, queryFn: async () => publicFields(await read()), enabled: false, retry: false,
+  }, client);
+  const load = () => client.getQueryData(queryKey) ? undefined : refetch({cancelRefetch: false});
+  const update = result => client.setQueryData(queryKey, publicFields(result));
+  const status = !data && html`<div class="status-line" role="status" data-state=${error ? 'error' : ''}>
+    ${title} · ${error ? 'Unable to load notification settings: ' + error.message
+      : isFetching ? 'Loading notification settings…' : 'Open this tab to load the settings.'}
+    ${error && html` <${Button} variant="secondary" size="sm" onClick=${load}>Retry<//>`}
+  </div>`;
+  return {data, load, update, status};
+}
 
-  async load() {
-    if (this.state.loading || (this.state.telegram && this.state.smtp)) return;
-    const {api} = this.props.services;
-    this.setState({loading: true, error: ''});
-    try {
-      const [telegram, smtp] = await Promise.all([api.telegramSettings(), api.smtpSettings()]);
-      this.setState({telegram, smtp});
-    } catch (error) {
-      this.setState({error: error.message || String(error)});
-    } finally {
-      this.setState({loading: false});
-    }
-  }
+function NotificationsView({outbounds, services, loadRef}) {
+  const {api} = services;
+  const [client] = useState(() => new QueryClient());
+  const telegramQuery = useChannelSettings(client, 'Telegram', api.telegramSettings,
+    ['enabled', 'chat_ids', 'chat_id', 'outbound', 'has_bot_token']);
+  const smtpQuery = useChannelSettings(client, 'SMTP', api.smtpSettings,
+    [...SMTP_FIELDS, 'enabled', 'has_password']);
+  useImperativeHandle(loadRef, () => () => Promise.all([telegramQuery.load(), smtpQuery.load()]));
+  const telegram = telegramQuery.data;
+  const smtp = smtpQuery.data;
 
-  async saveTelegram(values) {
+  async function saveTelegram(values) {
     const body = {enabled: values.enabled,
       chat_ids: [...new Set(values.chat_ids.split(/[\n,]+/).map(id => id.trim()).filter(Boolean))], outbound: values.outbound};
     if (values.token.trim()) body.bot_token = values.token.trim();
-    this.setState({telegram: await this.props.services.api.saveTelegram(body)});
+    telegramQuery.update(await api.saveTelegram(body));
   }
 
-  async saveSmtp(values) {
+  async function saveSmtp(values) {
     const body = Object.fromEntries(SMTP_FIELDS.map(key => [key, values[key].trim()]));
     body.port = Number(body.port);
     body.enabled = values.enabled;
     if (values.password) body.password = values.password;
-    this.setState({smtp: await this.props.services.api.saveSmtp(body)});
+    smtpQuery.update(await api.saveSmtp(body));
   }
 
-  render({outbounds, services}, {telegram, smtp, loading, error}) {
-    if (!telegram || !smtp) {
-      return html`<div class="status-line" role="status" data-state=${error ? 'error' : ''}>
-        ${error ? 'Unable to load notification settings: ' + error : loading ? 'Loading notification settings…' : 'Open this tab to load the settings.'}
-        ${error && html` <${Button} variant="secondary" size="sm" onClick=${() => this.load()}>Retry<//>`}
-      </div>`;
-    }
-    const {api} = services;
-    return html`
-      <${Channel} kind="telegram" saved=${telegram} toForm=${telegramForm} toast=${services.toast}
-        title="Telegram" subtitle="Get alerts when an outbound goes down or recovers."
-        summary=${chatCount(telegram) + ' · via ' + (telegram.outbound || 'Direct')}
-        fields=${telegramFields(outbounds, telegram)} onSave=${values => this.saveTelegram(values)}
-        canTest=${telegram.has_bot_token && !!(telegram.chat_ids?.length || telegram.chat_id)} onTest=${api.testTelegram}
-        testLabel="Send test to saved chats" saveLabel="Save Telegram settings"
-        savedMessage="Telegram settings saved" testedMessage="Test message sent to Telegram" />
-      <${Channel} kind="smtp" saved=${smtp} toForm=${smtpForm} toast=${services.toast}
-        title="Email (SMTP)" subtitle="Get alerts when an outbound goes down or recovers."
-        summary=${smtp.recipient || smtp.host || 'Not configured'}
-        fields=${smtpFields(smtp)} onSave=${values => this.saveSmtp(values)}
-        canTest=${!!(smtp.host && smtp.sender && smtp.recipient)} onTest=${api.testSmtp}
-        testLabel="Send test email" saveLabel="Save SMTP settings"
-        savedMessage="SMTP settings saved" testedMessage="Test email sent" />`;
-  }
+  return html`
+    ${telegram ? html`<${Channel} key="telegram" kind="telegram" saved=${telegram} toForm=${telegramForm} toast=${services.toast}
+      title="Telegram" subtitle="Get alerts when an outbound goes down or recovers."
+      summary=${chatCount(telegram) + ' · via ' + (telegram.outbound || 'Direct')}
+      fields=${telegramFields(outbounds, telegram)} onSave=${saveTelegram}
+      canTest=${telegram.has_bot_token && !!(telegram.chat_ids?.length || telegram.chat_id)} onTest=${api.testTelegram}
+      testLabel="Send test to saved chats" saveLabel="Save Telegram settings"
+      savedMessage="Telegram settings saved" testedMessage="Test message sent to Telegram" />` : telegramQuery.status}
+    ${smtp ? html`<${Channel} key="smtp" kind="smtp" saved=${smtp} toForm=${smtpForm} toast=${services.toast}
+      title="Email (SMTP)" subtitle="Get alerts when an outbound goes down or recovers."
+      summary=${smtp.recipient || smtp.host || 'Not configured'}
+      fields=${smtpFields(smtp)} onSave=${saveSmtp}
+      canTest=${!!(smtp.host && smtp.sender && smtp.recipient)} onTest=${api.testSmtp}
+      testLabel="Send test email" saveLabel="Save SMTP settings"
+      savedMessage="SMTP settings saved" testedMessage="Test email sent" />` : smtpQuery.status}`;
 }
 
 const DEFAULT_SERVICES = {api: {}, toast: () => {}};
@@ -200,11 +192,11 @@ export class MitaNotifications extends PreactElement {
   #view = createRef();
 
   load() {
-    return this.#view.current ? this.#view.current.load() : Promise.resolve();
+    return this.#view.current ? this.#view.current() : Promise.resolve();
   }
 
   view(props) {
-    return html`<${NotificationsView} ref=${this.#view} ...${props} services=${{...DEFAULT_SERVICES, ...props.services}} />`;
+    return html`<${NotificationsView} loadRef=${this.#view} ...${props} services=${{...DEFAULT_SERVICES, ...props.services}} />`;
   }
 }
 

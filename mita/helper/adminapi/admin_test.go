@@ -34,7 +34,11 @@ func TestAdminRoutes(t *testing.T) {
 	if match.Name != "" || len(match.Allow) != 1 || match.Allow[0] != "PUT" {
 		t.Fatalf("bad method match: %+v", match)
 	}
-	if Classify("GET", "/assets/vendor/preact.mjs").Name != "asset" || Classify("GET", "/assets/../../admin.html").Name != "" {
+	if Classify("GET", "/assets/admin-state.mjs").Name != "asset" ||
+		Classify("GET", "/assets/vendor/hooks.mjs").Name != "asset" ||
+		Classify("GET", "/assets/vendor/query.mjs").Name != "asset" ||
+		Classify("GET", "/assets/vendor/preact.mjs").Name != "asset" ||
+		Classify("GET", "/assets/../../admin.html").Name != "" {
 		t.Fatal("asset allowlist changed")
 	}
 }

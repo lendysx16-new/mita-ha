@@ -12,7 +12,9 @@
 //   open-user           detail: {username}; bubbles
 // Methods:
 //   focusSearch()
-import {Component, createRef} from './vendor/preact.mjs';
+import {usePanelAction} from './admin-state.mjs';
+import {useState, useRef, useLayoutEffect} from './vendor/hooks.mjs';
+import {createRef} from './vendor/preact.mjs';
 import {FALLBACK_CLOCK, PreactElement, html} from './ui.mjs';
 import {Modal} from './modal.mjs';
 import {Button, Form, Input} from './components.mjs';
@@ -78,141 +80,115 @@ function UserRow({user, clock, now, onOpen}) {
   </tr>`;
 }
 
-class AddUserForm extends Component {
-  usernameInput = createRef();
+function AddUserForm({defaultAllowPrivate, services, onClose, onOpen, usernameInput}) {
+  const blank = () => ({username: '', password: '', allowPrivate: !!defaultAllowPrivate, legacy: true});
+  const [draft, setDraft] = useState(blank);
+  const [credential, setCredential] = useState(null);
+  const [formKey, setFormKey] = useState(0);
+  const {username, password, allowPrivate, legacy} = draft;
+  const {generated, created} = credential || {};
+  const {busy, run} = usePanelAction(services);
 
-  constructor(props) {
-    super(props);
-    this.state = this.blank();
-  }
-
-  blank() {
-    // A new formKey recreates the inputs, so a cleared required field does not stay :user-invalid.
-    return {username: '', password: '', allowPrivate: !!this.props.defaultAllowPrivate, legacy: true,
-      busy: false, generated: '', created: '', formKey: (this.state?.formKey || 0) + 1};
-  }
-
-  componentDidMount() {
-    this.focus();
-  }
-
-  focus() { this.usernameInput.current?.focus(); }
-
-  async submit(event) {
+  async function submit(event) {
     event.preventDefault();
-    if (this.state.busy) return;
-    const {services, onClose, onOpen} = this.props;
-    const {username, password, allowPrivate, legacy} = this.state;
-    this.setState({busy: true});
-    let result;
-    try {
-      result = await services.createUser({
-        username: username.trim(), password, allow_private_ip: allowPrivate, legacy_enabled: legacy,
-      });
-    } catch (error) {
-      services.toast(error.message || String(error), 'error');
-      this.setState({busy: false});
-      return;
-    }
-    const created = result.user && result.user.username || '';
+    const result = await run('create', () => services.createUser({
+      username: username.trim(), password, allow_private_ip: allowPrivate, legacy_enabled: legacy,
+    }));
+    if (!result) return;
+    const name = result.user?.username;
     if (result.generated_password) {
-      this.setState({...this.blank(), generated: result.generated_password, created});
-      services.toast('User added. Save the generated password.');
+      setDraft(blank());
+      setFormKey(key => key + 1);
+      setCredential({generated: result.generated_password, created: result.refreshed === false ? null : name});
+      if (result.refreshed !== false) services.toast('User added. Save the generated password.');
     } else {
-      services.toast('User added');
+      if (result.refreshed !== false) services.toast('User added');
       onClose();
-      if (created) onOpen(created);
+      if (name && result.refreshed !== false) onOpen(name);
     }
   }
 
-  copy() {
-    const {services} = this.props;
-    return services.copyText(this.state.generated)
+  function copy() {
+    return services.copyText(generated)
       .then(() => services.toast('Password copied'), e => services.toast('Unable to copy password: ' + e.message, 'error'));
   }
 
-  render({onClose, onOpen}, {username, password, allowPrivate, legacy, busy, generated, created, formKey}) {
-    const field = key => event => this.setState({[key]: event.currentTarget.value});
-    const check = key => event => this.setState({[key]: event.currentTarget.checked});
-    return html`<${Form} key=${formKey} className="user-modal-form" autocomplete="off" onSubmit=${e => this.submit(e)}>
-      <div class="modal-header">
-        <div><h2 id="addUserModalTitle">Add user</h2><p class="card-subtitle">Create credentials for a new client.</p></div>
-        <${Button} variant="secondary" size="sm" onClick=${onClose}>Close<//>
+  const field = key => event => {
+    const target = event.currentTarget;
+    const value = key === 'legacy' || key === 'allowPrivate' ? target.checked : target.value;
+    setDraft(previous => ({...previous, [key]: value}));
+  };
+  return html`<${Form} key=${formKey} className="user-modal-form" autocomplete="off" onSubmit=${e => submit(e)}>
+    <div class="modal-header">
+      <div><h2 id="addUserModalTitle">Add user</h2><p class="card-subtitle">Create credentials for a new client.</p></div>
+      <${Button} variant="secondary" size="sm" onClick=${onClose}>Close<//>
+    </div>
+    <div class="modal-content"><div class="form-grid">
+      <label>Username<${Input} inputRef=${usernameInput} name="username" required maxLength="64" pattern="[A-Za-z0-9_.\\-]+"
+        title="Letters, digits, _ . or -" placeholder="e.g. mobile-user" value=${username} onInput=${field('username')} /></label>
+      <label>Password<${Input} name="password" type="password" autocomplete="new-password"
+        placeholder="Generated automatically if empty" value=${password} onInput=${field('password')} /></label>
+      <div class="span-2 check-stack">
+        <label class="check"><${Input} name="allowPrivate" type="checkbox" checked=${allowPrivate} onChange=${field('allowPrivate')} />Allow private / LAN IPs</label>
+        <label class="check"><${Input} name="legacy" type="checkbox" checked=${legacy} onChange=${field('legacy')} />Enable legacy credential</label>
       </div>
-      <div class="modal-content"><div class="form-grid">
-        <label>Username<${Input} inputRef=${this.usernameInput} name="username" required maxLength="64" pattern="[A-Za-z0-9_.\\-]+"
-          title="Letters, digits, _ . or -" placeholder="e.g. mobile-user" value=${username} onInput=${field('username')} /></label>
-        <label>Password<${Input} name="password" type="password" autocomplete="new-password"
-          placeholder="Generated automatically if empty" value=${password} onInput=${field('password')} /></label>
-        <div class="span-2 check-stack">
-          <label class="check"><${Input} name="allowPrivate" type="checkbox" checked=${allowPrivate} onChange=${check('allowPrivate')} />Allow private / LAN IPs</label>
-          <label class="check"><${Input} name="legacy" type="checkbox" checked=${legacy} onChange=${check('legacy')} />Enable legacy credential</label>
-        </div>
-      </div></div>
-      <div class="modal-footer"><${Button} variant="secondary" onClick=${onClose}>Cancel<//>
-        <${Button} type="submit" busy=${busy}>Add user<//></div>
-      ${generated && html`<div class="generated-credential" role="status">
-        <div><strong>Save the generated password</strong><p class="field-help">This password is only shown once. Copy it before dismissing.</p></div>
-        <label>Generated password<${Input} name="generated" readOnly spellcheck="false" value=${generated} /></label>
-        <div class="actions">
-          <${Button} variant="secondary" onClick=${() => this.copy()}>Copy password<//>
-          <${Button} variant="secondary" onClick=${() => { onClose(); if (created) onOpen(created); }}>Open user →<//>
-          <${Button} variant="secondary" onClick=${() => this.setState({generated: '', created: ''})}>Dismiss<//>
-        </div>
-      </div>`}
-    <//>`;
-  }
+    </div></div>
+    <div class="modal-footer"><${Button} variant="secondary" onClick=${onClose}>Cancel<//>
+      <${Button} type="submit" busy=${!!busy}>Add user<//></div>
+    ${generated && html`<div class="generated-credential" role="status">
+      <div><strong>Save the generated password</strong><p class="field-help">This password is only shown once. Copy it before dismissing.</p></div>
+      <label>Generated password<${Input} name="generated" readOnly spellcheck="false" value=${generated} /></label>
+      <div class="actions">
+        <${Button} variant="secondary" onClick=${() => copy()}>Copy password<//>
+        <${Button} variant="secondary" disabled=${!created} onClick=${() => { onClose(); onOpen(created); }}>Open user →<//>
+        <${Button} variant="secondary" onClick=${() => setCredential(null)}>Dismiss<//>
+      </div>
+    </div>`}
+  <//>`;
 }
 
-class UsersView extends Component {
-  state = {query: '', adding: false};
-  searchInput = createRef();
-  addModal = createRef();
-  addForm = createRef();
+function UsersView({users, error, defaultAllowPrivate, services, onOpen, searchInput}) {
+  const [query, setQuery] = useState('');
+  const [adding, setAdding] = useState(false);
+  const addModal = useRef(null);
+  const usernameInput = useRef(null);
+  useLayoutEffect(() => {
+    if (adding) {
+      addModal.current?.showModal();
+      usernameInput.current?.focus();
+    }
+  }, [adding]);
 
-  focusSearch() {
-    this.searchInput.current?.focus();
-  }
-
-  openAdd() {
-    this.setState({adding: true}, () => {
-      this.addModal.current?.showModal();
-      this.addForm.current?.focus();
-    });
-  }
-
-  render({users, error, defaultAllowPrivate, services, onOpen}, {query, adding}) {
-    const list = users ? filterUsers(users, query) : [];
-    const now = Date.now();
-    let empty = '';
-    if (error) empty = 'Unable to load users: ' + error;
-    else if (!users) empty = 'Loading users…';
-    else if (!users.length) empty = 'No users yet. Add one to get started.';
-    else if (!list.length) empty = 'No users match “' + query.trim() + '”.';
-    return html`
-      <section class="card">
-        <div class="card-header">
-          <div><h2>Accounts</h2><p class="card-subtitle">Select a user to manage subscriptions, devices and access.</p></div>
-          <div class="list-tools">
-            <label class="search-box"><span class="sr-only">Search users</span>
-              <${Input} inputRef=${this.searchInput} type="search" placeholder="Filter by username…" aria-keyshortcuts="/"
-                autocomplete="off" value=${query} onInput=${e => this.setState({query: e.currentTarget.value})} /></label>
-            <${Button} aria-haspopup="dialog" aria-expanded=${String(adding)}
-              onClick=${() => this.openAdd()}>+ Add user<//>
-          </div>
+  const list = users ? filterUsers(users, query) : [];
+  const now = Date.now();
+  let empty = '';
+  if (error) empty = 'Unable to load users: ' + error;
+  else if (!users) empty = 'Loading users…';
+  else if (!users.length) empty = 'No users yet. Add one to get started.';
+  else if (!list.length) empty = 'No users match “' + query.trim() + '”.';
+  return html`
+    <section class="card">
+      <div class="card-header">
+        <div><h2>Accounts</h2><p class="card-subtitle">Select a user to manage subscriptions, devices and access.</p></div>
+        <div class="list-tools">
+          <label class="search-box"><span class="sr-only">Search users</span>
+            <${Input} inputRef=${searchInput} type="search" placeholder="Filter by username…" aria-keyshortcuts="/"
+              autocomplete="off" value=${query} onInput=${e => setQuery(e.currentTarget.value)} /></label>
+          <${Button} aria-haspopup="dialog" aria-expanded=${String(adding)}
+            onClick=${() => setAdding(true)}>+ Add user<//>
         </div>
-        <div class="table-scroll"><table class="user-table">
-          <thead><tr><th>User</th><th>Access</th><th>Devices</th><th>Last refresh</th><th><span class="sr-only">Open</span></th></tr></thead>
-          <tbody>${list.map(user => html`<${UserRow} key=${user.username} user=${user} clock=${services.clock} now=${now} onOpen=${onOpen} />`)}</tbody>
-        </table></div>
-        ${empty && html`<p class="table-empty users-empty" role="status">${empty}</p>`}
-      </section>
-      <${Modal} ref=${this.addModal} id="addUserModal" className="user-modal" labelledby="addUserModalTitle"
-        onClose=${() => this.setState({adding: false})}>
-        ${adding && html`<${AddUserForm} ref=${this.addForm} defaultAllowPrivate=${defaultAllowPrivate}
-          services=${services} onClose=${() => this.addModal.current?.close()} onOpen=${onOpen} />`}
-      <//>`;
-  }
+      </div>
+      <div class="table-scroll"><table class="user-table">
+        <thead><tr><th>User</th><th>Access</th><th>Devices</th><th>Last refresh</th><th><span class="sr-only">Open</span></th></tr></thead>
+        <tbody>${list.map(user => html`<${UserRow} key=${user.username} user=${user} clock=${services.clock} now=${now} onOpen=${onOpen} />`)}</tbody>
+      </table></div>
+      ${empty && html`<p class="table-empty users-empty" role="status">${empty}</p>`}
+    </section>
+    <${Modal} modalRef=${addModal} id="addUserModal" className="user-modal" labelledby="addUserModalTitle"
+      onClose=${() => setAdding(false)}>
+      ${adding && html`<${AddUserForm} usernameInput=${usernameInput} defaultAllowPrivate=${defaultAllowPrivate}
+        services=${services} onClose=${() => addModal.current?.close()} onOpen=${onOpen} />`}
+    <//>`;
 }
 
 const DEFAULT_SERVICES = {
@@ -225,14 +201,14 @@ const DEFAULT_SERVICES = {
 export class MitaUsers extends PreactElement {
   static properties = ['users', 'error', 'defaultAllowPrivate', 'services'];
   static defaults = {users: null, error: '', defaultAllowPrivate: false, services: DEFAULT_SERVICES};
-  #view = createRef();
+  #searchInput = createRef();
 
   focusSearch() {
-    this.#view.current?.focusSearch();
+    this.#searchInput.current?.focus();
   }
 
   view(props) {
-    return html`<${UsersView} ref=${this.#view} ...${props}
+    return html`<${UsersView} searchInput=${this.#searchInput} ...${props}
       services=${{...DEFAULT_SERVICES, ...props.services}}
       onOpen=${username => this.emit('open-user', {username})} />`;
   }

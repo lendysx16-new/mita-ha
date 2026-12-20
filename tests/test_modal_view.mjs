@@ -41,3 +41,15 @@ test('confirmation and cancellation return explicit decisions', async () => {
   view.querySelector('dialog').close(); // Native Escape closes with no return value.
   assert.equal(await pending, false, 'a previous confirmation must not make Escape confirm');
 });
+
+test('a concurrent question and disconnect both cancel safely', async () => {
+  const view = document.createElement('mita-confirm');
+  document.body.appendChild(view);
+  const first = view.ask('First?', 'Original action');
+  assert.equal(await view.ask('Second?', 'Other action'), false);
+  await tick();
+  assert.match(view.querySelector('dialog').textContent, /Original action/);
+  view.remove();
+  view.disconnectedCallback();
+  assert.equal(await first, false);
+});

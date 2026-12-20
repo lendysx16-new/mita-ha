@@ -6,7 +6,7 @@ import (
 	"strings"
 )
 
-var asset = regexp.MustCompile("^/sub/([A-Za-z0-9_-]{16,})/assets/(subscription\\.mjs|vendor/(preact|htm)\\.mjs)$")
+var asset = regexp.MustCompile("^/sub/([A-Za-z0-9_-]{16,})/assets/(subscription\\.mjs|vendor/(preact|hooks|htm)\\.mjs)$")
 var download = regexp.MustCompile("^/sub/([A-Za-z0-9_-]{16,})/download/([a-z0-9-]+)/([a-z0-9-]+)$")
 var subscription = regexp.MustCompile("^/sub/([A-Za-z0-9_-]{16,})$")
 

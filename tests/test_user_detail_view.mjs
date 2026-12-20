@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import {installDom, fire} from './dom_shim.mjs';
 
 const document = installDom();
+const {options} = await import('../mita/web/assets/vendor/preact.mjs');
+options.requestAnimationFrame = queueMicrotask;
 await import('../mita/web/assets/user-detail.mjs');
 
 const tick = () => new Promise(resolve => setTimeout(resolve, 0));
@@ -151,4 +153,30 @@ test('a failed action reports the error and releases the buttons', async () => {
   assert.deepEqual(toasts.at(-1), ['backend refused', 'error']);
   assert.ok(!calls.some(c => c[0] === 'refresh'));
   assert.equal(buttonText(view, 'Rotate token').disabled, false);
+});
+
+test('a late reset cannot show credentials or a success notice on another account', async () => {
+  const {view, toasts} = await mount();
+  const pending = Promise.withResolvers();
+  view.services = {...view.services, api: {...view.services.api, resetPassword: () => pending.promise}};
+  fire(buttonText(view, 'Reset password'), 'click');
+  await tick();
+  view.user = alice({username: 'bob'});
+  await tick();
+  pending.resolve({generated_password: 'ALICE-ONLY'});
+  await tick();
+  await tick();
+  assert.match(view.querySelector('h2').textContent, /bob/);
+  assert.equal(view.querySelector('input[name="newPassword"]'), null);
+  assert.deepEqual(toasts, []);
+});
+
+test('a failed refresh leaves the issued password visible with the reload warning', async () => {
+  const {view, toasts} = await mount();
+  view.services = {...view.services, refresh: async () => { throw new Error('offline'); }};
+  fire(buttonText(view, 'Reset password'), 'click');
+  await tick();
+  await tick();
+  assert.equal(view.querySelector('input[name="newPassword"]').value, 'NEW-SECRET');
+  assert.deepEqual(toasts.at(-1), ['Saved, but reloading failed: offline', 'error']);
 });

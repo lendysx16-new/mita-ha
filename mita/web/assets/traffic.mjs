@@ -6,8 +6,10 @@
 //              readHistory(username, deviceId or null for the whole account) -> Promise<{buckets}>}
 // Methods:
 //   refresh() -> Promise   reload the totals (the panel calls it when the tab opens and while polling)
-import {Component, Fragment, createRef} from './vendor/preact.mjs';
+import {Fragment, createRef} from './vendor/preact.mjs';
 import {FALLBACK_CLOCK, PreactElement, TimeToggle, html} from './ui.mjs';
+import {useState, useRef, useLayoutEffect, useImperativeHandle} from './vendor/hooks.mjs';
+import {QueryClient, useQuery} from './vendor/query.mjs';
 import {Modal} from './modal.mjs';
 import {Button} from './components.mjs';
 
@@ -94,68 +96,44 @@ function TrafficCells({row, clock}) {
   <//>`;
 }
 
-class TrafficHistory extends Component {
-  // selected: '' for the whole account, or a device_id.
-  state = {selected: this.props.initial || '', buckets: null, loading: true, error: '', range: 7};
-  cache = new Map();
-
-  componentDidMount() {
-    this.load();
-  }
-
-  select(selected) {
-    if (selected === this.state.selected) return;
-    this.setState({selected}, () => this.load());
-  }
-
-  async load() {
-    const {selected} = this.state;
-    if (this.cache.has(selected)) {
-      this.setState({buckets: this.cache.get(selected), loading: false, error: ''});
-      return;
-    }
-    this.setState({buckets: null, loading: true, error: ''});
-    try {
-      const {buckets} = await this.props.readHistory(this.props.username, selected || null);
-      this.cache.set(selected, buckets || []);
-      if (this.state.selected === selected) this.setState({buckets: buckets || []});
-    } catch (error) {
-      if (this.state.selected === selected) this.setState({error: error.message || 'Unable to load traffic.'});
-    } finally {
-      if (this.state.selected === selected) this.setState({loading: false});
-    }
-  }
-
-  render({username, devices, close}, {selected, buckets, loading, error, range}) {
-    const device = devices.find(item => item.device_id === selected);
-    const subject = device ? username + ' · ' + device.name : username;
-    const days = groupByLocalDay(buckets || [], range).reverse();
-    const empty = error ? html`<span>${error}</span> <${Button} variant="secondary" size="sm"
-        onClick=${() => this.load()}>Retry<//>`
-      : loading ? 'Loading…' : days.some(day => day.down || day.up) ? '' : 'No traffic in this period';
-    const segment = (active, label, onClick, key) => html`<${Button} key=${key} size="sm"
-      variant=${active ? 'primary' : 'secondary'} aria-pressed=${String(active)} onClick=${onClick}>${label}<//>`;
-    return html`<section class="traffic-history">
-      <div class="traffic-history-header">
-        <div><h3 id="trafficHistoryTitle">Daily traffic · ${subject}</h3>
-          <div class="traffic-history-meta">${device ? 'This device' : 'All devices and the legacy credential'} · calendar days in ${timeZone}</div></div>
-        <${Button} variant="secondary" size="sm" autofocus onClick=${close}>Close<//>
+function TrafficHistory({username, devices, initial, readHistory, close}) {
+  const [selected, select] = useState(initial || '');
+  const [range, setRange] = useState(7);
+  // Keep the cache only for this dialog, including switches between devices.
+  const [client] = useState(() => new QueryClient());
+  const {data: buckets, isPending: loading, error, refetch} = useQuery({
+    queryKey: ['history', username, selected],
+    queryFn: async () => (await readHistory(username, selected || null)).buckets || [],
+    staleTime: Infinity, gcTime: Infinity, retry: false,
+  }, client);
+  const device = devices.find(item => item.device_id === selected);
+  const subject = device ? username + ' · ' + device.name : username;
+  const days = groupByLocalDay(buckets || [], range).reverse();
+  const empty = error ? html`<span>${error.message || 'Unable to load traffic.'}</span> <${Button} variant="secondary" size="sm"
+      onClick=${() => refetch()}>Retry<//>`
+    : loading ? 'Loading…' : days.some(day => day.down || day.up) ? '' : 'No traffic in this period';
+  const segment = (active, label, onClick, key) => html`<${Button} key=${key} size="sm"
+    variant=${active ? 'primary' : 'secondary'} aria-pressed=${String(active)} onClick=${onClick}>${label}<//>`;
+  return html`<section class="traffic-history">
+    <div class="traffic-history-header">
+      <div><h3 id="trafficHistoryTitle">Daily traffic · ${subject}</h3>
+        <div class="traffic-history-meta">${device ? 'This device' : 'All devices and the legacy credential'} · calendar days in ${timeZone}</div></div>
+      <${Button} variant="secondary" size="sm" autofocus onClick=${close}>Close<//>
+    </div>
+    ${devices.length > 0 && html`<div class="traffic-history-tools traffic-history-devices" role="group" aria-label="Device">
+      ${[{device_id: '', name: 'All devices'}, ...devices].map(item => segment(selected === item.device_id, item.name,
+        () => select(item.device_id), item.device_id || 'all'))}
+    </div>`}
+    <div class="traffic-history-bar">
+      <div class="traffic-history-tools" role="group" aria-label="Date range">
+        ${[7, 30].map(value => segment(range === value, value + ' days', () => setRange(value), value))}
       </div>
-      ${devices.length > 0 && html`<div class="traffic-history-tools traffic-history-devices" role="group" aria-label="Device">
-        ${[{device_id: '', name: 'All devices'}, ...devices].map(item => segment(selected === item.device_id, item.name,
-          () => this.select(item.device_id), item.device_id || 'all'))}
-      </div>`}
-      <div class="traffic-history-bar">
-        <div class="traffic-history-tools" role="group" aria-label="Date range">
-          ${[7, 30].map(value => segment(range === value, value + ' days', () => this.setState({range: value}), value))}
-        </div>
-        <div class="traffic-legend" aria-hidden="true">
-          <span><i></i> Download</span><span><i class="traffic-upload"></i> Upload</span>
-        </div>
+      <div class="traffic-legend" aria-hidden="true">
+        <span><i></i> Download</span><span><i class="traffic-upload"></i> Upload</span>
       </div>
-      <${DailyTrafficChart} days=${days} label=${'Daily traffic for ' + subject} empty=${empty} />
-    </section>`;
-  }
+    </div>
+    <${DailyTrafficChart} days=${days} label=${'Daily traffic for ' + subject} empty=${empty} />
+  </section>`;
 }
 
 export const ONLINE_MS = 2 * 60 * 1000;
@@ -194,67 +172,66 @@ function TrafficUser({user, clock, onHistory}) {
   </tr>`;
 }
 
-class TrafficView extends Component {
-  state = {users: null, error: '', updated: '', loading: false, history: null};
-  dialog = createRef();
-  trigger = null;
+function TrafficView({services, refreshRef}) {
+  const [client] = useState(() => new QueryClient());
+  const {data, error, isFetching: loading, refetch} = useQuery({
+    queryKey: ['traffic'],
+    queryFn: async () => {
+      const result = await services.readTraffic();
+      return {users: result.users || [], updated: services.displayClock()};
+    },
+    // The shell triggers refresh only on the active tab.
+    enabled: false, retry: false, gcTime: Infinity,
+  }, client);
+  const {users, updated} = data || {};
+  const refresh = () => refetch({cancelRefetch: false});
+  useImperativeHandle(refreshRef, () => refresh, [refetch]);
 
-  async refresh() {
-    if (this.state.loading) return;
-    const {services} = this.props;
-    this.setState({loading: true});
-    try {
-      const data = await services.readTraffic();
-      this.setState({users: data.users || [], error: '', updated: services.displayClock()});
-    } catch (error) {
-      this.setState({error: error.message || String(error)});
-    } finally {
-      this.setState({loading: false});
-    }
-  }
+  const [history, setHistory] = useState(null);
+  const dialog = useRef(null);
+  const opener = useRef(null);
+  useLayoutEffect(() => {
+    if (history) dialog.current?.showModal();
+  }, [history]);
 
-  openHistory(trigger, user, deviceId) {
-    if (this.state.history) return;
-    this.trigger = trigger;
+  function openHistory(trigger, user, deviceId) {
+    if (history) return;
+    opener.current = trigger;
     const devices = (user.children || []).filter(device => device.device_id)
       .map(({device_id, name}) => ({device_id, name}));
-    this.setState({history: {username: user.username, devices, initial: deviceId}},
-      () => this.dialog.current?.showModal());
+    setHistory({username: user.username, devices, initial: deviceId});
   }
 
-  closed() {
-    // The dialog's close event: Escape, the Close button or a programmatic close.
-    this.setState({history: null});
-    if (this.trigger?.isConnected) this.trigger.focus();
-    this.trigger = null;
+  function closed() {
+    setHistory(null);
+    if (opener.current?.isConnected) opener.current.focus();
+    opener.current = null;
   }
 
-  render({services}, {users, error, updated, loading, history}) {
-    const status = error ? 'Unable to load traffic: ' + error
-      : updated ? 'Updated ' + updated + '. Rolling counters from mita.'
-      : 'Traffic counters are reported by mita per authenticated user.';
-    return html`<section class="card">
-        <div class="card-header">
-          <div><h2>Traffic</h2><p class="card-subtitle">Per-user transfer totals and last activity. Refreshes every 30 seconds.</p></div>
-          <${Button} variant="secondary" busy=${loading}
-            onClick=${() => this.refresh()}>Refresh<//>
-        </div>
-        <div class="muted traffic-updated" aria-live="polite">${status}</div>
-        <div class="table-scroll"><table class="traffic-table">
-          <thead><tr><th>User / Device</th><th>Last active</th><th>24 hours</th><th>7 days</th><th>30 days</th></tr></thead>
-          <tbody>${users?.length
-            ? users.map(user => html`<${TrafficUser} key=${user.username} user=${user} clock=${services.clock}
-                onHistory=${(trigger, user, deviceId) => this.openHistory(trigger, user, deviceId)} />`)
-            : html`<tr><td colspan="5" class="table-empty">${users ? 'No traffic data yet.' : 'Loading traffic…'}</td></tr>`}</tbody>
-        </table></div>
-      </section>
-      <${Modal} id="trafficHistoryDialog" ref=${this.dialog} className="traffic-modal"
-        labelledby="trafficHistoryTitle" onClose=${() => this.closed()}>
-        ${history && html`<${TrafficHistory} key=${history.username + '/' + history.initial}
-          username=${history.username} devices=${history.devices} initial=${history.initial} readHistory=${services.readHistory}
-          close=${() => this.dialog.current?.close()} />`}
-      <//>`;
-  }
+  const status = error ? 'Unable to load traffic: ' + (error.message || String(error))
+    : updated ? 'Updated ' + updated + '. Rolling counters from mita.'
+    : 'Traffic counters are reported by mita per authenticated user.';
+  return html`<section class="card">
+      <div class="card-header">
+        <div><h2>Traffic</h2><p class="card-subtitle">Per-user transfer totals and last activity. Refreshes every 30 seconds.</p></div>
+        <${Button} variant="secondary" busy=${loading}
+          onClick=${refresh}>Refresh<//>
+      </div>
+      <div class="muted traffic-updated" aria-live="polite">${status}</div>
+      <div class="table-scroll"><table class="traffic-table">
+        <thead><tr><th>User / Device</th><th>Last active</th><th>24 hours</th><th>7 days</th><th>30 days</th></tr></thead>
+        <tbody>${users?.length
+          ? users.map(user => html`<${TrafficUser} key=${user.username} user=${user} clock=${services.clock}
+              onHistory=${openHistory} />`)
+          : html`<tr><td colspan="5" class="table-empty">${users ? 'No traffic data yet.' : error ? 'Traffic unavailable.' : 'Loading traffic…'}</td></tr>`}</tbody>
+      </table></div>
+    </section>
+    <${Modal} id="trafficHistoryDialog" modalRef=${dialog} className="traffic-modal"
+      labelledby="trafficHistoryTitle" onClose=${closed}>
+      ${history && html`<${TrafficHistory} key=${history.username + '/' + history.initial}
+        username=${history.username} devices=${history.devices} initial=${history.initial} readHistory=${services.readHistory}
+        close=${() => dialog.current?.close()} />`}
+    <//>`;
 }
 
 const DEFAULT_SERVICES = {
@@ -270,11 +247,11 @@ export class MitaTraffic extends PreactElement {
   #view = createRef();
 
   refresh() {
-    return this.#view.current ? this.#view.current.refresh() : Promise.resolve();
+    return this.#view.current ? this.#view.current() : Promise.resolve();
   }
 
   view({services}) {
-    return html`<${TrafficView} ref=${this.#view} services=${{...DEFAULT_SERVICES, ...services}} />`;
+    return html`<${TrafficView} refreshRef=${this.#view} services=${{...DEFAULT_SERVICES, ...services}} />`;
   }
 }
 

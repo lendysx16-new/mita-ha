@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import {installDom, fire} from './dom_shim.mjs';
 
 const document = installDom();
+const {options} = await import('../mita/web/assets/vendor/preact.mjs');
+options.requestAnimationFrame = queueMicrotask;
 const {hysteriaStatus, logDbStatus, backupStatus} = await import('../mita/web/assets/settings.mjs');
 
 const tick = () => new Promise(resolve => setTimeout(resolve, 0));
@@ -134,4 +136,38 @@ test('a failed save keeps the draft and reports the error', async () => {
   await tick();
   assert.deepEqual(toasts.at(-1), ['invalid hostname', 'error']);
   assert.equal(field(view, 'public_mieru_host').value, 'bad host');
+});
+
+test('a committed save closes the form without masking a refresh warning', async () => {
+  const {view, toasts} = await mount({saveSettings: async () => false});
+  await edit(view, 'connection');
+  fire(forms(view)[0], 'submit', {preventDefault() {}});
+  await tick();
+  await tick();
+  assert.deepEqual(toasts, []);
+  assert.equal(view.querySelector('dialog').open, false);
+});
+
+test('two submits in the same tick save only once', async () => {
+  const {view, calls} = await mount();
+  await edit(view, 'connection');
+  const form = forms(view)[0];
+  fire(form, 'submit', {preventDefault() {}});
+  fire(form, 'submit', {preventDefault() {}});
+  await tick();
+  await tick();
+  assert.equal(calls.length, 1);
+});
+
+test('overlapping status refreshes share requests and report failures independently', async () => {
+  let reads = 0;
+  const {view} = await mount({
+    readLogDb: async () => { reads++; throw new Error('offline'); },
+    readBackup: async () => ({status: {enabled: true, connected: true, backup_count: 7}}),
+  });
+  await Promise.all([view.refreshStatuses(), view.refreshStatuses()]);
+  await tick();
+  assert.equal(reads, 1);
+  assert.match(view.innerHTML, /Unable to read PostgreSQL status: offline/);
+  assert.match(view.innerHTML, /7 backups saved/);
 });

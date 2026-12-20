@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import {installDom, fire} from './dom_shim.mjs';
 
 const document = installDom();
+const {options} = await import('../mita/web/assets/vendor/preact.mjs');
+options.requestAnimationFrame = queueMicrotask;
 const {accessBadges, filterUsers, lastRefresh, avatarTone} = await import('../mita/web/assets/users.mjs');
 
 const rows = view => view.querySelector('tbody').querySelectorAll('tr');
@@ -171,4 +173,18 @@ test('canceling Add user discards the draft without a mutation', async () => {
   fire(view.querySelector('button.btn[aria-expanded="false"]'), 'click');
   await tick();
   assert.equal(view.querySelector('input[name="username"]').value, '');
+});
+
+test('two immediate submissions create only one account', async () => {
+  let calls = 0;
+  const view = await mount({createUser: async () => { calls++; return {user: {username: 'carol'}}; }});
+  fire(view.querySelector('button.btn[aria-expanded="false"]'), 'click');
+  await tick();
+  const form = view.querySelector('form');
+  fire(form.querySelector('input[name="username"]'), 'input', {value: 'carol'});
+  await tick();
+  fire(form, 'submit', {preventDefault() {}});
+  fire(form, 'submit', {preventDefault() {}});
+  await tick();
+  assert.equal(calls, 1);
 });

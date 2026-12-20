@@ -1,33 +1,34 @@
 // Shared native-dialog wrapper for Preact views. `children` is the content slot.
 // All dialogs use the same Escape, backdrop, close and focus behavior.
-import {Component, createRef} from './vendor/preact.mjs';
+import {useImperativeHandle, useRef} from './vendor/hooks.mjs';
 import {html} from './ui.mjs';
 
-export class Modal extends Component {
-  dialog = createRef();
-  backdropDown = false;
+export function Modal({modalRef, id, className = '', labelledby, describedby, onClose, children}) {
+  const dialog = useRef(null);
+  const backdropDown = useRef(false);
 
-  showModal() {
-    if (!this.dialog.current) return;
-    this.dialog.current.returnValue = '';
-    this.dialog.current.showModal();
+  function close(value) {
+    if (!dialog.current) return;
+    if (value !== undefined) dialog.current.returnValue = value;
+    dialog.current.close();
   }
 
-  close(value) {
-    if (!this.dialog.current) return;
-    if (value !== undefined) this.dialog.current.returnValue = value;
-    this.dialog.current.close();
-  }
+  useImperativeHandle(modalRef, () => ({
+    showModal() {
+      if (!dialog.current) return;
+      backdropDown.current = false;
+      dialog.current.returnValue = '';
+      dialog.current.showModal();
+    },
+    close,
+    get returnValue() { return dialog.current?.returnValue || ''; },
+  }), []);
 
-  get returnValue() { return this.dialog.current?.returnValue || ''; }
-
-  render({id, className = '', labelledby, describedby, onClose, children}) {
-    return html`<dialog id=${id} ref=${this.dialog} class=${'mita-modal ' + className}
-      aria-labelledby=${labelledby} aria-describedby=${describedby} onClose=${onClose}
-      onMouseDown=${event => { this.backdropDown = event.target === event.currentTarget; }}
-      onClick=${event => {
-        if (this.backdropDown && event.target === event.currentTarget) this.close();
-        this.backdropDown = false;
-      }}>${children}</dialog>`;
-  }
+  return html`<dialog id=${id} ref=${dialog} class=${'mita-modal ' + className}
+    aria-labelledby=${labelledby} aria-describedby=${describedby} onClose=${onClose}
+    onMouseDown=${event => { backdropDown.current = event.target === event.currentTarget; }}
+    onClick=${event => {
+      if (backdropDown.current && event.target === event.currentTarget) close();
+      backdropDown.current = false;
+    }}>${children}</dialog>`;
 }

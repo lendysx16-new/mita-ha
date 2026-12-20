@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import {installDom, fire} from './dom_shim.mjs';
 
 const document = installDom();
+const {options} = await import('../mita/web/assets/vendor/preact.mjs');
+options.requestAnimationFrame = queueMicrotask;
 const {buildPolicy, geoLabel, policySummary, uniqueLines} = await import('../mita/web/assets/routing.mjs');
 const tick = () => new Promise(resolve => setTimeout(resolve, 0));
 
@@ -64,12 +66,12 @@ test('policy helpers preserve names, labels, deduplication and no-proxy policies
   assert.throws(() => buildPolicy({...edit, domains: '', geoUrls: ''}, existing), /Add a domain/);
 });
 
-test('Tabler routing list escapes policy names and renders generated route, status, and target', async () => {
+test('Routing board escapes policy names and renders generated route, status, and target', async () => {
   const {view} = await mount({restartPending: true});
-  assert.match(view.innerHTML, /avatar-tone-/);
+  assert.equal(view.querySelectorAll('textarea.ob-list').length, 2);
   assert.match(view.innerHTML, /Видео &lt;b&gt;/);
   assert.doesNotMatch(view.innerHTML, /Видео <b>/);
-  assert.match(view.textContent, /2 domains · 1 network · geosite:youtube \(10 entries\)/);
+  assert.match(view.innerHTML, /2 domains · 1 network · geosite:youtube \(10 entries\)/);
   assert.match(view.textContent, /Unnamed policy/);
   assert.match(view.textContent, /Block/);
   assert.match(view.textContent, /needs a restart/);
@@ -205,4 +207,72 @@ test('final target, restart, and backdrop close use injected services', async ()
   await tick();
   assert.equal(dialog.open, false);
   assert.equal(calls.some(call => call[0] === 'egress'), false);
+});
+
+test('a reordered policy cannot be overwritten by a stale editor', async () => {
+  const {view, calls} = await mount();
+  fire(button(view, 'Edit'), 'click');
+  await tick();
+  const dialog = policyDialog(view);
+  fire(dialog.querySelector('input[name="name"]'), 'input', {value: 'Draft'});
+  view.egress = {...view.egress, rules: [...view.egress.rules].reverse()};
+  await tick();
+  fire(dialog.querySelector('form'), 'submit');
+  await tick();
+  assert.equal(dialog.open, true);
+  assert.equal(dialog.querySelector('input[name="name"]').value, 'Draft');
+  assert.equal(calls.some(([type]) => type === 'egress'), false);
+  assert.match(calls.at(-1)[1], /policy changed/);
+});
+
+test('double submit writes the policy once', async () => {
+  const {view, calls} = await mount();
+  fire(button(view, 'Edit'), 'click');
+  await tick();
+  const form = policyDialog(view).querySelector('form');
+  fire(form, 'submit');
+  fire(form, 'submit');
+  await tick();
+  assert.equal(calls.filter(([type]) => type === 'egress').length, 1);
+});
+
+test('one target can serve multiple independent policies', async () => {
+  const other = {...rule, name: 'AI', domainNames: ['ai.example']};
+  const {view, calls} = await mount({egress: {proxies: [], rules: [rule, other]}});
+  const cards = view.querySelectorAll('article.ob-card');
+  assert.equal(cards.length, 2);
+  assert.equal(cards[0].querySelectorAll('textarea').length, 1);
+  fire(cards[0].querySelector('.ob-target'), 'click');
+  await tick();
+  fire(cards[0].querySelectorAll('input')[1], 'change', {checked: true});
+  await tick();
+  fire(button(cards[0], 'Save'), 'click');
+  await tick();
+  const saved = calls.find(([kind]) => kind === 'egress')[1].rules;
+  assert.deepEqual(saved[0], {...rule, proxyNames: ['Германия']});
+  assert.deepEqual(saved[1], other);
+});
+
+test('one destination field separates domains, Geo tags, IPs and CIDR without losing the target', async () => {
+  const {view, calls} = await mount();
+  const card = view.querySelector('article.ob-card');
+  fire(card.querySelector('textarea'), 'input', {value: 'one.example\ngeosite:youtube\ngeoip:google\n192.0.2.1\n192.0.2.1/32\n2001:db8::1\none.example'});
+  await tick();
+  fire(button(card, 'Save list'), 'click');
+  await tick();
+  const saved = calls.find(([kind]) => kind === 'egress')[1].rules[0];
+  assert.deepEqual(saved, {...rule, domainNames: ['one.example'], ipRanges: ['192.0.2.1/32', '2001:db8::1/128'],
+    geoUrls: ['geosite:youtube', 'geoip:google']});
+});
+
+test('drop inserts a policy without reversing the remaining policies', async () => {
+  const rules = [rule, {...rule, name: 'B'}, {...rule, name: 'C'}];
+  const {view, calls} = await mount({egress: {rules}});
+  const cards = view.querySelectorAll('article.ob-card');
+  const event = new CustomEvent('dragstart', {bubbles: true});
+  event.dataTransfer = {setData() {}};
+  cards[0].querySelector('.ob-grip').dispatchEvent(event);
+  fire(cards[2], 'drop');
+  await tick();
+  assert.deepEqual(calls.find(([kind]) => kind === 'egress')[1].rules, [rules[1], rules[2], rules[0]]);
 });

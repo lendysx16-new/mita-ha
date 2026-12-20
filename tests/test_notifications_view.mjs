@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import {installDom, fire} from './dom_shim.mjs';
 
 const document = installDom();
+const {options} = await import('../mita/web/assets/vendor/preact.mjs');
+options.requestAnimationFrame = queueMicrotask;
 await import('../mita/web/assets/notifications.mjs');
 
 const tick = () => new Promise(resolve => setTimeout(resolve, 0));
@@ -147,4 +149,57 @@ test('Cancel dismisses channel editor without saving secrets or drafts', async (
 test('the Telegram summary counts chats, including a legacy single chat_id', async () => {
   const {view} = await mount({telegramSettings: async () => ({enabled: true, has_bot_token: true, chat_id: '-100123', outbound: ''})});
   assert.match(view.textContent, /1 chat · via Direct/);
+});
+
+test('retrying Telegram keeps the SMTP draft and does not reload SMTP', async () => {
+  let offline = true;
+  const {view, calls} = await mount({telegramSettings: async () => {
+    if (offline) throw new Error('offline');
+    return TELEGRAM;
+  }});
+  assert.equal(cards(view).length, 1);
+  const form = await edit(view, 0);
+  fire(form.querySelector('[name="host"]'), 'input', {value: 'draft.example'});
+  await tick();
+  view.outbounds = ['new'];
+  offline = false;
+  await view.load();
+  await tick();
+  assert.equal(cards(view).length, 2);
+  assert.equal(view.querySelector('[name="host"]').value, 'draft.example');
+  assert.equal(calls.filter(([key]) => key === 'smtpSettings').length, 1);
+});
+
+test('double clicking the test action sends one message', async () => {
+  const {view, calls} = await mount();
+  const send = button(cards(view)[0], 'Send test to saved chats');
+  fire(send, 'click');
+  fire(send, 'click');
+  await tick();
+  assert.equal(calls.filter(([key]) => key === 'testTelegram').length, 1);
+});
+
+test('a failed save keeps edits and allows a deliberate retry', async () => {
+  let attempts = 0;
+  const {view, toasts} = await mount({saveTelegram: async body => {
+    attempts++;
+    if (attempts === 1) throw new Error('save failed');
+    return {...TELEGRAM, chat_ids: body.chat_ids};
+  }});
+  const form = await edit(view, 0);
+  fire(form.querySelector('[name="chat_ids"]'), 'input', {value: '@draft'});
+  await tick();
+  fire(form, 'submit');
+  fire(form, 'submit');
+  await tick();
+  await tick();
+  assert.equal(attempts, 1);
+  assert.deepEqual(toasts.at(-1), ['save failed', 'error']);
+  assert.equal(view.querySelector('[name="chat_ids"]').value, '@draft');
+  fire(form, 'submit');
+  await tick();
+  await tick();
+  assert.equal(attempts, 2);
+  assert.equal(view.querySelector('form'), null);
+  assert.match(view.textContent, /1 chat · via gone/);
 });

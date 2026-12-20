@@ -314,18 +314,72 @@ dialog form.modal-form, dialog form.user-modal-form { display: block; padding: 0
 .outbound-modal details summary { cursor: pointer; font-weight: 600; }
 .outbound-modal details .form-grid { margin-top: 14px; }
 .outbound-modal textarea { resize: vertical; font: 12px/1.5 var(--mono); }
-.outbound-cell { gap: 12px; max-width: 100%; }
-.outbound-table { table-layout: fixed; }
-.outbound-table th:nth-child(1) { width: 28%; }
-.outbound-table th:nth-child(2) { width: 10%; }
-.outbound-table th:nth-child(3) { width: 18%; }
-.outbound-table th:nth-child(4) { width: 14%; }
-.outbound-table th:nth-child(5) { width: 10%; }
-.outbound-table th:nth-child(6) { width: 20%; }
-.outbound-table td { min-width: 0; overflow-wrap: anywhere; }
-.routing-table.outbound-table td:first-child, .routing-table.outbound-table .row-actions { white-space: normal; }
-.outbound-table td code { max-width: 100%; }
-.outbound-table .device-meta { display: block; font-size: 11px; font-weight: 450; }
+mita-routing > .settings-stack { max-width:none }
+mita-outbounds { display: block; min-width: 0; }
+.ob-board { margin: 18px 0; display: grid; grid-template-columns:minmax(0,1fr); gap: 14px; }
+.ob-top, .ob-head, .ob-line, .ob-foot, .ob-tools, .ob-summary { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.ob-top, .ob-foot { flex-wrap: wrap; justify-content: space-between; }
+.ob-card { background: var(--card); border: 1px solid var(--border); padding: 16px 22px; border-radius: var(--radius); }
+.ob-card:focus { border-color: var(--ring); }
+.ob-summary, .ob-tool, .ob-target { border: 0; color: inherit; background: none; padding: 0; border-radius: var(--radius-sm); }
+.ob-summary { text-align: left; flex: 1; flex-wrap: wrap; min-height: 34px; overflow-wrap: anywhere; gap: 9px; }
+.ob-summary strong, .ob-line strong { font-size: 14px; font-weight: 650; overflow-wrap: anywhere; }
+.ob-summary code, .ob-health, .ob-note, .ob-foot, .ob-links { font-size: 12px; color: var(--muted-foreground); overflow-wrap: anywhere; }
+.ob-summary code { background: none; padding: 0; }
+.ob-chevron { width: 16px; height: 16px; color: var(--muted-foreground); flex: none; }
+.ob-summary[aria-expanded=true] .ob-chevron { transform: rotate(90deg); }
+.ob-dot { width: 7px; height: 7px; background: var(--border); border-radius: 50%; flex: none; margin-right: 4px; }
+.ob-dot[data-state=ok] { background: var(--success); box-shadow: 0 0 0 3px color-mix(in srgb, var(--success) 18%, transparent); }
+.ob-dot[data-state=error] { background: var(--destructive); }
+.ob-badge { white-space: normal; overflow-wrap: anywhere; }
+.ob-health { max-width: 32%; }
+.ob-note { margin-top: 9px; }
+.ob-tools { flex: none; gap: 4px; margin-left: auto; }
+.ob-tool { display: grid; place-items: center; width: 32px; height: 32px; color: var(--muted-foreground); }
+.ob-tool svg { width: 16px; height: 16px; }
+.ob-tool:disabled, .ob-target:disabled { cursor: not-allowed; opacity: .5; }
+.ob-tool:hover:enabled, .ob-target:hover:enabled { color: var(--foreground); background: var(--accent); }
+.ob-summary:hover strong { color: var(--muted-foreground); }
+.ob-delete:hover:enabled { color: var(--destructive); background: var(--destructive-muted); }
+.ob-panel { margin: 12px -22px 0; border-top: 1px solid var(--border); padding: 12px 22px 0; }
+.ob-line { margin-bottom: 8px; flex-wrap: wrap; gap: 8px; }
+.ob-line strong { font-size: 12px; font-weight: 590; }
+.ob-panel textarea.ob-list { width: 100%; min-height: 118px; resize: vertical; display: block; background: var(--card); border: 1px solid var(--input); color: var(--foreground); font: 12px/1.5 var(--mono); padding: 9px 11px; border-radius: var(--radius-sm); white-space: pre-wrap; overflow-wrap:anywhere; }
+.ob-list:hover { border-color: var(--ring); }
+.ob-panel textarea.ob-list:focus { border-color: var(--ring); outline: 2px solid color-mix(in srgb, var(--ring) 18%, transparent); outline-offset: 0; }
+.ob-foot { margin-top: 10px; }
+.ob-foot b { color: var(--foreground); font-weight: 600; }
+.ob-unsaved, .ob-foot [role=alert] { color: var(--warning); font-size: 12px; }
+.ob-policies .ob-head { flex-wrap: wrap; gap: 8px; }
+.ob-policies .ob-summary { flex: 0 1 auto; max-width: 100%; }
+.ob-policies .ob-head > .ob-tools { margin-left: 0; }
+.ob-policies .ob-card { position: relative; }
+.ob-grip { cursor: grab; color: var(--muted-foreground); font-size: 20px; user-select: none; }
+.ob-picker { display: flex; min-width: 0; max-width: 100%; }
+.ob-target { display: flex; align-items: center; gap: 8px; color: var(--muted-foreground); padding: 4px; max-width: 100%; }
+.ob-target svg { flex: none; }
+.ob-menu { position: absolute; z-index: 5; left: 12px; top: 55px; width: min(340px, calc(100% - 24px)); background: var(--popover); border: 1px solid var(--border); border-radius: var(--radius); padding: 16px; box-shadow: 0 8px 24px rgba(0,0,0,.14); }
+.ob-options { margin-top: 10px; max-height: min(260px,45vh); overflow: auto; border-block: 1px solid var(--border); padding: 6px 0; }
+.ob-options label { display: flex; flex-direction: row; align-items: center; gap: 10px; padding: 10px; border-radius: var(--radius-sm); cursor: pointer; overflow-wrap: anywhere; }
+.ob-options label:hover, .ob-options label:has(:checked) { background: var(--accent); }
+.ob-options input[type=radio] { appearance: auto; width: 16px; height: 16px; min-height: 0; flex: none; margin: 0; padding: 0; accent-color: var(--primary); }
+.ob-options .ob-dot { margin-left: auto; }
+.ob-links { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 9px; }
+.ob-links button { white-space: normal; overflow-wrap: anywhere; }
+@media (max-width: 700px) {
+  .ob-card { padding: 12px; }
+  .ob-head { flex-wrap:wrap; gap: 6px; }
+  .ob-summary { flex: 1 0 100%; }
+  .ob-summary code { flex-basis: 100%; margin-left: 20px; }
+  .ob-health { max-width: 55%; }
+  .ob-panel { margin: 6px -12px 0; padding: 8px 12px 0; }
+  .ob-panel textarea.ob-list { font-size: 16px; }
+  .ob-tool { width: 38px; height: 38px; }
+  .ob-grip { display: none; }
+  .ob-policies .ob-head > .ob-tools { margin-left: auto; }
+}
+
+
 @media (max-width: 700px) {
   .modal-header, .modal-footer, .outbound-modal .modal-content, .routing-modal .modal-content,
   .settings-modal .modal-content, .user-modal .modal-content { padding: 15px; }
@@ -410,18 +464,6 @@ dialog form.modal-form, dialog form.user-modal-form { display: block; padding: 0
 .routing-modal .modal-content { padding: 22px; }
 .routing-modal textarea { width: 100%; min-width: 0; border: 1px solid var(--input); border-radius: var(--radius-sm); background: var(--card); padding: 9px 11px; font: 12px/1.5 var(--mono); resize: vertical; }
 .editor-actions { display: flex; justify-content: flex-end; gap: 8px; }
-.routing-table td:first-child { white-space: nowrap; }
-.routing-table .row-actions { white-space: nowrap; }
-.routing-table .row-actions .btn + .btn { margin-left: 4px; }
-.routing-table:not(.outbound-table) { table-layout: fixed; }
-.routing-table:not(.outbound-table) th:nth-child(1) { width: 4%; }
-.routing-table:not(.outbound-table) th:nth-child(2) { width: 24%; }
-.routing-table:not(.outbound-table) th:nth-child(3) { width: 26%; }
-.routing-table:not(.outbound-table) th:nth-child(4) { width: 22%; }
-.routing-table:not(.outbound-table) th:nth-child(5) { width: 24%; }
-.routing-table:not(.outbound-table) .user-cell-name { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow: hidden; overflow-wrap: anywhere; }
-.routing-table:not(.outbound-table) .target-badge { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; max-width: 100%; white-space: normal; overflow: hidden; overflow-wrap: anywhere; line-height: 1.4; }
-.routing-table:not(.outbound-table) .row-actions { white-space: normal; }
 .list-preview { display: block; max-width: 360px; margin-top: 2px; color: var(--muted-foreground); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .target-badge { font-family: var(--mono); font-weight: 560; }
 .health { display: inline-flex; align-items: baseline; gap: 7px; color: var(--muted-foreground); }
@@ -495,8 +537,8 @@ const BASE_URL = (() => {
   if (!url.pathname.endsWith('/')) url.pathname += '/';
   return url;
 })();
-async function request(path, {method = 'GET', body} = {}) {
-  const opts = {method, cache: 'no-store', headers: {}};
+async function request(path, {method = 'GET', body, signal} = {}) {
+  const opts = {method, signal, cache: 'no-store', headers: {}};
   // The backend requires a JSON media type on every mutation (CSRF protection).
   if (method !== 'GET') opts.headers['Content-Type'] = 'application/json';
   if (body !== undefined) opts.body = JSON.stringify(body);
@@ -508,7 +550,7 @@ async function request(path, {method = 'GET', body} = {}) {
 }
 const userPath = (username, ...rest) => ['api/users', username, ...rest].map((p, i) => i ? encodeURIComponent(p) : p).join('/');
 const api = {
-  state: () => request('api/state'),
+  state: signal => request('api/state', {signal}),
   traffic: () => request('api/traffic'),
   deviceTraffic: (username, id) => request(userPath(username, 'devices', id, 'traffic')),
   userTraffic: username => request(userPath(username, 'traffic')),
@@ -558,9 +600,15 @@ async function run(button, task) {
 /** run() followed by a state reload; re-rendering happens after the button is released. */
 async function mutate(button, task, success) {
   if (!await run(button, task)) return false;
-  try { await load(); } catch (e) { toast('Saved, but reloading failed: ' + e.message, 'error'); return true; }
-  if (success) toast(success);
+  if (await reloadAfterSave() && success) toast(success);
   return true;
+}
+async function reloadAfterSave(action = 'Saved') {
+  try { await load({fresh: true}); return true; }
+  catch (error) {
+    toast(action + ', but reloading failed: ' + error.message, 'error');
+    return false;
+  }
 }
 function confirmAction(title, text, action = 'Confirm') {
   const dialog = $('#confirmDialog');
@@ -704,8 +752,7 @@ function renderUsers() {
     clock: {parseTime, displayTime, displayRelativeTime},
     createUser: async body => {
       const result = await api.createUser(body);
-      await refreshState();
-      return result;
+      return {...result, refreshed: await reloadAfterSave()};
     },
     copyText, toast,
   };
@@ -723,7 +770,7 @@ function renderUserDetail() {
       updateUser: api.updateUser, resetPassword: api.resetPassword, rotateToken: api.rotateToken,
       deleteUser: api.deleteUser, removeDevice: api.removeDevice,
     },
-    refresh: load, confirm: confirmAction, copyText, toast,
+    refresh: () => load({fresh: true}), confirm: confirmAction, copyText, toast,
   };
   view.canDelete = state.users.length > 1;
   view.user = currentUser();
@@ -754,8 +801,12 @@ function renderSettings() {
 }
 
 /* ---------- Load ---------- */
-async function load() {
-  const data = await api.state();
+const stateLoader = import(new URL('assets/admin-state.mjs', BASE_URL).href)
+  .then(({createStateLoader}) => createStateLoader(api.state, applyState));
+async function load(options) {
+  return (await stateLoader)(options);
+}
+function applyState(data) {
   state.users = data.users || [];
   state.settings = data.settings || {};
   state.outbound_enabled = data.outbound_enabled === true;
@@ -904,14 +955,21 @@ function renderOutbounds() {
   view.available = !!state.sing_box_available;
   view.services = {
     clock: {parseTime, displayTime, displayRelativeTime}, toast, confirm: confirmAction,
+    showPolicy: index => {
+      setTab('routingTab');
+      customElements.whenDefined('mita-routing').then(() => {
+        const card = $('#policy-' + index);
+        card?.focus({preventScroll: true});
+        card?.scrollIntoView({block: 'center'});
+      });
+    },
     subscription: api.outboundSubscription,
     savedSubscription: api.savedOutboundSubscription,
     savedSource: api.savedOutboundSubscriptionSource,
     testCandidate: api.testOutboundCandidate,
     saveOutbound: async (editing, name, body) => {
       const result = editing ? await api.updateOutbound(editing, body) : await api.addOutbound({name, ...body});
-      try { await load(); } catch (error) { toast('Saved, but reloading failed: ' + error.message, 'error'); }
-      return result;
+      return {...result, refreshed: await reloadAfterSave()};
     },
     test: async name => {
       const result = await api.testOutbound(name);
@@ -921,7 +979,7 @@ function renderOutbounds() {
     },
     remove: async name => {
       await api.deleteOutbound(name);
-      try { await load(); } catch (error) { toast('Deleted, but reloading failed: ' + error.message, 'error'); }
+      return reloadAfterSave('Deleted');
     },
   };
 }
@@ -959,6 +1017,7 @@ function renderRouting() {
   renderSingBoxStatus();
   renderOutbounds();
   const view = $('#routingView');
+  view.health = state.outbound_health;
   view.egress = currentEgress();
   view.outbounds = savedOutbounds().map(outbound => outbound.name);
   view.snapshots = state.settings.geo_snapshots || {};
@@ -968,7 +1027,7 @@ function renderRouting() {
   view.route = state.sing_box_route;
   view.restartPending = state.restart_pending === true;
   view.services = {
-    clock: {displayRelativeTime}, toast, confirm: confirmAction, readGeoRuleSet,
+    clock: {displayRelativeTime}, toast, copyText, confirm: confirmAction, readGeoRuleSet,
     saveEgress: (egress, success) => mutate(null, () => api.saveSettings({egress}), success + ' awgm-box applied it.'),
     saveFinal: target => mutate(null, () => api.saveSettings({routing_final: target}),
       'Everything else saved; awgm-box applied it.'),
@@ -1001,7 +1060,7 @@ function bindRouterViews() {
     readHistory: (username, deviceId) => deviceId ? api.deviceTraffic(username, deviceId) : api.userTraffic(username),
   };
   $('#settingsView').services = {
-    saveSettings: async body => { await api.saveSettings(body); await refreshState(); },
+    saveSettings: async body => { await api.saveSettings(body); return reloadAfterSave(); },
     readLogDb: api.logDbStatus, readBackup: api.backupStatus, displayTime, toast,
   };
   $('#notificationsView').services = {

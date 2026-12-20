@@ -1,0 +1,12 @@
+{
+  "dependencies": {
+    "@tanstack/preact-query": "^5.108.9",
+    "esbuild": "^0.28.2",
+    "preact": "^10.27.2"
+  },
+  "name": "mita-ha",
+  "scripts": {
+    "build": "node scripts/build-query.mjs"
+  },
+  "private": true
+}

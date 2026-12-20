@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import {installDom} from './dom_shim.mjs';
+import {installDom, fire} from './dom_shim.mjs';
 import {SubscriptionView, detectPlatform, eligibleClients, preferredClient,
   importUrl, downloadUrl, rawSubscriptionUrl, terminalCommand} from '../mita/web/assets/subscription.mjs';
 import {h, render} from '../mita/web/assets/vendor/preact.mjs';
@@ -78,5 +78,28 @@ test('the app picker lists only apps for the chosen platform and restores them o
   platform.dispatchEvent(Object.assign(new CustomEvent('change', {bubbles: true}), {}));
   await new Promise(resolve => setTimeout(resolve, 0));
   assert.deepEqual([...appOptions()].sort(), supported('windows').sort());
+  render(null, container);
+});
+
+test('copy feedback stays with the current platform and handles clipboard failures', async () => {
+  const document = installDom();
+  const container = document.createElement('div');
+  document.body.appendChild(container);
+  const pending = Promise.withResolvers();
+  let calls = 0;
+  const copy = async () => {
+    if (++calls === 1) return pending.promise;
+    throw new Error('clipboard unavailable');
+  };
+  render(h(SubscriptionView, {data: data(), browser: {userAgent: 'Android'}, copy}), container);
+  const copyButton = () => container.querySelectorAll('button').find(b => b.textContent.includes('Скопировать ссылку'));
+  fire(copyButton(), 'click');
+  fire(container.querySelectorAll('select')[1], 'change', {value: 'windows'});
+  pending.resolve(true);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(container.querySelector('.feedback'), null);
+  fire(copyButton(), 'click');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.match(container.querySelector('.feedback').textContent, /Не удалось скопировать/);
   render(null, container);
 });

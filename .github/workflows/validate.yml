@@ -85,6 +85,9 @@ jobs:
         run: go run ./cmd/ci-fixtures validate "$GITHUB_WORKSPACE"
       - name: Validate standalone admin panel and subscription page
         run: |
+          npm ci --ignore-scripts
+          npm run build
+          git diff --exit-code -- mita/web/assets/vendor
           node tests/check_source.mjs
           node --check /tmp/mita-admin.js
           node --check /tmp/mita-subscription.js

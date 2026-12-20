@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import {installDom, fire} from './dom_shim.mjs';
 
 const document = installDom();
+const {options} = await import('../mita/web/assets/vendor/preact.mjs');
+options.requestAnimationFrame = queueMicrotask;
 const {outboundUsage, protocolLabel, outboundEndpoint} = await import('../mita/web/assets/outbounds.mjs');
 const tick = () => new Promise(resolve => setTimeout(resolve, 0));
 const health = {ok: true, latency_ms: 21, checked_at: '2026-11-30T11:00:00Z'};
@@ -37,13 +39,13 @@ async function mount(options = {}) {
 
 const button = (root, name) => root.querySelectorAll('button').find(item => item.textContent.trim() === name);
 
-test('Tabler-style outbound cells render health and usage without leaking credentials', async () => {
+test('Outbound cards render health and usage without leaking credentials', async () => {
   const {view} = await mount();
   assert.equal(outboundUsage(saved.name, [{action: 'PROXY', proxyNames: [saved.name]}]).policies, 1);
   assert.equal(protocolLabel({type: 'vless', tls: {reality: {enabled: true}}}), 'VLESS REALITY');
   assert.equal(outboundEndpoint({type: 'awg', peers: [{address: 'vpn.example', port: 443}]}), 'vpn.example:443');
-  assert.match(view.innerHTML, /<table class="routing-table outbound-table">/);
-  assert.match(view.innerHTML, /avatar-tone-/);
+  assert.equal(view.querySelectorAll("article.ob-card").length, 1);
+  assert.equal(view.querySelectorAll(".ob-dot").length, 1);
   assert.match(view.innerHTML, /nl\.example:443/);
   assert.match(view.innerHTML, /1 policy/);
   assert.match(view.innerHTML, /OK · 21 ms/);
@@ -187,4 +189,55 @@ test('backdrop closes the editor without saving', async () => {
   await tick();
   assert.equal(dialog.open, false);
   assert.equal(calls.some(call => call[0] === 'saveOutbound'), false);
+});
+
+test('late subscription credentials never overwrite a URL typed in the editor', async () => {
+  const pending = Promise.withResolvers();
+  const {view} = await mount({services: {savedSource: () => pending.promise}});
+  view.open(saved.name);
+  await tick();
+  const url = view.querySelector('input[name="url"]');
+  fire(url, 'input', {value: 'https://new.example/sub'});
+  pending.resolve({url: 'https://old.example/sub', headers: 'old credentials'});
+  await tick();
+  assert.equal(url.value, 'https://new.example/sub');
+  assert.equal(view.querySelector('textarea[name="headers"]').value, '');
+});
+
+test('changing the source invalidates an in-flight server list', async () => {
+  const pending = Promise.withResolvers();
+  const {view} = await mount({services: {subscription: () => pending.promise}});
+  view.open();
+  await tick();
+  const url = view.querySelector('input[name="url"]');
+  fire(url, 'input', {value: 'https://first.example/sub'});
+  await tick();
+  fire(button(view, 'Load servers'), 'click');
+  await tick();
+  fire(url, 'input', {value: 'https://second.example/sub'});
+  pending.resolve({servers: [{name: 'stale-node', groups: []}]});
+  await tick();
+  assert.doesNotMatch(view.querySelector('dialog').textContent, /stale-node|1 server loaded/);
+  assert.equal(button(view, 'Load servers').disabled, false);
+});
+
+test('duplicate saves run once and cannot close a different editor', async () => {
+  const pending = Promise.withResolvers();
+  let writes = 0;
+  const {view} = await mount({services: {saveOutbound: () => { writes++; return pending.promise; }}});
+  view.open(saved.name);
+  await tick();
+  const dialog = view.querySelector('dialog');
+  const form = dialog.querySelector('form');
+  fire(form, 'submit');
+  fire(form, 'submit');
+  await tick();
+  assert.equal(writes, 1);
+  fire(button(dialog, 'Cancel'), 'click');
+  await tick();
+  view.open();
+  await tick();
+  pending.resolve({outbound: saved});
+  await tick();
+  assert.equal(dialog.open, true);
 });

@@ -1,5 +1,6 @@
 // Shared pieces for the admin panel's Preact views.
-import {Component, h, render} from './vendor/preact.mjs';
+import {useState} from './vendor/hooks.mjs';
+import {h, render} from './vendor/preact.mjs';
 import htm from './vendor/htm.mjs';
 
 export const html = htm.bind(h);
@@ -52,16 +53,13 @@ export class PreactElement extends HTMLElement {
 }
 
 /** A timestamp shown as relative time; clicking switches to the absolute time and back. */
-export class TimeToggle extends Component {
-  state = {absolute: false};
-
-  render({value, clock}, {absolute}) {
-    if (clock.parseTime(value) === null) return value && value !== '-' ? value : '—';
-    return html`<button type="button" class="timestamp-toggle"
-      title=${absolute ? 'Show relative time' : clock.displayTime(value)}
-      onClick=${event => { event.stopPropagation(); this.setState(state => ({absolute: !state.absolute})); }}
-    >${absolute ? clock.displayTime(value) : clock.displayRelativeTime(value)}</button>`;
-  }
+export function TimeToggle({value, clock}) {
+  const [absolute, setAbsolute] = useState(false);
+  if (clock.parseTime(value) === null) return value && value !== '-' ? value : '—';
+  return html`<button type="button" class="timestamp-toggle"
+    title=${absolute ? 'Show relative time' : clock.displayTime(value)}
+    onClick=${event => { event.stopPropagation(); setAbsolute(previous => !previous); }}
+  >${absolute ? clock.displayTime(value) : clock.displayRelativeTime(value)}</button>`;
 }
 
 export const FALLBACK_CLOCK = {parseTime: () => null, displayTime: String, displayRelativeTime: String};

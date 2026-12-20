@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
+import {createStateLoader} from '../mita/web/assets/admin-state.mjs';
 
 const html = fs.readFileSync(new URL('../mita/web/admin.html', import.meta.url), 'utf8');
 const routerSource = fs.readFileSync(new URL('../mita/web/assets/router.mjs', import.meta.url), 'utf8');
@@ -31,16 +32,9 @@ test('overview is a compact directory, while account actions are on user detail'
 
 test('Outbounds and Routing use available desktop width without clipping table actions', () => {
   assert.match(html, /#outboundsTab\.settings-stack, #routingTab\.settings-stack \{ max-width: none; \}/);
-  assert.match(html, /\.outbound-table \{ table-layout: fixed; \}/);
-  assert.match(html, /\.routing-table\.outbound-table td:first-child, \.routing-table\.outbound-table \.row-actions \{ white-space: normal; \}/);
-  assert.match(html, /\.outbound-table td code \{ max-width: 100%; \}/);
-});
-
-test('Routing policy names wrap instead of being truncated in a narrow column', () => {
-  assert.match(html, /\.routing-table:not\(\.outbound-table\) \{ table-layout: fixed; \}/);
-  assert.match(html, /\.routing-table:not\(\.outbound-table\) th:nth-child\(4\) \{ width: 22%; \}/);
-  assert.match(html, /\.routing-table:not\(\.outbound-table\) \.user-cell-name \{[^}]*-webkit-line-clamp: 2;/);
-  assert.match(html, /\.routing-table:not\(\.outbound-table\) \.target-badge \{[^}]*white-space: normal;/);
+  assert.match(html, /\.ob-board \{[^}]*grid-template-columns:minmax\(0,1fr\)/);
+  assert.match(html, /\.ob-head \{ flex-wrap:wrap/);
+  assert.match(html, /\.ob-panel textarea\.ob-list \{[^}]*overflow-wrap:anywhere/);
 });
 
 function setup(overrides = {}) {
@@ -76,7 +70,7 @@ function setup(overrides = {}) {
     querySelectorAll() { return []; },
   };
   const ctx = vm.createContext({
-    document,
+    document, createStateLoader,
     navigator: { languages: ['en-US'], clipboard: { async writeText(v) { ctx.copied = v; } } },
     location: { href: 'http://127.0.0.1:8098/' },
     fetch: async url => ({ ok: true, json: async () =>
@@ -107,7 +101,9 @@ function setup(overrides = {}) {
     const tab = Object.keys(paths).find(key => key !== 'userDetailTab' && paths[key] === slug) || 'usersTab';
     return {tab: !enabled && ['outboundsTab', 'routingTab'].includes(tab) ? 'usersTab' : tab, username: null};
   };
-  vm.runInContext(script, ctx, {filename:'admin.html'});
+  // The VM has no browser module loader. Supply the real state module.
+  const source = script.replace("import(new URL('assets/admin-state.mjs', BASE_URL).href)", 'Promise.resolve({createStateLoader})');
+  vm.runInContext(source, ctx, {filename:'admin.html'});
   return { ctx, element, state };
 }
 
@@ -521,4 +517,52 @@ test('outbound subscription APIs remain available to the Preact view', async () 
     '/api/outbounds/%F0%9F%87%B3%F0%9F%87%B1%20%D0%9D%D0%B8%D0%B4%D0%B5%D1%80%D0%BB%D0%B0%D0%BD%D0%B4%D1%8B/subscription',
     '/api/outbounds/nl/subscription/source', '/api/outbound-candidate/test',
   ]);
+});
+
+test('older state responses cannot overwrite a newer refresh', async () => {
+  const {ctx, element, state} = setup();
+  await new Promise(resolve => setImmediate(resolve));
+  const pending = Promise.withResolvers();
+  const fetch = ctx.fetch;
+  ctx.fetch = () => pending.promise;
+  const old = ctx.load();
+  await new Promise(resolve => setImmediate(resolve));
+  ctx.fetch = fetch;
+  await ctx.load({fresh: true});
+  pending.resolve({ok: true, json: async () => ({users: []})});
+  await old;
+  assert.equal(element('#usersView').users, state.users);
+});
+
+test('settings distinguish a committed save from a failed reload', async () => {
+  const {ctx, element} = setup();
+  await new Promise(resolve => setImmediate(resolve));
+  ctx.fetch = async (_, options) => {
+    if (options.method === 'PUT') return {ok: true, json: async () => ({})};
+    throw new Error('offline');
+  };
+  assert.equal(await element('#settingsView').services.saveSettings({log_level: 'INFO'}), false);
+  assert.equal(element('#msg').textContent, 'Saved, but reloading failed: offline');
+  assert.equal(element('#msg').dataset.kind, 'error');
+});
+
+test('polls share a request and a write supersedes it for every caller', async () => {
+  const calls = [];
+  const applied = [];
+  const load = createStateLoader(signal => {
+    const pending = Promise.withResolvers();
+    calls.push({signal, ...pending});
+    return pending.promise;
+  }, data => applied.push(data));
+  const first = load();
+  const second = load();
+  assert.equal(calls.length, 1);
+  const saved = load({fresh: true});
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0].signal.aborted, true);
+  calls[1].resolve('current');
+  await Promise.all([first, second, saved]);
+  calls[0].resolve('stale');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(applied, ['current']);
 });

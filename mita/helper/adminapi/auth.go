@@ -77,7 +77,7 @@ type route struct {
 
 var routes = []route{
 	{"GET", regexp.MustCompile(`^/?$`), "page"},
-	{"GET", regexp.MustCompile(`^/assets/(?P<asset>(?:ui|traffic|users|user-detail|devices|outbounds|routing|router|shell|modal|components|confirm|settings|notifications)\.mjs|vendor/(?:preact|htm)\.mjs)$`), "asset"},
+	{"GET", regexp.MustCompile(`^/assets/(?P<asset>(?:ui|admin-state|traffic|users|user-detail|devices|outbounds|routing|router|shell|modal|components|confirm|settings|notifications)\.mjs|vendor/(?:preact|hooks|htm|query)\.mjs)$`), "asset"},
 	{"GET", regexp.MustCompile(`^/api/state$`), "get_state"},
 	{"GET", regexp.MustCompile(`^/api/traffic$`), "get_traffic"},
 	{"GET", regexp.MustCompile(`^/api/users/(?P<username>[^/]+)/traffic$`), "get_user_traffic"},
