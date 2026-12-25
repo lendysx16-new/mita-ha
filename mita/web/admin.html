@@ -945,6 +945,43 @@ function readGeoRuleSet(source) {
 // Outbounds live in settings.outbounds (each one runs inside awgm-box) and are edited
 // through /api/outbounds. Routing policies are Mita egress rules that reference an
 // outbound by name; they are saved as a whole through /api/settings.
+function routingJSON(value) {
+  return JSON.stringify(value, (_, item) => {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return item;
+    return Object.fromEntries(Object.keys(item).sort()
+      .filter(key => !(key === 'geoUrls' && item[key]?.length === 0) && !(key === 'name' && item[key] === ''))
+      .map(key => [key, item[key]]));
+  });
+}
+
+async function saveRouting(body, success) {
+  // Applying a route can disconnect this panel before the PUT response arrives.
+  // Retry only reads, and confirm the entire submitted routing section.
+  let lost;
+  try { await api.saveSettings(body); }
+  catch (error) {
+    if (error.name !== 'TypeError') { toast(error.message, 'error'); return false; }
+    lost = error;
+  }
+  for (const delay of [0, 500, 1500, 3000]) {
+    if (delay) await new Promise(resolve => setTimeout(resolve, delay));
+    try { await load({fresh: true}); }
+    catch (error) {
+      if (error.name === 'TypeError' && delay !== 3000) continue;
+      toast((lost ? 'Could not verify routing: ' : 'Saved, but reloading failed: ') + error.message, 'error');
+      return !lost;
+    }
+    if (!lost) { toast(success); return true; }
+    if (body.egress ? routingJSON(currentEgress()) === routingJSON(body.egress)
+                    : state.settings.routing_final === body.routing_final) {
+      toast('Routing saved. Verified after reconnecting.');
+      return true;
+    }
+  }
+  toast('Routing change not confirmed. Check the current selection.', 'error');
+  return false;
+}
+
 function currentEgress() {
   const egress = JSON.parse(JSON.stringify(state.settings.egress || {}));
   return {proxies: egress.proxies || [], rules: egress.rules || []};
@@ -1034,8 +1071,8 @@ function renderRouting() {
   view.restartPending = state.restart_pending === true;
   view.services = {
     clock: {displayRelativeTime}, toast, copyText, confirm: confirmAction, readGeoRuleSet,
-    saveEgress: (egress, success) => mutate(null, () => api.saveSettings({egress}), success + ' awgm-box applied it.'),
-    saveFinal: target => mutate(null, () => api.saveSettings({routing_final: target}),
+    saveEgress: (egress, success) => saveRouting({egress}, success + ' awgm-box applied it.'),
+    saveFinal: target => saveRouting({routing_final: target},
       'Everything else saved; awgm-box applied it.'),
     saveGeoSources: sources => mutate(null, () => api.saveSettings({geo_sources: sources}),
       'Geo sources saved; categories re-read and applied.'),

@@ -572,3 +572,29 @@ test('polls share a request and a write supersedes it for every caller', async (
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(applied, ['current']);
 });
+
+test('routing verifies a lost PUT response without repeating the write', async () => {
+  const {ctx, element, state} = setup();
+  state.outbound_enabled = true;
+  await ctx.load();
+  ctx.setTimeout = fn => queueMicrotask(fn);
+  let writes = 0, reads = 0;
+  ctx.fetch = async (url, opts) => {
+    if (opts.method === 'PUT') {
+      writes++;
+      throw new TypeError('Load failed');
+    }
+    if (++reads === 1) throw new TypeError('Load failed');
+    state.settings.egress = {rules: [{proxyNames: ['nl'], action: 'PROXY'}], proxies: []};
+    return {ok: true, json: async () => state};
+  };
+  const view = element('#routingView');
+  assert.equal(await view.services.saveEgress({proxies: [], rules: [
+    {action: 'PROXY', proxyNames: ['nl'], geoUrls: []}
+  ]}, 'Saved'), true);
+  assert.equal(writes, 1);
+  assert.equal(reads, 2);
+  assert.equal(view.egress.rules[0].proxyNames[0], 'nl');
+  assert.equal(await view.services.saveFinal('missing'), false);
+  assert.equal(writes, 2);
+});
