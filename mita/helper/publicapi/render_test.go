@@ -54,9 +54,11 @@ func TestProfile(t *testing.T) {
 					t.Errorf("proxy %d name = %q, want %q", i, profile.Proxies[i].Name, name)
 				}
 			}
+			choices := append([]string{"AUTO"}, tc.nodes...)
 			want := []group{
-				{Name: "PROXY", Type: "select", Proxies: append([]string{"AUTO"}, tc.nodes...)},
+				{Name: "PROXY", Type: "select", Proxies: choices},
 				{Name: "AUTO", Type: "url-test", URL: "https://www.gstatic.com/generate_204", Interval: 60, Tolerance: 50, Proxies: tc.nodes},
+				{Name: "GLOBAL", Type: "select", Proxies: slices.Concat([]string{"PROXY"}, choices, []string{"DIRECT", "REJECT"})},
 			}
 			if !reflect.DeepEqual(profile.Groups, want) {
 				t.Errorf("proxy groups = %+v, want %+v", profile.Groups, want)

@@ -81,11 +81,15 @@ func Profile(user ProfileUser, credential *Credential, cfg ProfileSettings) stri
 			"    password: %s\n    sni: %s\n    skip-cert-verify: false\n    udp: true\n",
 			jsonText(hyName), jsonText(host), port, jsonText(auth), jsonText(sni))
 	}
-	b.WriteString("\nproxy-groups:\n  - name: PROXY\n    type: select\n    proxies:\n      - AUTO\n")
-	b.WriteString(members)
+	choices := "      - AUTO\n" + members
+	b.WriteString("\nproxy-groups:\n  - name: PROXY\n    type: select\n    proxies:\n")
+	b.WriteString(choices)
 	b.WriteString("  - name: AUTO\n    type: url-test\n    url: https://www.gstatic.com/generate_204\n" +
 		"    interval: 60\n    tolerance: 50\n    proxies:\n")
 	b.WriteString(members)
+	b.WriteString("  - name: GLOBAL\n    type: select\n    proxies:\n      - PROXY\n")
+	b.WriteString(choices)
+	b.WriteString("      - DIRECT\n      - REJECT\n")
 	b.WriteString("\nrules:\n  - MATCH,PROXY\n")
 	return b.String()
 }
