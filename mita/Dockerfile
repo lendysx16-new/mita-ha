@@ -38,12 +38,12 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 ARG TARGETARCH
 RUN case "${TARGETARCH}" in \
-      amd64) asset="linux-amd64"; checksum="98a488249c6fba17312a301160b0dcf75485f8a858b7146d269e8fe1a3860580" ;; \
-      arm64) asset="aarch64-3.10"; checksum="77fd534384bba1e8cc02d12d060c6d16fe49c492e78a887472d587de7d5ddd80" ;; \
+      amd64) asset="linux-amd64"; checksum="55ba1037d4874b898ea6f18bca10015a1590fa846906c16f9913d558f70e13f5" ;; \
+      arm64) asset="aarch64-3.10"; checksum="1337f18027dbedda20cf8f5d476e880adab4b49d7744a422000f85becacc8df0" ;; \
       *) echo "Unsupported awgm-box architecture: ${TARGETARCH}" >&2; exit 1 ;; \
     esac \
     && curl -fL --retry 3 -o /tmp/awgm-box \
-       "https://github.com/hoaxisr/awgm-box/releases/download/48/awgm-box-48-${asset}" \
+       "https://github.com/hoaxisr/awgm-box/releases/download/52/awgm-box-52-${asset}" \
     && echo "${checksum}  /tmp/awgm-box" | sha256sum -c - \
     && install -m 0755 /tmp/awgm-box /usr/local/bin/awgm-box
 
