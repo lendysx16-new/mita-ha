@@ -62,7 +62,7 @@ func Profile(user ProfileUser, credential *Credential, cfg ProfileSettings) stri
 		"  - name: %s\n    type: mieru\n    server: %s\n    port: %d\n    transport: TCP\n    udp: true\n"+
 		"    username: %s\n    password: %s\n    multiplexing: MULTIPLEXING_HIGH\n",
 		jsonText(name), jsonText(cfg.PublicHost), cfg.PublicPort, jsonText(credential.Username), jsonText(credential.Password))
-	hyName := ""
+	members := "      - " + jsonText(name) + "\n"
 	if cfg.Hy2Enabled {
 		host, sni, port := cfg.Hy2Host, cfg.Hy2SNI, 443
 		if host == "" {
@@ -74,16 +74,18 @@ func Profile(user ProfileUser, credential *Credential, cfg ProfileSettings) stri
 		if cfg.Hy2Port != nil {
 			port = *cfg.Hy2Port
 		}
-		hyName = "Hysteria 2 " + user.Username + suffix
+		hyName := "Hysteria 2 " + user.Username + suffix
+		members += "      - " + jsonText(hyName) + "\n"
 		auth := base64.RawURLEncoding.EncodeToString([]byte(jsonText([]string{credential.Username, credential.Password})))
 		fmt.Fprintf(&b, "  - name: %s\n    type: hysteria2\n    server: %s\n    port: %d\n"+
 			"    password: %s\n    sni: %s\n    skip-cert-verify: false\n    udp: true\n",
 			jsonText(hyName), jsonText(host), port, jsonText(auth), jsonText(sni))
 	}
-	fmt.Fprintf(&b, "\nproxy-groups:\n  - name: PROXY\n    type: select\n    proxies:\n      - %s\n", jsonText(name))
-	if hyName != "" {
-		fmt.Fprintf(&b, "      - %s\n", jsonText(hyName))
-	}
+	b.WriteString("\nproxy-groups:\n  - name: PROXY\n    type: select\n    proxies:\n      - AUTO\n")
+	b.WriteString(members)
+	b.WriteString("  - name: AUTO\n    type: url-test\n    url: https://www.gstatic.com/generate_204\n" +
+		"    interval: 60\n    tolerance: 50\n    proxies:\n")
+	b.WriteString(members)
 	b.WriteString("\nrules:\n  - MATCH,PROXY\n")
 	return b.String()
 }
