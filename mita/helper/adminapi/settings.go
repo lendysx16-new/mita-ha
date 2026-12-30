@@ -37,6 +37,15 @@ func restartRequired(root string, cfg object) bool {
 	return active != (string(applied["router"]) == "true")
 }
 
+func inboundChanged(updated, previous object) bool {
+	for _, key := range []string{"log_level", "prefer_ipv4", "hysteria2_enabled", "hysteria2_port"} {
+		if !bytes.Equal(updated[key], previous[key]) {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *Server) updateSettings(w http.ResponseWriter, r *http.Request) {
 	body, err := readLimitedBody(r, 4*1024*1024)
 	if err != nil {
@@ -113,21 +122,17 @@ func (s *Server) updateSettings(w http.ResponseWriter, r *http.Request) {
 		nativeError(w, err, 503)
 		return
 	}
-	logChanged := stringValue(getOr(updated, "log_level", "INFO")) != stringValue(getOr(previous, "log_level", "INFO"))
+	reloadNeeded := inboundChanged(updated, previous)
 	output := ""
-	if logChanged {
+	if reloadNeeded {
 		users, err := loadUsers(s.DataDir)
 		if err != nil {
 			nativeError(w, err, 503)
 			return
 		}
-		reload := s.ReloadMieru
-		if reload == nil {
-			reload = mieru.ReloadNative
-		}
-		output, err = mieru.ApplySettingsState(s.DataDir, users, updated, previous, reload)
+		output, err = mieru.ApplySettingsState(s.DataDir, users, updated, previous, s.ReloadIngress)
 		if err != nil {
-			fail(w, 503, "Mieru settings reload failed: "+err.Error())
+			fail(w, 503, "Mihomo settings reload failed: "+err.Error())
 			return
 		}
 	} else if err := store.Write(path, py.Marshal(updated)); err != nil {
@@ -136,7 +141,7 @@ func (s *Server) updateSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	reply(w, 200, map[string]any{
 		"settings": public, "restart_required": restartRequired(s.DataDir, updated),
-		"mita_reloaded": logChanged, "mita_output": output,
+		"mita_reloaded": reloadNeeded, "mita_output": output,
 	})
 }
 
@@ -199,9 +204,9 @@ func (s *Server) tryRoutingSettings(w http.ResponseWriter, r *http.Request, body
 		nativeError(w, err, 503)
 		return
 	}
-	logChanged := stringValue(getOr(updated, "log_level", "INFO")) != stringValue(getOr(previous, "log_level", "INFO"))
+	reloadNeeded := inboundChanged(updated, previous)
 	var users []object
-	if logChanged {
+	if reloadNeeded {
 		users, err = loadUsers(s.DataDir)
 		if err != nil {
 			nativeError(w, err, 503)
@@ -215,12 +220,8 @@ func (s *Server) tryRoutingSettings(w http.ResponseWriter, r *http.Request, body
 		}
 	}
 	output := ""
-	if logChanged {
-		reload := s.ReloadMieru
-		if reload == nil {
-			reload = mieru.ReloadNative
-		}
-		output, err = mieru.ApplySettingsState(s.DataDir, users, updated, previous, reload)
+	if reloadNeeded {
+		output, err = mieru.ApplySettingsState(s.DataDir, users, updated, previous, s.ReloadIngress)
 		if err != nil {
 			if plan.RoutingChanged {
 				if rollback := s.Routing.Apply(previous, updated); rollback != nil {
@@ -228,7 +229,7 @@ func (s *Server) tryRoutingSettings(w http.ResponseWriter, r *http.Request, body
 					return
 				}
 			}
-			fail(w, 503, "Mieru settings reload failed: "+err.Error())
+			fail(w, 503, "Mihomo settings reload failed: "+err.Error())
 			return
 		}
 	} else if !plan.RoutingChanged {
@@ -241,5 +242,5 @@ func (s *Server) tryRoutingSettings(w http.ResponseWriter, r *http.Request, body
 		s.Routing.prune(updated)
 	}
 	reply(w, 200, map[string]any{"settings": public, "restart_required": restartRequired(s.DataDir, updated),
-		"mita_reloaded": logChanged, "mita_output": output})
+		"mita_reloaded": reloadNeeded, "mita_output": output})
 }

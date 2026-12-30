@@ -1045,11 +1045,11 @@ function renderSingBoxStatus() {
 
 function renderRestartBars() {
   const text = state.restart_pending
-    ? 'Mita needs a restart to enable or disable routing through awgm-box. Active connections drop for a few seconds.'
-    : 'Mita is up to date. Policy changes apply instantly through awgm-box.';
+    ? 'Mihomo needs a restart to enable or disable routing through awgm-box. Active connections drop for a few seconds.'
+    : 'Mihomo is up to date. Policy changes apply instantly through awgm-box.';
   const bar = $('#restartBarOutbounds');
   bar.dataset.state = state.restart_pending ? 'warn' : 'ok';
-  setHTML(bar, html`<span>${text}</span><button type="button" class="btn btn-sm ${state.restart_pending ? '' : 'btn-secondary'}" data-routing="restart-mita">Restart Mita</button>`);
+  setHTML(bar, html`<span>${text}</span><button type="button" class="btn btn-sm ${state.restart_pending ? '' : 'btn-secondary'}" data-routing="restart-mita">Restart Mihomo</button>`);
 }
 
 function renderRouting() {
@@ -1077,10 +1077,10 @@ function renderRouting() {
     saveGeoSources: sources => mutate(null, () => api.saveSettings({geo_sources: sources}),
       'Geo sources saved; categories re-read and applied.'),
     restart: async () => {
-      if (!await confirmAction('Restart Mita?',
-        'Mita applies the saved outbounds and routing. Active connections drop for a few seconds; this panel stays available.',
+      if (!await confirmAction('Restart Mihomo?',
+        'Mihomo applies the saved outbounds and routing. Active connections drop for a few seconds. This panel stays available.',
         'Restart')) return false;
-      return mutate(null, () => api.restartMita(), 'Mita restarted with the saved settings.');
+      return mutate(null, () => api.restartMita(), 'Mihomo restarted with the saved settings.');
     },
   };
 }
@@ -1088,10 +1088,10 @@ function renderRouting() {
 async function onRoutingClick(e) {
   const button = e.target.closest('[data-routing]');
   if (!button || button.dataset.routing !== 'restart-mita') return;
-  if (!await confirmAction('Restart Mita?',
-    'Mita applies the saved outbounds and routing. Active connections drop for a few seconds; this panel stays available.',
+  if (!await confirmAction('Restart Mihomo?',
+    'Mihomo applies the saved outbounds and routing. Active connections drop for a few seconds. This panel stays available.',
     'Restart')) return;
-  await mutate(button, () => api.restartMita(), 'Mita restarted with the saved settings.');
+  await mutate(button, () => api.restartMita(), 'Mihomo restarted with the saved settings.');
 }
 function bindRouterViews() {
   $('#usersView').addEventListener('open-user', e => openUser(e.detail.username));

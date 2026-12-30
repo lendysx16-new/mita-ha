@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"strings"
 
+	"mita/helper/hysteria"
 	"mita/helper/py"
 	"mita/helper/settings"
 )
@@ -76,7 +77,7 @@ func Profile(user ProfileUser, credential *Credential, cfg ProfileSettings) stri
 		}
 		hyName := "Hysteria 2 " + user.Username + suffix
 		members += "      - " + jsonText(hyName) + "\n"
-		auth := base64.RawURLEncoding.EncodeToString([]byte(jsonText([]string{credential.Username, credential.Password})))
+		auth := hysteria.Password(credential.Username, credential.Password)
 		fmt.Fprintf(&b, "  - name: %s\n    type: hysteria2\n    server: %s\n    port: %d\n"+
 			"    password: %s\n    sni: %s\n    skip-cert-verify: false\n    udp: true\n",
 			jsonText(hyName), jsonText(host), port, jsonText(auth), jsonText(sni))

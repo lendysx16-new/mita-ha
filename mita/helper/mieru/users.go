@@ -1,7 +1,6 @@
 package mieru
 
 import (
-	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -117,14 +116,12 @@ func ApplyUserState(root string, updated, previous []object, settings object, re
 		if err := store.Write(configPath, py.Marshal(config)); err != nil {
 			return outcome{}, err
 		}
+		if reload == nil {
+			return outcome{}, errors.New("Mihomo reload unavailable")
+		}
 		ok, output, err := reload()
 		return outcome{OK: ok, Output: output}, err
 	})
-}
-
-func ReloadNative() (bool, string, error) {
-	result, err := Reload(context.Background(), "/usr/bin/mita")
-	return result.OK, result.Output, err
 }
 
 func ApplySettingsState(root string, users []object, updated, previous object, reload func() (bool, string, error)) (string, error) {
@@ -160,6 +157,9 @@ func ApplySettingsState(root string, users []object, updated, previous object, r
 		index++
 		if err := store.Write(configPath, config); err != nil {
 			return outcome{}, err
+		}
+		if reload == nil {
+			return outcome{}, errors.New("Mihomo reload unavailable")
 		}
 		ok, output, err := reload()
 		return outcome{OK: ok, Output: output}, err

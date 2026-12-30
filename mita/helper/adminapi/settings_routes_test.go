@@ -31,7 +31,7 @@ func TestNativeSettingsUpdate(t *testing.T) {
 	reject := false
 	s := &Server{
 		Username: "admin", Password: "admin-test-password-123456", IPs: []string{"127.0.0.1"}, DataDir: root,
-		ReloadMieru: func() (bool, string, error) {
+		ReloadIngress: func() (bool, string, error) {
 			reloads++
 			if reject {
 				reject = false

@@ -19,7 +19,6 @@ import (
 	"mita/helper/egress"
 	"mita/helper/errs"
 	"mita/helper/geo"
-	"mita/helper/hysteria"
 	"mita/helper/mieru"
 	"mita/helper/notify"
 	"mita/helper/outbound"
@@ -36,7 +35,7 @@ func commands() map[string]Handler {
 	all := map[string]Handler{}
 	for _, group := range []map[string]Handler{
 		notify.Commands, egress.Commands, geo.Commands, settings.Commands, traffic.Commands,
-		catalog.Commands, publicapi.Commands, store.Commands, adminapi.Commands, outbound.Commands, backup.Commands, database.Commands, hysteria.Commands, mieru.Commands,
+		catalog.Commands, publicapi.Commands, store.Commands, adminapi.Commands, outbound.Commands, backup.Commands, database.Commands, mieru.Commands,
 	} {
 		for name, handler := range group {
 			all[name] = handler
@@ -66,7 +65,7 @@ func usage() {
 func main() {
 	if len(os.Args) >= 2 {
 		switch os.Args[1] {
-		case "serve-backend", "init-backend", "restore-postgres", "healthcheck":
+		case "prepare-migration", "serve-backend", "init-backend", "restore-postgres", "healthcheck":
 			ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 			defer cancel()
 			if err := backend.Command(ctx, os.Args[1:]); err != nil {
@@ -86,25 +85,6 @@ func main() {
 	}
 	if len(os.Args) == 2 && os.Args[1] == "mieru-transaction" {
 		if err := mieru.ServeTransaction(os.Stdin, os.Stdout); err != nil {
-			os.Exit(1)
-		}
-		return
-	}
-	if len(os.Args) == 2 && os.Args[1] == "serve-mieru" {
-		ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
-		defer cancel()
-		supervisor := mieru.Supervisor{Root: "/data", Binary: "/usr/bin/mita"}
-		if err := supervisor.Run(ctx, "/var/lib/mita"); err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			os.Exit(1)
-		}
-		return
-	}
-	if len(os.Args) == 2 && os.Args[1] == "serve-hysteria" {
-		ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
-		defer cancel()
-		if err := hysteria.ServeInherited(ctx); err != nil {
-			fmt.Fprintln(os.Stderr, "Hysteria service failed")
 			os.Exit(1)
 		}
 		return

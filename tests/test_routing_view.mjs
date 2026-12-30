@@ -196,7 +196,7 @@ test('final target, restart, and backdrop close use injected services', async ()
   await tick();
   assert.deepEqual(calls.find(call => call[0] === 'final'), ['final', 'block']);
   assert.equal(finalDialog(view).open, false);
-  fire(button(view, 'Restart Mita'), 'click');
+  fire(button(view, 'Restart Mihomo'), 'click');
   await tick();
   assert.ok(calls.some(call => call[0] === 'restart'));
   fire(button(view, '+ Add policy'), 'click');

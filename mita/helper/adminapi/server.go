@@ -1,7 +1,6 @@
 package adminapi
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -29,12 +28,13 @@ type Server struct {
 	WebDir            string
 	DataDir           string
 	Backend           http.Handler
-	ReloadMieru       func() (bool, string, error)
-	MitaCommand       func(context.Context, ...string) ([]byte, error)
+	RestartIngress    func() (bool, string, error)
+	ReloadIngress     func() (bool, string, error)
+	Clients           func() (map[string][]string, map[string]string)
 	FetchSubscription func(string, map[string]string) (string, error)
 	DBStatusDir       string
 	Routing           *RoutingController
-	HysteriaClientIPs func(map[string]string, bool) map[string]string
+	HysteriaStatus    func() map[string]any
 }
 
 func reply(w http.ResponseWriter, status int, value any) {

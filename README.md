@@ -1,16 +1,10 @@
-# Mita + Hysteria 2 server
+# Mita with Mihomo
 
-Docker Compose deployment of a [mieru](https://github.com/enfein/mieru) proxy server (Mita) with an
-admin panel, per-user subscription links, optional Hysteria 2, and routing through provider servers
-(awgm-box, a sing-box fork). Linux amd64/arm64.
-
-Services in `compose.yaml` (all use host networking):
-
-| Service | What it runs | Started by |
-|---|---|---|
-| `backend` | admin panel, subscription server, awgm-box router | `docker compose up -d` |
-| `mita` | the Mieru server | `docker compose up -d` |
-| `hysteria2` | Hysteria 2 server | `docker compose --profile hysteria2 up -d` (optional) |
+The Go backend embeds [Mihomo](https://github.com/MetaCubeX/mihomo) for Mieru (TCP) and
+optional Hysteria 2 (UDP). It also serves the admin panel and per-user subscriptions.
+When routing is enabled, both protocols use the existing authenticated awgm-box SOCKS5
+router at `127.0.0.1:1180`. The optional standalone `awgm-box` profile is independent.
+Docker Compose uses host networking on Linux amd64 and arm64.
 
 ## Deploy
 
@@ -40,17 +34,17 @@ Run every step on the server as root, in order. Replace `vpn.example.com` with t
    ```sh
    docker compose up -d --build
    ```
-   The first build compiles Mita and takes a few minutes.
+   The first build compiles Mihomo and the backend and takes a few minutes.
 
 5. **Check**
    ```sh
-   docker compose ps                 # backend is "healthy", mita is "running"
-   docker compose logs --tail 30 backend mita
+   docker compose ps                 # backend is "healthy"
+   docker compose logs --tail 30 backend
    ```
    `backend` exits immediately if `MITA_ADMIN_PASSWORD` is missing or shorter than 24 characters.
 
 6. **Open the firewall**: allow TCP `2022` (Mieru) and TCP `80`/`443` (reverse proxy). Do **not**
-   expose TCP `8099`, `8098`, `8097`, `9090` or the loopback SOCKS ports (see [Ports](#ports)).
+   expose TCP `8099`, `8098` or the loopback SOCKS ports (see [Ports](#ports)).
 
 7. **Publish subscriptions** through an HTTPS reverse proxy. Only `/sub/*` may be public. Caddy:
    ```caddy
@@ -91,15 +85,14 @@ Run every step on the server as root, in order. Replace `vpn.example.com` with t
      }
    }
    ```
-3. **Apply** `.env` changes and start Hysteria:
+3. **Apply the environment changes**
    ```sh
    docker compose up -d
-   docker compose --profile hysteria2 up -d
    ```
 4. **Enable it in the panel**: **Settings → Public connection → Add Hysteria 2 to subscriptions**, set
    hostname (must match the certificate), UDP port, optional SNI, **Save connection**.
 5. **Check**: the panel shows "Hysteria 2 is running" under the checkbox. If it shows an error, read
-   `docker compose logs --tail 50 hysteria2`.
+   `docker compose logs --tail 50 backend`.
 6. **Open the UDP port** in the firewall. Users refresh their subscription and get a second node.
 
 ## Optional: route traffic through provider servers
@@ -111,7 +104,7 @@ All in the admin panel; changes apply without restarting the server unless the p
    subscription URL**. The **Status** column must show `OK · N ms`.
 2. **Routing → + Add policy**: domains, CIDRs and categories (`geosite:youtube`, `geoip:ru`, …) →
    an outbound, Direct or Block. Set **Everything else** at the bottom. First match wins.
-3. If a yellow **Restart Mita** bar appears, press it (needed after adding/removing outbounds).
+3. If a yellow **Restart Mihomo** bar appears, press it (needed after adding/removing outbounds).
 4. Optional per user: **Users → user → Outbound for PROXY**.
 
 ## Optional: outbound health alerts
@@ -166,11 +159,31 @@ docker compose up -d
 
 ```sh
 cd /opt/mita-ha
-git pull
-docker compose up -d --build
-docker compose --profile hysteria2 up -d   # only if Hysteria is used
+git pull --ff-only
+bash scripts/start-compose.sh
 ```
-Data, users and subscription links are kept in the `mita-data` volume.
+
+On the first upgrade from the separate servers, keep the same Compose project, `.env`,
+certificate paths and `MITA_DATA_VOLUME`. The old `hysteria2` profile is no longer needed.
+The deploy workflow calls the same script. It builds the image, checks the old configuration
+and traffic files, and takes a final sample from a running Hysteria 2 stats API before
+stopping the old listeners. Clients reconnect during the cutover. Changing the account list
+also restarts the listeners. Refreshing an existing device does not.
+
+The script saves a private tar.gz archive under `.git/mita-pre-mihomo.*` on the server.
+It includes passwords and subscription tokens. Protect it like the data volume.
+The backend reuses `users.json`, `settings.json`, `mita-state/metrics.pb` and
+`hysteria2-traffic.json`. Subscription URLs, device credentials and routing settings
+stay in place. The panel combines both protocols by user and device. Traffic is saved
+every 15 seconds and on graceful shutdown. Online clients are identified by open
+TCP streams or UDP activity within the last minute.
+
+If startup fails, check `docker compose logs backend` and retry the script after fixing
+the error. The script removes the old server containers only after the backend is healthy.
+To roll back, stop the backend and use the previous release with the same volume and
+environment. Run `docker compose --profile hysteria2 up -d --build` there if Hysteria 2
+was enabled, or `docker compose up -d --build` otherwise. Keep the current volume intact
+when restoring a backup to a separate volume.
 
 ### Automatic deployment from GitHub Actions
 
@@ -198,8 +211,7 @@ Add two repository secrets:
 
 The Actions runner must be able to reach SSH. The server needs a clean checkout on
 `main` with `origin` pointing to this repository and a readable `.env` from the
-setup above. Keep the application's secrets in that server file. If the server uses
-Hysteria 2, add `COMPOSE_PROFILES=hysteria2` there so deployment updates it too.
+setup above. Keep the application's secrets in that server file.
 
 ## Reference
 
@@ -229,7 +241,6 @@ Hysteria 2, add `COMPOSE_PROFILES=hysteria2` there so deployment updates it too.
 | UDP 443 (or chosen) | Hysteria 2 | yes, if Hysteria is used |
 | TCP 8099 | subscription server | no, only `/sub/*` via the reverse proxy |
 | TCP 8098 | admin panel (127.0.0.1) | no, use an SSH tunnel |
-| TCP 8097, 9090 | Hysteria auth / stats (127.0.0.1) | no |
 | TCP 1081+, 1179, 1180, 2081+ | awgm-box SOCKS and forwards (127.0.0.1) | no |
 
 ### Troubleshooting
@@ -237,9 +248,9 @@ Hysteria 2, add `COMPOSE_PROFILES=hysteria2` there so deployment updates it too.
 | Symptom | Check / fix |
 |---|---|
 | `backend` keeps restarting | `docker compose logs backend`; usually `MITA_ADMIN_PASSWORD` missing or short |
-| `mita` not starting | it waits for `backend` to be healthy; `docker compose logs mita` |
+| Mieru unavailable | Check `docker compose logs backend` and the configured TCP ports |
 | subscription link 404 | the reverse proxy must forward `/sub/*` to `127.0.0.1:8099` |
-| Hysteria error in the panel | `docker compose --profile hysteria2 up -d`; `docker compose logs hysteria2` (certificate path, UDP port busy) |
+| Hysteria error in the panel | `docker compose logs backend` (certificate path, UDP port busy) |
 | outbound Status shows an error | **Test** in Outbounds; the error text comes from awgm-box |
 | backup error in Settings | the status shows the database error; try **Connect via** an outbound |
 
@@ -249,4 +260,4 @@ Hysteria 2, add `COMPOSE_PROFILES=hysteria2` there so deployment updates it too.
 (cd mita/helper && go test -race ./...)
 node --test tests/*.mjs
 ```
-CI also builds the images and checks generated awgm-box and Hysteria configs with the real binaries.
+CI exercises both protocols over TCP and UDP, checks the generated router config with awgm-box, and tests the Compose migration on a disposable volume.

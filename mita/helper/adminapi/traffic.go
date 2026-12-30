@@ -2,36 +2,14 @@ package adminapi
 
 import (
 	"context"
-	"encoding/json"
-	"errors"
 	"net/http"
 	"net/url"
-	"os/exec"
-	"path/filepath"
 	"time"
 
 	"mita/helper/hysteria"
 	"mita/helper/store"
 	"mita/helper/traffic"
 )
-
-func mitaCommand(ctx context.Context, args ...string) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	return exec.CommandContext(ctx, "/usr/bin/mita", args...).CombinedOutput()
-}
-
-func trafficState(root string) (object, error) {
-	raw, err := store.Read(filepath.Join(root, "hysteria2-traffic.json"), json.RawMessage("{}"), false)
-	if err != nil {
-		return nil, err
-	}
-	var state object
-	if json.Unmarshal(raw, &state) != nil || state == nil {
-		return nil, errors.New("invalid Hysteria traffic state")
-	}
-	return hysteria.MigrateTraffic(state)
-}
 
 func (s *Server) traffic(w http.ResponseWriter, r *http.Request, match Match) {
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
@@ -44,24 +22,16 @@ func (s *Server) traffic(w http.ResponseWriter, r *http.Request, match Match) {
 	users, err := loadUsers(s.DataDir)
 	var state object
 	if err == nil {
-		state, err = trafficState(s.DataDir)
+		state, err = hysteria.History(s.DataDir)
 	}
 	lease.Close()
 	if err != nil {
 		fail(w, 503, "traffic state unavailable")
 		return
 	}
-	run := s.MitaCommand
-	if run == nil {
-		run = mitaCommand
-	}
 	now := time.Now()
 	if match.Name == "get_traffic" {
-		raw, err := run(r.Context(), "get", "users")
-		if err != nil {
-			fail(w, 503, "Mieru traffic is unavailable")
-			return
-		}
+		rows := []traffic.Row{}
 		records := []traffic.User{}
 		for _, user := range users {
 			devices, err := userDevices(user)
@@ -70,7 +40,12 @@ func (s *Server) traffic(w http.ResponseWriter, r *http.Request, match Match) {
 				return
 			}
 			record := traffic.User{Username: stringValue(user["username"])}
+			legacy := traffic.MieruRow(record.Username, now)
+			if string(user["legacy_enabled"]) != "false" || legacy["last_active"] != "-" {
+				rows = append(rows, legacy)
+			}
 			for _, device := range devices {
+				rows = append(rows, traffic.MieruRow(stringValue(device["mita_username"]), now))
 				record.Devices = append(record.Devices, traffic.Device{
 					ID: stringValue(device["id"]), Account: stringValue(device["mita_username"]),
 					Name: stringValue(publicDevice(device)["name"]),
@@ -78,7 +53,7 @@ func (s *Server) traffic(w http.ResponseWriter, r *http.Request, match Match) {
 			}
 			records = append(records, record)
 		}
-		reply(w, 200, map[string]any{"users": traffic.View(records, traffic.ParseUsers(string(raw)), traffic.HysteriaRows(state, now.Unix()))})
+		reply(w, 200, map[string]any{"users": traffic.View(records, rows, traffic.HysteriaRows(state, now.Unix()))})
 		return
 	}
 	username, err := url.PathUnescape(match.Params["username"])
@@ -126,13 +101,7 @@ func (s *Server) traffic(w http.ResponseWriter, r *http.Request, match Match) {
 	}
 	var rows [][]int64
 	for _, account := range accounts {
-		raw, err := run(r.Context(), "get", "users", "history", account)
-		var history [][]int64
-		if err != nil || json.Unmarshal(raw, &history) != nil || history == nil {
-			fail(w, 503, "Daily traffic is unavailable. Try again.")
-			return
-		}
-		rows = append(rows, history...)
+		rows = append(rows, traffic.MieruHistory(account)...)
 		rows = append(rows, traffic.HysteriaHistory(state, account, now.Unix())...)
 	}
 	reply(w, 200, map[string]any{"buckets": traffic.History(rows, now.UnixMilli())})

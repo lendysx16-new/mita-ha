@@ -1,14 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-backend_image=${1:?usage: smoke-native.sh BACKEND_IMAGE MITA_IMAGE [DATA_DIR]}
-mita_image=${2:?usage: smoke-native.sh BACKEND_IMAGE MITA_IMAGE [DATA_DIR]}
-data_dir=${3:-}
+backend_image=${1:?usage: smoke-native.sh BACKEND_IMAGE [DATA_DIR]}
+data_dir=${2:-}
 curl_image=curlimages/curl:8.11.1
 password=mita-smoke-admin-password-123456
 volume=mita-smoke-$$
 backend=""
-mita=""
 
 if [[ -n "$data_dir" ]]; then
   mount="$data_dir:/data"
@@ -21,9 +19,8 @@ cleanup() {
   local status=$?
   if [[ $status -ne 0 ]]; then
     [[ -n "$backend" ]] && { echo "--- backend logs"; docker logs "$backend" 2>&1 | tail -60; }
-    [[ -n "$mita" ]] && { echo "--- mita logs"; docker logs "$mita" 2>&1 | tail -30; }
   fi
-  docker rm -f $backend $mita >/dev/null 2>&1 || true
+  docker rm -f "$backend" >/dev/null 2>&1 || true
   [[ -z "$data_dir" ]] && docker volume rm "$volume" >/dev/null 2>&1 || true
   exit $status
 }
@@ -31,7 +28,6 @@ trap cleanup EXIT
 
 backend=$(docker run -d -v "$mount" \
   -e MITA_ADMIN_PASSWORD="$password" \
-  -e MITA_CONTROL_SOCKET=/data/mita-control.sock \
   -e MITA_SUBSCRIPTION_BASE_URL=http://127.0.0.1:8099 \
   "$backend_image")
 
@@ -45,7 +41,6 @@ for _ in $(seq 1 60); do
 done
 $healthy || { echo "backend never became healthy" >&2; exit 1; }
 
-mita=$(docker run -d -v "$mount" "$mita_image")
 
 api() {
   docker run --rm --network "container:$backend" "$curl_image" -sS "$@"
@@ -85,4 +80,10 @@ grep -q '^proxies:' <<<"$profile" || { echo "subscription is not a Clash profile
 status=$(api -o /dev/null -w '%{http_code}' http://127.0.0.1:8099/sub/not-a-real-token-000000)
 [[ "$status" == 404 ]] || { echo "unknown subscription token returned $status" >&2; exit 1; }
 
-echo "native smoke test passed"
+device=$(api -f -H 'X-HWID: 0123456789ABCDEF' -H 'X-Device-Model: SmokePhone' "http://127.0.0.1:8099$token_path?raw=1")
+grep -q 'SmokePhone' <<<"$device"
+grep -q 'name: AUTO' <<<"$device"
+repeat=$(api -f -H 'X-HWID: 0123456789ABCDEF' "http://127.0.0.1:8099$token_path?raw=1")
+[[ "$repeat" == "$device" ]]
+api -f -u "admin:$password" http://127.0.0.1:8098/api/traffic | grep -q "$username"
+echo "Mihomo backend smoke test passed"

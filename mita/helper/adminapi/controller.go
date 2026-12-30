@@ -10,7 +10,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -259,7 +258,7 @@ func (c *RoutingController) prune(cfg object) {
 	}
 }
 
-func (c *RoutingController) restart(ctx context.Context, cfg object, users []object) (string, error) {
+func (c *RoutingController) restart(cfg object, users []object, reload func() (bool, string, error)) (string, error) {
 	portsValue, ok := os.LookupEnv("MITA_MIERU_LISTEN_PORTS")
 	if !ok {
 		portsValue = "2022"
@@ -279,33 +278,20 @@ func (c *RoutingController) restart(ctx context.Context, cfg object, users []obj
 	if err := store.Write(filepath.Join(c.Root, "mita-server.json"), py.Marshal(config)); err != nil {
 		return "", err
 	}
-	socket := os.Getenv("MITA_CONTROL_SOCKET")
-	if socket == "" {
-		socket = filepath.Join(c.Root, "mita-control.sock")
+	if reload == nil {
+		return "", errors.New("Mihomo unavailable")
 	}
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
-	dialer := net.Dialer{}
-	conn, err := dialer.DialContext(ctx, "unix", socket)
+	ok, output, err := reload()
 	if err != nil {
-		return "", errors.New("Mita control service unavailable")
-	}
-	defer conn.Close()
-	_ = conn.SetDeadline(time.Now().Add(30 * time.Second))
-	if _, err := conn.Write([]byte("restart\n")); err != nil {
 		return "", err
 	}
-	var response struct {
-		OK    bool
-		Error string
-	}
-	if err := json.NewDecoder(conn).Decode(&response); err != nil || !response.OK {
-		return "", errors.New("Mita restart failed")
+	if !ok {
+		return "", errors.New("Mihomo reload failed")
 	}
 	if !routingConfigured(cfg) {
 		c.Stop()
 	}
-	return "Mita restarted in its own container", nil
+	return output, nil
 }
 
 func (c *RoutingController) applyGeo(ctx context.Context, fresh json.RawMessage) error {

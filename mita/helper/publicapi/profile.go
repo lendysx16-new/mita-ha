@@ -137,11 +137,7 @@ func (s *Server) resolveProfile(ctx context.Context, token string, headers http.
 	}
 	current["devices"] = py.Marshal(devices)
 	if plan.Kind == "new" {
-		reload := s.Reload
-		if reload == nil {
-			reload = mieru.ReloadNative
-		}
-		if _, err := mieru.ApplyUserState(s.DataDir, users, previous, settings, reload); err != nil {
+		if _, err := mieru.ApplyUserState(s.DataDir, users, previous, settings, s.Reload); err != nil {
 			return unavailable()
 		}
 	} else if err := store.Write(s.Users, py.Marshal(users)); err != nil {

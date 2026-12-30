@@ -14,7 +14,6 @@ import (
 
 	"mita/helper/adminapi"
 	"mita/helper/geo"
-	"mita/helper/hysteria"
 	"mita/helper/outbound"
 	"mita/helper/py"
 )
@@ -111,20 +110,6 @@ func router(root string) error {
 	return write(filepath.Join(root, "config.json"), raw)
 }
 
-func hy2(root string) error {
-	settings := map[string]json.RawMessage{}
-	raw := py.Marshal(map[string]any{"hysteria2_port": 8443, "hysteria2_auth_secret": "ci-auth-secret", "hysteria2_stats_secret": "ci-stats-secret", "routing_final": "block", "router_password": "ci-router-password"})
-	if err := json.Unmarshal(raw, &settings); err != nil {
-		return err
-	}
-	users := []hysteria.User{{Username: "alice", Password: "ci-password"}, {Username: "bob", Password: "ci-password", Private: true}}
-	cfg, err := hysteria.Config(settings, users, "", "")
-	if err != nil {
-		return err
-	}
-	return write(filepath.Join(root, "server.yaml"), cfg)
-}
-
 func validate(root string) error {
 	for _, path := range []string{"compose.yaml", ".github/workflows/validate.yml"} {
 		raw, err := os.ReadFile(filepath.Join(root, path))
@@ -146,16 +131,21 @@ func validate(root string) error {
 	if err := yaml.Unmarshal(raw, &compose); err != nil {
 		return err
 	}
-	mounts := fmt.Sprint(compose.Services["hysteria2"].Volumes)
-	if strings.Contains(mounts, "mita-data") || !strings.Contains(mounts, "hysteria-config") {
-		return errors.New("Hysteria must not mount the backend data volume")
+	for _, legacy := range []string{"mita", "hysteria2"} {
+		if _, ok := compose.Services[legacy]; ok {
+			return errors.New("retired inbound container still configured")
+		}
+	}
+	mounts := fmt.Sprint(compose.Services["backend"].Volumes)
+	if !strings.Contains(mounts, "mita-data:/data") || !strings.Contains(mounts, ":/certs:ro") {
+		return errors.New("Mihomo needs persistent data and read-only certificates")
 	}
 	return nil
 }
 
 func run() error {
 	if len(os.Args) != 3 {
-		return errors.New("usage: ci-fixtures router|hysteria|validate DIRECTORY")
+		return errors.New("usage: ci-fixtures router|validate DIRECTORY")
 	}
 	root, err := filepath.Abs(os.Args[2])
 	if err != nil {
@@ -170,8 +160,6 @@ func run() error {
 	switch os.Args[1] {
 	case "router":
 		return router(root)
-	case "hysteria":
-		return hy2(root)
 	default:
 		return errors.New("unknown fixture")
 	}

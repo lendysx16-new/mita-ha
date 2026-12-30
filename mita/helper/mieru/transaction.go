@@ -1,15 +1,11 @@
 package mieru
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"os/exec"
 	"path/filepath"
-	"strings"
-	"time"
 
 	"mita/helper/store"
 )
@@ -88,31 +84,4 @@ func ServeTransaction(input io.Reader, output io.Writer) error {
 		reply.Error = err.Error()
 	}
 	return encoder.Encode(reply)
-}
-
-func Reload(ctx context.Context, binary string) (outcome, error) {
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, binary, "reload")
-	output, err := cmd.CombinedOutput()
-	if ctx.Err() != nil {
-		return outcome{Output: "mita reload timed out"}, nil
-	}
-	if err != nil {
-		var exit *exec.ExitError
-		if !errors.As(err, &exit) {
-			return outcome{}, err
-		}
-	}
-	return outcome{OK: err == nil, Output: strings.TrimSpace(string(output))}, nil
-}
-
-func init() {
-	Commands["mieru-reload"] = func(raw json.RawMessage) (any, error) {
-		var req struct{}
-		if err := json.Unmarshal(raw, &req); err != nil {
-			return nil, err
-		}
-		return Reload(context.Background(), "/usr/bin/mita")
-	}
 }

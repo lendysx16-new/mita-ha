@@ -224,7 +224,7 @@ function OutboundsView({outbounds, health, rules, available, services, openRef})
     const name = result.outbound?.name || e.editing;
     const saved = e.editing ? 'Outbound updated; awgm-box restarted.'
       : 'Outbound added; policies can use it now.'
-        + (result.restart_required ? ' Restart Mita to choose it for accounts.' : '');
+        + (result.restart_required ? ' Restart Mihomo to choose it for accounts.' : '');
     const health = result.health;
     const message = health ? health.ok ? name + ' works (' + health.latency_ms + ' ms).'
       : name + ' check failed: ' + (health.error || 'unknown error') + '.' : '';

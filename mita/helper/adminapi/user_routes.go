@@ -202,16 +202,12 @@ func (s *Server) mutateUser(w http.ResponseWriter, r *http.Request, match Match)
 	}
 	output := ""
 	if plan.Reload {
-		reload := s.ReloadMieru
-		if reload == nil {
-			reload = mieru.ReloadNative
-		}
-		output, err = mieru.ApplyUserState(s.DataDir, updated, users, settings, reload)
+		output, err = mieru.ApplyUserState(s.DataDir, updated, users, settings, s.ReloadIngress)
 	} else {
 		err = store.Write(filepath.Join(s.DataDir, "users.json"), py.Marshal(updated))
 	}
 	if err != nil {
-		fail(w, 503, "Mieru user update failed: "+err.Error())
+		fail(w, 503, "Mihomo user update failed: "+err.Error())
 		return
 	}
 	status := 200

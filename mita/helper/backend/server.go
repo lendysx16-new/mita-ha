@@ -20,7 +20,7 @@ import (
 	"mita/helper/adminapi"
 	"mita/helper/catalog"
 	"mita/helper/database"
-	"mita/helper/hysteria"
+	"mita/helper/ingress"
 	"mita/helper/mieru"
 	"mita/helper/publicapi"
 	"mita/helper/store"
@@ -62,18 +62,7 @@ func initialize(ctx context.Context, root string) error {
 	return nil
 }
 
-func configureMieruEnvironment(root string) {
-	for key, value := range map[string]string{
-		"MITA_CONFIG_JSON_FILE": filepath.Join(root, "mita-server.json"),
-		"MITA_LOG_NO_TIMESTAMP": "true", "MITA_UDS_PATH": filepath.Join(root, "mita.sock"),
-		"MITA_INSECURE_UDS": "1",
-	} {
-		_ = os.Setenv(key, value)
-	}
-}
-
 func Serve(ctx context.Context, root string) error {
-	configureMieruEnvironment(root)
 	password := os.Getenv("MITA_ADMIN_PASSWORD")
 	if utf8.RuneCountInString(password) < 24 {
 		return errors.New("set MITA_ADMIN_PASSWORD to a password of at least 24 characters")
@@ -133,23 +122,26 @@ func Serve(ctx context.Context, root string) error {
 		DataDir: root, WebDir: webDir, DBStatusDir: statusDir, Routing: router,
 	}
 	public := &publicapi.Server{DataDir: root, Users: filepath.Join(root, "users.json"), WebDir: webDir, Resolver: resolver, Clients: encodedClients}
-	hy := &hysteria.Service{
-		Root: root, ConfigPath: "/hysteria-config/hysteria2.yaml", Generation: "/run/hysteria2/generation",
-		Cert: os.Getenv("MITA_HY2_TLS_CERT"), Key: os.Getenv("MITA_HY2_TLS_KEY"),
-		StatsURL: "http://127.0.0.1:9090",
-		Client: &http.Client{Timeout: 3 * time.Second, Transport: &http.Transport{Proxy: nil},
-			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
+	engine, err := ingress.Open(root, "0.0.0.0")
+	if err != nil {
+		return fmt.Errorf("start Mihomo: %w", err)
 	}
-	admin.HysteriaClientIPs = hy.ClientIPs
-	if err := hy.Sync(ctx); err != nil {
-		fmt.Fprintf(os.Stderr, "[web] initial Hysteria configuration sync failed: %v\n", err)
-	}
+	defer func() {
+		if err := engine.Close(); err != nil {
+			fmt.Fprintf(os.Stderr, "[mihomo] final traffic checkpoint: %v\n", err)
+		}
+	}()
+	admin.RestartIngress = engine.Restart
+	admin.ReloadIngress = engine.Reload
+	public.Reload = engine.Reload
+	admin.Clients = engine.Clients
+	admin.HysteriaStatus = engine.HysteriaStatus
 	type endpoint struct {
 		address      string
 		handler      http.Handler
 		writeTimeout time.Duration
 	}
-	endpoints := []endpoint{{"127.0.0.1:8098", admin, 10 * time.Minute}, {"127.0.0.1:8099", public, 60 * time.Second}, {"127.0.0.1:8097", hy, 10 * time.Second}}
+	endpoints := []endpoint{{"127.0.0.1:8098", admin, 10 * time.Minute}, {"127.0.0.1:8099", public, 60 * time.Second}}
 	servers := []*http.Server{}
 	listeners := []net.Listener{}
 	defer func() {
@@ -185,7 +177,7 @@ func Serve(ctx context.Context, root string) error {
 		server, listener := server, listeners[i]
 		run(func() error { return server.Serve(listener) })
 	}
-	run(func() error { hy.Run(ctx); return nil })
+	run(func() error { return engine.Run(ctx) })
 	run(func() error {
 		db := database.Worker{Root: root, Status: statusDir}
 		db.Run(ctx)
@@ -198,7 +190,7 @@ func Serve(ctx context.Context, root string) error {
 			run(func() error { return worker.RunWithPublisher(ctx, kind, root, router.Publish) })
 		}
 	}
-	fmt.Println("[web] native Go backend listening on 127.0.0.1:8097-8099")
+	fmt.Println("[web] native Go backend listening on 127.0.0.1:8098-8099")
 	var result error
 	select {
 	case <-ctx.Done():
@@ -229,8 +221,9 @@ func Command(ctx context.Context, args []string) error {
 			conn.Close()
 		}
 		return err
+	case "prepare-migration":
+		return ingress.PrepareMigration(ctx, rootPath())
 	case "init-backend":
-		configureMieruEnvironment(rootPath())
 		return initialize(ctx, rootPath())
 	case "serve-backend":
 		return Serve(ctx, rootPath())
