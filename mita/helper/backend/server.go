@@ -132,6 +132,7 @@ func Serve(ctx context.Context, root string) error {
 		}
 	}()
 	admin.RestartIngress = engine.Restart
+	admin.CheckIngressPorts = engine.CheckPorts
 	admin.ReloadIngress = engine.Reload
 	public.Reload = engine.Reload
 	admin.Clients = engine.Clients

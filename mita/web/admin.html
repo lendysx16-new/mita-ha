@@ -305,13 +305,17 @@ dialog form.modal-form, dialog form.user-modal-form { display: block; padding: 0
 .settings-summary > div, .access-summary > div { display: grid; gap: 4px; min-width: 0; overflow-wrap: anywhere; }
 .settings-summary strong, .access-summary strong { font-size: 13px; font-weight: 560; }
 .connection-summary { display: flex; flex-wrap: wrap; gap: 7px; }
-.connection-summary > span { display: inline-flex; gap: 8px; align-items: baseline; font-size: 12px; font-weight: 560; border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 6px 9px; }
+.connection-summary > span { display: inline-flex; flex-wrap: wrap; gap: 4px 8px; align-items: baseline; font-size: 12px; font-weight: 560; border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 6px 9px; }
 .connection-summary code, .protocol-network { font: 11px var(--mono); color: var(--muted-foreground); }
 .connection-protocols { display: grid; min-width: 0; gap: 10px; padding: 0; border: 0; margin: 20px 0 0; }
 .connection-protocols legend { font-size: 14px; font-weight: 600; padding: 0; margin-bottom: 5px; }
 .connection-protocols p { margin: 0; }
 .protocol-list { border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
-.protocol-row { display: grid; grid-template-columns: minmax(0, 1fr) max-content 94px; gap: 14px; align-items: center; padding: 6px 12px; }
+.protocol-row { display: grid; grid-template-columns: minmax(0, 1fr) max-content 94px; gap: 9px 14px; align-items: center; padding: 6px 12px; }
+.protocol-head { color: var(--muted-foreground); font-size: 11px; font-weight: 500; background: var(--muted); }
+.protocol-head span:last-child { padding-left: 9px; }
+.protocol-row .protocol-error, .protocol-row .field-help { grid-column: 1 / -1; margin: -7px 0 3px; }
+.protocol-row input[aria-invalid="true"] { border-color: var(--destructive); background: var(--destructive-muted); color: var(--destructive); }
 .protocol-row + .protocol-row { border-top: 1px solid var(--border); }
 .protocol-row .check { font-size: 13px; min-height: 34px; }
 .protocol-row small { display: inline-block; margin-left: 9px; font-size: 11px; color: var(--muted-foreground); }
@@ -570,7 +574,11 @@ async function request(path, {method = 'GET', body, signal} = {}) {
   const r = await fetch(new URL(path, BASE_URL).toString(), opts);
   const data = await r.json().catch(() => ({}));
   if (r.status === 401) { location.assign(BASE_URL.pathname); throw new Error('Session expired'); }
-  if (!r.ok) throw new Error(data.error || r.statusText || 'Request failed (' + r.status + ')');
+  if (!r.ok) {
+    const error = new Error(data.error || r.statusText || 'Request failed (' + r.status + ')');
+    if (Array.isArray(data.port_conflicts)) error.portConflicts = data.port_conflicts;
+    throw error;
+  }
   return data;
 }
 const userPath = (username, ...rest) => ['api/users', username, ...rest].map((p, i) => i ? encodeURIComponent(p) : p).join('/');

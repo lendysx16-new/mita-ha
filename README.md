@@ -72,6 +72,12 @@ check the ports and save. Mieru starts enabled on new installations. Upgrades ke
 existing Mieru and Hysteria 2 settings. The four additional protocols start disabled.
 Open only the ports you enable in the firewall. The Mieru field advertises the public
 port to clients. Use `MITA_MIERU_LISTEN_PORTS` to change the actual Mieru bindings.
+The panel shows those TCP ports separately when they differ from the public port.
+
+The form highlights conflicts between enabled protocols. TCP and UDP can share a
+number, and Sudoku v2 uses both. On save the backend checks port availability
+before changing settings. If another service occupies a port, change it or free
+it and retry. Existing Mihomo listeners can keep or exchange their ports.
 
 Clients should refresh their existing link after a change. The profile includes only
 enabled nodes in AUTO and in manual selection. Rule mode uses `MATCH,PROXY` and global

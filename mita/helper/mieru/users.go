@@ -5,7 +5,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -81,11 +80,7 @@ func ManagedEgress(settings object, available bool) (json.RawMessage, error) {
 }
 
 func ApplyUserState(root string, updated, previous []object, settings object, reload func() (bool, string, error)) (string, error) {
-	portsValue, exists := os.LookupEnv("MITA_MIERU_LISTEN_PORTS")
-	if !exists {
-		portsValue = "2022"
-	}
-	ports, err := Ports(portsValue)
+	ports, err := ListenPorts()
 	if err != nil {
 		return "", err
 	}
@@ -125,11 +120,7 @@ func ApplyUserState(root string, updated, previous []object, settings object, re
 }
 
 func ApplySettingsState(root string, users []object, updated, previous object, reload func() (bool, string, error)) (string, error) {
-	portsValue, exists := os.LookupEnv("MITA_MIERU_LISTEN_PORTS")
-	if !exists {
-		portsValue = "2022"
-	}
-	ports, err := Ports(portsValue)
+	ports, err := ListenPorts()
 	if err != nil {
 		return "", err
 	}

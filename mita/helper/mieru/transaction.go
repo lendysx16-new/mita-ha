@@ -38,13 +38,13 @@ func PersistAndReload(req transaction, reload func() (outcome, error)) (string, 
 	if err := store.Write(req.Path, req.Updated); err != nil {
 		return "", fmt.Errorf("unable to save %s: %w", name, err)
 	}
-	result, err := reload()
-	if err == nil && result.OK {
+	result, reloadErr := reload()
+	if reloadErr == nil && result.OK {
 		return result.Output, nil
 	}
 	message := result.Output
-	if err != nil {
-		message = err.Error()
+	if reloadErr != nil {
+		message = reloadErr.Error()
 	}
 	if message == "" {
 		message = "mita reload failed"
@@ -58,6 +58,9 @@ func PersistAndReload(req transaction, reload func() (outcome, error)) (string, 
 	}
 	if !restored.OK {
 		return "", fmt.Errorf("%s; previous Mieru config reload also failed: %s", message, restored.Output)
+	}
+	if reloadErr != nil {
+		return "", reloadErr
 	}
 	return "", errors.New(message)
 }

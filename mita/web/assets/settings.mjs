@@ -26,12 +26,13 @@ const protocols = [
   ['anytls', 'AnyTLS', 'TCP', 8445],
   ['sudoku', 'Sudoku v2', 'TCP + UDP', 8446],
 ].map(([id, name, network, port, detail]) => ({
-  id, name, network, port, detail, flag: id + '_enabled', field: id === 'mieru' ? 'public_mieru_port' : id + '_port',
+  id, name, network, transports: network.split(' + '), port, detail, flag: id + '_enabled', field: id === 'mieru' ? 'public_mieru_port' : id + '_port',
 }));
 
 function connectionForm(s) {
   const values = {
     public_mieru_host: s.public_mieru_host || '',
+    mieru_listen_ports: s.mieru_listen_ports || [],
     subscription_base_url: s.subscription_base_url || '',
     contact_email: s.contact_email || '',
     hysteria2_host: s.hysteria2_host || '',
@@ -57,20 +58,47 @@ function connectionBody(values) {
   return body;
 }
 
-function connectionError(values) {
-  const active = protocols.filter(item => values[item.flag]);
-  if (!active.length) return 'Select at least one protocol.';
-  const used = new Map();
-  for (const {name, network, field} of active) {
-    const port = Number(values[field]);
-    if (!Number.isInteger(port) || port < 1 || port > 65535) return 'Choose a port from 1 to 65535 for ' + name + '.';
-    for (const transport of network.split(' + ')) {
-      const key = transport + ' ' + port;
-      if (used.has(key)) return used.get(key) + ' and ' + name + ' cannot share ' + key + '.';
-      used.set(key, name);
+function mieruBindings(values) {
+  const ports = values.mieru_listen_ports;
+  if (!ports.length || (ports.length === 1 && ports[0] === Number(values.public_mieru_port))) return '';
+  return 'Server TCP ' + ports.join(', ');
+}
+
+function validateConnections(values, conflicts) {
+  const active = protocols.filter(p => values[p.flag]);
+  const errors = {};
+  const ports = new Map();
+  for (const p of active) {
+    const port = Number(values[p.field]);
+    if (!Number.isInteger(port) || port < 1 || port > 65535) {
+      errors[p.id] = 'Choose a port from 1 to 65535.';
+      continue;
+    }
+    const numbers = p.id === 'mieru' ? new Set([port, ...values.mieru_listen_ports]) : [port];
+    for (const transport of p.transports) {
+      for (const number of numbers) {
+        const key = transport + ' ' + number;
+        if (!ports.has(key)) ports.set(key, []);
+        ports.get(key).push(p);
+      }
     }
   }
-  return '';
+  for (const [key, owners] of ports) {
+    if (owners.length < 2) continue;
+    for (const owner of owners) {
+      const others = owners.filter(p => p !== owner).map(p => p.name).join(', ');
+      errors[owner.id] = (errors[owner.id] || '') + key + ' is also used by ' + others + '. ';
+    }
+  }
+  const invalid = !active.length || Object.keys(errors).length > 0;
+  for (const conflict of conflicts) {
+    const p = active.find(p => p.id === conflict.protocol);
+    if (p && (Number(values[p.field]) === conflict.port ||
+        (p.id === 'mieru' && values.mieru_listen_ports.includes(conflict.port)))) {
+      errors[p.id] = (errors[p.id] || '') + conflict.message + ' ';
+    }
+  }
+  return {invalid, errors, empty: !active.length};
 }
 
 function serverForm(s) {
@@ -128,6 +156,9 @@ function SettingsView({settings, hysteria, services, refreshRef}) {
 
   const [editing, setEditing] = useState('');
   const [draft, setDraft] = useState(null);
+  const [portConflicts, setPortConflicts] = useState([]);
+  const focusConflict = useRef(false);
+  const protocolList = useRef(null);
   const [connectionFailure, setConnectionFailure] = useState('');
   const [showDsn, setShowDsn] = useState(false);
   const connectionModal = useRef(null);
@@ -137,9 +168,17 @@ function SettingsView({settings, hysteria, services, refreshRef}) {
     if (editing) modal(editing).current?.showModal();
   }, [editing]);
 
+  useLayoutEffect(() => {
+    if (focusConflict.current) {
+      focusConflict.current = false;
+      protocolList.current?.querySelector('[aria-invalid="true"]')?.focus();
+    }
+  }, [portConflicts]);
+
   function open(form) {
     setDraft((form === 'connection' ? connectionForm : serverForm)(settings));
     setEditing(form);
+    setPortConflicts([]);
     setConnectionFailure('');
     setShowDsn(false);
   }
@@ -152,6 +191,8 @@ function SettingsView({settings, hysteria, services, refreshRef}) {
 
   function edit(key, value) {
     setConnectionFailure('');
+    const protocol = protocols.find(p => p.field === key || p.flag === key);
+    if (protocol) setPortConflicts(previous => previous.filter(c => c.protocol !== protocol.id));
     setDraft(previous => ({...previous, [key]: value}));
   }
 
@@ -165,7 +206,7 @@ function SettingsView({settings, hysteria, services, refreshRef}) {
     event.preventDefault();
     if (submitting.current || !draft) return;
     const values = draft;
-    if (form === 'connection' && connectionError(values)) return;
+    if (form === 'connection' && validation.invalid) return;
     const body = form === 'connection' ? connectionBody(values) : {log_level: values.log_level, postgres_dsn: values.postgres_dsn.trim(), postgres_outbound: values.postgres_outbound};
     submitting.current = true;
     try {
@@ -178,8 +219,12 @@ function SettingsView({settings, hysteria, services, refreshRef}) {
       }
     } catch (error) {
       const message = error.message || String(error);
-      if (form === 'connection') setConnectionFailure(message);
-      services.toast(message, 'error');
+      if (form === 'connection') {
+        focusConflict.current = !!error.portConflicts?.length;
+        setPortConflicts(error.portConflicts || []);
+        setConnectionFailure(error.portConflicts?.length ? '' : message);
+      }
+      if (!error.portConflicts?.length) services.toast(message, 'error');
     } finally {
       reset();
       submitting.current = false;
@@ -188,7 +233,7 @@ function SettingsView({settings, hysteria, services, refreshRef}) {
 
   const current = connectionForm(settings);
   const c = editing === 'connection' ? draft : current;
-  const connectionWarning = connectionError(c);
+  const validation = validateConnections(c, portConflicts);
   const enabled = protocols.filter(p => current[p.flag]);
   const s = editing === 'server' ? draft : serverForm(settings);
   const input = (values, name, attrs = {}) => html`<${Input} name=${name} spellcheck="false" ...${attrs}
@@ -203,7 +248,8 @@ function SettingsView({settings, hysteria, services, refreshRef}) {
         <div><span class="field-help">Server hostname</span><strong>${current.public_mieru_host || '—'}</strong></div>
         <div><span class="field-help">Subscription base URL</span><strong>${current.subscription_base_url || '—'}</strong></div>
       </div><div class="connection-summary">
-        ${enabled.map(p => html`<span key=${p.id}>${p.name} <code>${p.network} ${current[p.field]}</code></span>`)}
+        ${enabled.map(p => html`<span key=${p.id}>${p.name} <code>${p.network} ${current[p.field]}</code>
+          ${p.id === 'mieru' && mieruBindings(current) && html`<code>${mieruBindings(current)}</code>`}</span>`)}
       </div><${StatusLine} status=${hysteriaStatus(hysteria)} /></div>
     </section>
     <section class="card">
@@ -236,7 +282,8 @@ function SettingsView({settings, hysteria, services, refreshRef}) {
         <fieldset class="connection-protocols">
           <legend>Protocols</legend>
           <p class="field-help">Select at least one. TLS uses the server hostname and Caddy certificate. REALITY and Sudoku v2 manage their own keys.</p>
-          <div class="protocol-list">
+          <div class="protocol-list" ref=${protocolList}>
+            <div class="protocol-row protocol-head" aria-hidden="true"><span>Protocol</span><span>Network</span><span>Port</span></div>
             ${protocols.map(p => html`<div key=${p.id} class="protocol-row" data-enabled=${String(c[p.flag])}>
               <label class="check">
                 <${Input} type="checkbox" name=${p.flag} checked=${c[p.flag]} onChange=${e => edit(p.flag, e.currentTarget.checked)} />
@@ -244,17 +291,21 @@ function SettingsView({settings, hysteria, services, refreshRef}) {
               </label>
               <span class="protocol-network">${p.network}</span>
               ${input(c, p.field, {type: 'number', required: true, disabled: !c[p.flag], min: 1, max: 65535,
-                inputmode: 'numeric', 'aria-label': p.name + ' ' + p.network + ' port'})}
+                inputmode: 'numeric', 'aria-label': p.name + ' ' + p.network + ' port',
+                'aria-invalid': validation.errors[p.id] ? 'true' : undefined,
+                'aria-describedby': validation.errors[p.id] ? p.id + '-port-error' : undefined})}
+              ${p.id === 'mieru' && c.mieru_enabled && mieruBindings(c) && html`<span class="field-help">${mieruBindings(c)} · The field sets the public port for subscriptions.</span>`}
+              ${validation.errors[p.id] && html`<div id=${p.id + '-port-error'} class="protocol-error" role="alert">${validation.errors[p.id].trim()}</div>`}
             </div>`)}
           </div>
-          ${connectionWarning && html`<div class="protocol-error" role="alert">${connectionWarning}</div>`}
+          ${validation.empty && html`<div class="protocol-error" role="alert">Select at least one protocol.</div>`}
           ${c.hysteria2_enabled && html`<label>Hysteria 2 address (optional)${input(c, 'hysteria2_host',
             {placeholder: c.public_mieru_host || 'Server hostname'})}
             <span class="field-help">Overrides the connection address only. SNI stays linked to the server hostname.</span></label>`}
         </fieldset>
         ${connectionFailure && html`<p class="protocol-error" role="alert">${connectionFailure}</p>`}</div>
         <div class="modal-footer"><${Button} variant="secondary" onClick=${() => connectionModal.current?.close()}>Cancel<//>
-          <${Button} type="submit" busy=${busy === 'connection'} disabled=${!!busy || !!connectionWarning}>Save connection<//></div>
+          <${Button} type="submit" busy=${busy === 'connection'} disabled=${!!busy || validation.invalid}>Save connection<//></div>
       <//>`}
     <//>
     <${Modal} modalRef=${serverModal} id="serverSettingsModal" className="settings-modal"

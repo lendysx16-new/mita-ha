@@ -379,7 +379,7 @@ func Initialize(root string, available bool) ([]string, error) {
 	if legacy || moved {
 		logs = append(logs, "[init] routing settings moved to the sing-box router model")
 	}
-	ports, err := Ports(envDefault("MITA_MIERU_LISTEN_PORTS", "2022"))
+	ports, err := ListenPorts()
 	if err != nil {
 		return nil, err
 	}

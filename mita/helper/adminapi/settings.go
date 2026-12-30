@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"path/filepath"
@@ -55,6 +56,32 @@ func inboundChanged(updated, previous object) bool {
 		}
 	}
 	return false
+}
+
+func connectionError(w http.ResponseWriter, err error) {
+	var conflicts connections.PortConflicts
+	if errors.As(err, &conflicts) {
+		reply(w, http.StatusConflict, map[string]any{"error": conflicts.Error(), "port_conflicts": conflicts})
+		return
+	}
+	fail(w, 503, "Mihomo settings reload failed: "+err.Error())
+}
+
+func (s *Server) checkPorts(w http.ResponseWriter, body, previous, updated object, options connections.Options) bool {
+	if s.CheckIngressPorts == nil {
+		return true
+	}
+	for _, name := range connections.Names {
+		if body[name+"_enabled"] != nil || body[name+"_port"] != nil || body["public_mieru_port"] != nil {
+			newPublicPort := !bytes.Equal(previous["public_mieru_port"], updated["public_mieru_port"])
+			if err := s.CheckIngressPorts(options, newPublicPort); err != nil {
+				connectionError(w, err)
+				return false
+			}
+			break
+		}
+	}
+	return true
 }
 
 func (s *Server) updateSettings(w http.ResponseWriter, r *http.Request) {
@@ -128,6 +155,9 @@ func (s *Server) updateSettings(w http.ResponseWriter, r *http.Request) {
 		fail(w, 503, "invalid settings update")
 		return
 	}
+	if !s.checkPorts(w, body, previous, updated, plan.Connections) {
+		return
+	}
 	public, err := PublicSettings(updated)
 	if err != nil {
 		nativeError(w, err, 503)
@@ -143,7 +173,7 @@ func (s *Server) updateSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		output, err = mieru.ApplySettingsState(s.DataDir, users, updated, previous, s.ReloadIngress)
 		if err != nil {
-			fail(w, 503, "Mihomo settings reload failed: "+err.Error())
+			connectionError(w, err)
 			return
 		}
 	} else if err := store.Write(path, py.Marshal(updated)); err != nil {
@@ -210,6 +240,9 @@ func (s *Server) tryRoutingSettings(w http.ResponseWriter, r *http.Request, body
 		fail(w, 503, "invalid settings update")
 		return
 	}
+	if !s.checkPorts(w, body, previous, updated, plan.Connections) {
+		return
+	}
 	public, err := PublicSettings(updated)
 	if err != nil {
 		nativeError(w, err, 503)
@@ -240,7 +273,7 @@ func (s *Server) tryRoutingSettings(w http.ResponseWriter, r *http.Request, body
 					return
 				}
 			}
-			fail(w, 503, "Mihomo settings reload failed: "+err.Error())
+			connectionError(w, err)
 			return
 		}
 	} else if !plan.RoutingChanged {

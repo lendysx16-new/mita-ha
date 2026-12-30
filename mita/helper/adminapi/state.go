@@ -5,6 +5,7 @@ import (
 	"strconv"
 
 	"mita/helper/errs"
+	"mita/helper/mieru"
 	"mita/helper/py"
 )
 
@@ -60,6 +61,11 @@ func PublicSettings(settings object) (object, error) {
 	for _, key := range []string{"inbound_secret", "router_password", "hysteria2_auth_secret", "hysteria2_stats_secret"} {
 		delete(result, key)
 	}
+	ports, err := mieru.ListenPorts()
+	if err != nil {
+		return nil, err
+	}
+	result["mieru_listen_ports"] = py.Marshal(ports)
 	result["mieru_enabled"] = getOr(settings, "mieru_enabled", true)
 	result["hysteria2_sni"] = getOr(settings, "public_mieru_host", "")
 	if !py.Truthy(result["postgres_outbound"]) {

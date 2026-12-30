@@ -42,7 +42,11 @@ func (e *Engine) prepare(cfg config) (*running, error) {
 func (cfg config) listener(base inbound.BaseOption, node connections.Node) (listener, error) {
 	switch node.Type {
 	case "mieru":
-		base.Port = strings.Join(cfg.Ports, ",")
+		ports := make([]string, len(cfg.Ports))
+		for i, port := range cfg.Ports {
+			ports[i] = strconv.Itoa(port)
+		}
+		base.Port = strings.Join(ports, ",")
 		users := map[string]string{}
 		for name, u := range cfg.Users {
 			users[name] = u.Password

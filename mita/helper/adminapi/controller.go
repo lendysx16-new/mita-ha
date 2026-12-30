@@ -259,11 +259,7 @@ func (c *RoutingController) prune(cfg object) {
 }
 
 func (c *RoutingController) restart(cfg object, users []object, reload func() (bool, string, error)) (string, error) {
-	portsValue, ok := os.LookupEnv("MITA_MIERU_LISTEN_PORTS")
-	if !ok {
-		portsValue = "2022"
-	}
-	ports, err := mieru.Ports(portsValue)
+	ports, err := mieru.ListenPorts()
 	if err != nil {
 		return "", err
 	}

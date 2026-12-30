@@ -8,6 +8,7 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"io"
 	"net"
 	"net/http/httptest"
@@ -259,6 +260,17 @@ func TestMigration(t *testing.T) {
 	if down <= 1234 || up == 0 {
 		t.Fatal("missing Mieru history or new traffic", down, up)
 	}
+	current := engine.current
+	if err := engine.CheckPorts(current.config.Options, false); err != nil {
+		t.Fatal("current listeners reported as occupied", err)
+	}
+	swap := current.config.Options
+	disabled := false
+	swap.MieruEnabled = &disabled
+	swap.AnyTLSEnabled, swap.AnyTLSPort = true, port
+	if err := engine.CheckPorts(swap, false); err != nil || current != engine.current {
+		t.Fatal("could not reuse the Mieru TCP port without disrupting listeners", err)
+	}
 	_, last := engine.Clients()
 	if last[account] != "127.0.0.1" {
 		t.Fatal("missing Hysteria client IP", last)
@@ -300,11 +312,18 @@ func TestMigration(t *testing.T) {
 	}
 	defer blocked.Close()
 	settings["hysteria2_port"] = blocked.LocalAddr().(*net.UDPAddr).Port
+	current = engine.current
+	next := current.config.Options
+	next.Hy2Port = blocked.LocalAddr().(*net.UDPAddr).Port
+	if err := engine.CheckPorts(next, false); err == nil || current != engine.current {
+		t.Fatal("port check failed to preserve the active listeners", err)
+	}
 	if err := store.Write(filepath.Join(root, "settings.json"), py.Marshal(settings)); err != nil {
 		t.Fatal(err)
 	}
-	if ok, _, err := engine.Reload(); ok || err == nil || engine.current == nil || engine.current.config.Hy2Port != hyPort {
-		t.Fatal("failed bind did not roll back")
+	var conflicts connections.PortConflicts
+	if ok, _, err := engine.Reload(); ok || !errors.As(err, &conflicts) || len(conflicts) != 1 || conflicts[0].Port != next.Hy2Port || engine.current == nil || engine.current.config.Hy2Port != hyPort {
+		t.Fatal("failed bind did not report the occupied port and roll back", err)
 	}
 	settings["hysteria2_port"] = hyPort
 	var before []map[string]json.RawMessage
@@ -352,29 +371,22 @@ func testProtocols(t *testing.T, root, account string, e *Engine, settings map[s
 	if len(e.current.listeners) != 1 || e.HysteriaStatus()["running"] != true {
 		t.Fatal("Hysteria alone not running")
 	}
-	m, err := net.Listen("tcp4", "127.0.0.1:"+e.current.config.Ports[0])
+	m, err := net.Listen("tcp4", "127.0.0.1:"+strconv.Itoa(e.current.config.Ports[0]))
 	if err != nil {
 		t.Fatal("disabled Mieru did not release its port", err)
 	}
 	m.Close()
 	cfg["mieru_enabled"] = true
 	cfg["inbound_secret"] = rand.Text()
-	var listeners []net.Listener
+	var listeners []io.Closer
 	for _, name := range []string{"vless", "naive", "anytls", "sudoku"} {
-		l := tcpListener(t)
+		var l net.Listener
 		if name == "sudoku" {
-			for attempt := 0; ; attempt++ {
-				udp, err := net.ListenPacket("udp4", l.Addr().String())
-				if err == nil {
-					udp.Close()
-					break
-				}
-				if attempt >= 5 {
-					t.Fatal(err)
-				}
-				l.Close()
-				l = tcpListener(t)
-			}
+			var udp net.PacketConn
+			l, udp = tcpAndUDP(t)
+			listeners = append(listeners, udp)
+		} else {
+			l = tcpListener(t)
 		}
 		listeners = append(listeners, l)
 		cfg[name+"_enabled"] = true

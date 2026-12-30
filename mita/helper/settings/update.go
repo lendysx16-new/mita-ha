@@ -23,8 +23,9 @@ type UpdateRequest struct {
 }
 
 type UpdateResult struct {
-	Settings       *py.Object `json:"settings"`
-	RoutingChanged bool       `json:"routing_changed"`
+	Connections    connections.Options `json:"-"`
+	Settings       *py.Object          `json:"settings"`
+	RoutingChanged bool                `json:"routing_changed"`
 }
 
 func object(raw json.RawMessage) *py.Object {
@@ -195,7 +196,7 @@ func Update(req UpdateRequest) (UpdateResult, error) {
 	if err := options.Validate(); err != nil {
 		return UpdateResult{}, err
 	}
-	return UpdateResult{Settings: settings, RoutingChanged: changed}, nil
+	return UpdateResult{Settings: settings, RoutingChanged: changed, Connections: options}, nil
 }
 
 func merged(base, extra *py.Object) *py.Object {

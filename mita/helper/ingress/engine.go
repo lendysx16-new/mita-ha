@@ -9,8 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -38,7 +36,7 @@ type account struct {
 }
 
 type config struct {
-	Ports      []string
+	Ports      []int
 	Users      map[string]account
 	Router     bool
 	PreferIPv4 bool
@@ -138,7 +136,7 @@ func (e *Engine) load() (config, string, error) {
 		cfg.Users[user.Name] = user
 	}
 	for _, b := range legacy.PortBindings {
-		cfg.Ports = append(cfg.Ports, strconv.Itoa(b.Port))
+		cfg.Ports = append(cfg.Ports, b.Port)
 	}
 	cfg.Router = py.Truthy(legacy.Egress)
 	cfg.PreferIPv4 = legacy.DNS.DualStack == "PREFER_IPv4"
@@ -153,29 +151,8 @@ func (e *Engine) load() (config, string, error) {
 		}
 		cfg.TLS = material
 	}
-	if cfg.VlessEnabled {
-		cfg.CaddyPort = 443
-		if value := os.Getenv("MITA_CADDY_HTTPS_PORT"); value != "" {
-			cfg.CaddyPort, _ = strconv.Atoi(value)
-		}
-		if cfg.CaddyPort < 1 || cfg.CaddyPort > 65535 {
-			return cfg, "", errors.New("invalid Caddy HTTPS port")
-		}
-	}
-	mieruOn := cfg.MieruEnabled == nil || *cfg.MieruEnabled
-	if mieruOn && cfg.VlessEnabled && slices.Contains(cfg.Ports, strconv.Itoa(cfg.CaddyPort)) {
-		return cfg, "", errors.New("Mieru is bound to the Caddy HTTPS port")
-	}
-	for _, node := range cfg.Nodes() {
-		if !node.TCP || node.Type == "mieru" {
-			continue
-		}
-		if mieruOn && slices.Contains(cfg.Ports, strconv.Itoa(node.Port)) {
-			return cfg, "", fmt.Errorf("%s port %d is bound by Mieru", node.Label, node.Port)
-		}
-		if node.Port == cfg.CaddyPort {
-			return cfg, "", errors.New("the local Caddy HTTPS port is reserved for REALITY")
-		}
+	if err := cfg.checkBindings(nil); err != nil {
+		return cfg, "", err
 	}
 	level := log.INFO
 	if legacy.LoggingLevel == "WARN" {
@@ -192,7 +169,7 @@ func (r *running) start() error {
 		if err := l.Listen(r.gateway); err != nil {
 			r.listeners = r.listeners[:i]
 			r.stop()
-			return fmt.Errorf("start %s listener: %w", l.Name(), err)
+			return bindError(l.Name(), err)
 		}
 	}
 	return nil

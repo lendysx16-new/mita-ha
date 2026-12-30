@@ -16,6 +16,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"mita/helper/connections"
 	"mita/helper/httpguard"
 )
 
@@ -29,6 +30,7 @@ type Server struct {
 	DataDir           string
 	Backend           http.Handler
 	RestartIngress    func() (bool, string, error)
+	CheckIngressPorts func(connections.Options, bool) error
 	ReloadIngress     func() (bool, string, error)
 	Clients           func() (map[string][]string, map[string]string)
 	FetchSubscription func(string, map[string]string) (string, error)
