@@ -18,6 +18,9 @@ async function bundle(name, contents) {
   });
 }
 
+await copyFile('node_modules/preact/dist/preact.module.js', vendor + '/preact.mjs');
+await copyFile('node_modules/preact/LICENSE', vendor + '/preact.LICENSE.txt');
+
 // The subscription page needs hooks without the admin query client.
 await bundle('hooks', "export * from 'preact/hooks';");
 await bundle('query', "export {QueryClient, useQuery, useMutation, isCancelledError} from '@tanstack/preact-query';");
