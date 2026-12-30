@@ -1,16 +1,10 @@
-# Mita + Hysteria 2 server
+# Mita with Mihomo
 
-Docker Compose deployment of a [mieru](https://github.com/enfein/mieru) proxy server (Mita) with an
-admin panel, per-user subscription links, optional Hysteria 2, and routing through provider servers
-(awgm-box, a sing-box fork). Linux amd64/arm64.
-
-Services in `compose.yaml` (all use host networking):
-
-| Service | What it runs | Started by |
-|---|---|---|
-| `backend` | admin panel, subscription server, awgm-box router | `docker compose up -d` |
-| `mita` | the Mieru server | `docker compose up -d` |
-| `hysteria2` | Hysteria 2 server | `docker compose --profile hysteria2 up -d` (optional) |
+The Go backend embeds [Mihomo v1.19.36](https://github.com/MetaCubeX/mihomo/tree/v1.19.36/listener/inbound)
+and serves the admin panel and per-user subscriptions. All six protocols share the existing
+account and device controls. When routing is enabled they use the authenticated awgm-box
+SOCKS5 router at `127.0.0.1:1180`. The optional standalone `awgm-box` profile is independent.
+Docker Compose uses host networking on Linux amd64 and arm64.
 
 ## Deploy
 
@@ -38,19 +32,19 @@ Run every step on the server as root, in order. Replace `vpn.example.com` with t
 
 4. **Start**
    ```sh
-   docker compose up -d --build
+   bash scripts/start-compose.sh
    ```
-   The first build compiles Mita and takes a few minutes.
+   The first build compiles Mihomo and the backend and takes a few minutes.
 
 5. **Check**
    ```sh
-   docker compose ps                 # backend is "healthy", mita is "running"
-   docker compose logs --tail 30 backend mita
+   docker compose ps                 # backend is "healthy"
+   docker compose logs --tail 30 backend
    ```
    `backend` exits immediately if `MITA_ADMIN_PASSWORD` is missing or shorter than 24 characters.
 
 6. **Open the firewall**: allow TCP `2022` (Mieru) and TCP `80`/`443` (reverse proxy). Do **not**
-   expose TCP `8099`, `8098`, `8097`, `9090` or the loopback SOCKS ports (see [Ports](#ports)).
+   expose TCP `8099`, `8098` or the loopback SOCKS ports (see [Ports](#ports)).
 
 7. **Publish subscriptions** through an HTTPS reverse proxy. Only `/sub/*` may be public. Caddy:
    ```caddy
@@ -71,36 +65,53 @@ Run every step on the server as root, in order. Replace `vpn.example.com` with t
    random password; delete it. Each user's subscription link (`https://vpn.example.com/sub/<token>`)
    is on the user's page; clients import it, a browser shows a setup page.
 
-## Optional: Hysteria 2
+## Connection protocols
 
-1. **TLS certificate** for the Hysteria hostname. Either put `fullchain.pem` and `privkey.pem` into
-   `/opt/mita-ha/hysteria/certs/`, or reuse Certbot/Let's Encrypt certificates by adding to `.env`:
-   ```dotenv
-   HYSTERIA_CERT_DIR=/etc/letsencrypt
-   MITA_HY2_TLS_CERT=/certs/live/vpn.example.com/fullchain.pem
-   MITA_HY2_TLS_KEY=/certs/live/vpn.example.com/privkey.pem
-   ```
-   `HYSTERIA_CERT_DIR` is mounted at `/certs` inside the container; the two paths are container
-   paths. Renewed certificates are picked up without a restart.
-2. **Pick the UDP port.** If Caddy runs on the same IP, it uses UDP 443 for HTTP/3: either use another
-   port (e.g. `8443`) or disable HTTP/3 in the Caddyfile global options:
-   ```caddy
-   {
-     servers :443 {
-       protocols h1 h2
-     }
-   }
-   ```
-3. **Apply** `.env` changes and start Hysteria:
-   ```sh
-   docker compose up -d
-   docker compose --profile hysteria2 up -d
-   ```
-4. **Enable it in the panel**: **Settings → Public connection → Add Hysteria 2 to subscriptions**, set
-   hostname (must match the certificate), UDP port, optional SNI, **Save connection**.
-5. **Check**: the panel shows "Hysteria 2 is running" under the checkbox. If it shows an error, read
-   `docker compose logs --tail 50 hysteria2`.
-6. **Open the UDP port** in the firewall. Users refresh their subscription and get a second node.
+Open **Settings → Public connection → Edit connection**. Select at least one protocol,
+check the ports and save. Mieru starts enabled on new installations. Upgrades keep
+existing Mieru and Hysteria 2 settings. The four additional protocols start disabled.
+Open only the ports you enable in the firewall. The Mieru field advertises the public
+port to clients. Use `MITA_MIERU_LISTEN_PORTS` to change the actual Mieru bindings.
+The panel shows those TCP ports separately when they differ from the public port.
+
+The form highlights conflicts between enabled protocols. TCP and UDP can share a
+number, and Sudoku v2 uses both. On save the backend checks port availability
+before changing settings. If another service occupies a port, change it or free
+it and retry. Existing Mihomo listeners can keep or exchange their ports.
+
+Clients should refresh their existing link after a change. The profile includes only
+enabled nodes in AUTO and in manual selection. Rule mode uses `MATCH,PROXY` and global
+mode starts with PROXY. Both select AUTO first. Check that clients have a recent
+Mihomo core before enabling newer protocols.
+
+### Caddy and SNI
+
+Use the server's DNS hostname. The read-only SNI always follows it, even if the
+Hysteria 2 address points to a different host or IP. Old SNI overrides are ignored.
+
+- Hysteria 2, NaiveProxy and AnyTLS use Caddy's certificate and key. If Caddy uses
+  UDP 443 for HTTP/3, choose a different UDP port for Hysteria 2.
+- VLESS uses XHTTP and REALITY. Caddy must serve HTTPS for this name on
+  `127.0.0.1:443` or the local port set in `MITA_CADDY_HTTPS_PORT`.
+- REALITY and Sudoku v2 have separate server keys. Keep the private `settings.json`
+  with your data volume and backups. It contains the secret used to reproduce
+  the new protocol keys and device credentials across restarts.
+
+After Caddy has issued the certificate, run `bash scripts/start-compose.sh`. With
+the [standard Caddy service](https://caddyserver.com/docs/running) the script looks
+under `/var/lib/caddy/.local/share/caddy/certificates/*/<MITA_PUBLIC_HOST>/`.
+If the deployment account cannot traverse that path, the hostname changed, or
+Caddy uses a different location, set the exact domain directory in `.env` first.
+
+```dotenv
+CADDY_CERT_DIR=/path/to/caddy/certificates/issuer/vpn.example.com
+```
+
+The backend mounts just this directory read-only at `/certs`. It must contain
+`vpn.example.com.crt` and `vpn.example.com.key` for the configured hostname.
+The backend checks the pair, hostname and dates before applying it and every
+15 seconds for renewals. A failed renewal leaves the running certificate in place.
+NaiveProxy and AnyTLS renewals restart listeners, so active clients reconnect.
 
 ## Optional: route traffic through provider servers
 
@@ -111,7 +122,7 @@ All in the admin panel; changes apply without restarting the server unless the p
    subscription URL**. The **Status** column must show `OK · N ms`.
 2. **Routing → + Add policy**: domains, CIDRs and categories (`geosite:youtube`, `geoip:ru`, …) →
    an outbound, Direct or Block. Set **Everything else** at the bottom. First match wins.
-3. If a yellow **Restart Mita** bar appears, press it (needed after adding/removing outbounds).
+3. If a yellow **Restart Mihomo** bar appears, press it (needed after adding/removing outbounds).
 4. Optional per user: **Users → user → Outbound for PROXY**.
 
 ## Optional: outbound health alerts
@@ -157,7 +168,7 @@ Restore into a new, empty installation (before its first start):
 echo 'MITA_POSTGRES_DSN=postgresql://user:password@host:5432/db' >> .env
 docker compose build
 docker compose run --rm --entrypoint /usr/local/bin/mita-helper backend restore-postgres latest
-docker compose up -d
+bash scripts/start-compose.sh
 ```
 `latest` can be replaced with an `id` from `mita_backups`. Restore refuses a non-empty volume; set
 `MITA_DATA_VOLUME=<new-name>` in `.env` to restore next to old data.
@@ -166,11 +177,34 @@ docker compose up -d
 
 ```sh
 cd /opt/mita-ha
-git pull
-docker compose up -d --build
-docker compose --profile hysteria2 up -d   # only if Hysteria is used
+git pull --ff-only
+bash scripts/start-compose.sh
 ```
-Data, users and subscription links are kept in the `mita-data` volume.
+
+Keep the same Compose project, `.env` and `MITA_DATA_VOLUME`. If Hysteria 2 is enabled,
+check [Caddy and SNI](#caddy-and-sni) **before the first upgrade**. The preflight
+requires a Caddy pair for the server hostname. The old `MITA_HY2_TLS_CERT` and
+`MITA_HY2_TLS_KEY` paths are no longer used. A previous `HYSTERIA_CERT_DIR` works as
+a fallback if it contains the Caddy filenames. The `hysteria2` profile is retired.
+The deploy workflow calls the same script. It builds the image, checks the old configuration
+and traffic files, and takes a final sample from a running Hysteria 2 stats API before
+stopping the old listeners. Clients reconnect during the cutover. Changing the account list
+also restarts the listeners. Refreshing an existing device does not.
+
+The script saves a private tar.gz archive under `.git/mita-pre-mihomo.*` on the server.
+It includes passwords and subscription tokens. Protect it like the data volume.
+The backend reuses `users.json`, `settings.json`, `mita-state/metrics.pb` and
+`hysteria2-traffic.json`. Subscription URLs, device credentials and routing settings
+stay in place. The panel totals traffic across protocols by user and device. Traffic is saved
+every 15 seconds and on graceful shutdown. Online clients are identified by open
+TCP streams or UDP activity within the last minute.
+
+If startup fails, check `docker compose logs backend` and retry the script after fixing
+the error. The script removes the old server containers only after the backend is healthy.
+To roll back, stop the backend and use the previous release with the same volume and
+environment. Run `docker compose --profile hysteria2 up -d --build` there if Hysteria 2
+was enabled, or `docker compose up -d --build` otherwise. Keep the current volume intact
+when restoring a backup to a separate volume.
 
 ### Automatic deployment from GitHub Actions
 
@@ -198,8 +232,7 @@ Add two repository secrets:
 
 The Actions runner must be able to reach SSH. The server needs a clean checkout on
 `main` with `origin` pointing to this repository and a readable `.env` from the
-setup above. Keep the application's secrets in that server file. If the server uses
-Hysteria 2, add `COMPOSE_PROFILES=hysteria2` there so deployment updates it too.
+setup above. Keep the application's secrets in that server file.
 
 ## Reference
 
@@ -209,14 +242,14 @@ Hysteria 2, add `COMPOSE_PROFILES=hysteria2` there so deployment updates it too.
 |---|---|---|
 | `MITA_ADMIN_PASSWORD` | yes | admin panel password, ≥ 24 characters |
 | `MITA_ADMIN_USERNAME` | no | admin login name, default `admin` |
-| `MITA_PUBLIC_HOST` | first start | public host of the Mieru server |
+| `MITA_PUBLIC_HOST` | first start | server hostname shared by all protocols and TLS SNI |
 | `MITA_PUBLIC_PORT` | first start | public TCP port of Mieru (default `2022`) |
 | `MITA_MIERU_LISTEN_PORTS` | no | Comma-separated TCP ports to bind on the server (default `2022`) |
 | `MITA_SUBSCRIPTION_BASE_URL` | first start | public HTTPS base of subscription links |
 | `MITA_POSTGRES_DSN` | no | PostgreSQL connection for backups and logs |
 | `MITA_HY2_HOST`, `MITA_HY2_PORT` | no | Hysteria defaults (editable in the panel) |
-| `HYSTERIA_CERT_DIR` | no | host directory mounted at `/certs` for Hysteria (default `./hysteria/certs`) |
-| `MITA_HY2_TLS_CERT`, `MITA_HY2_TLS_KEY` | no | certificate/key paths inside `/certs` |
+| `CADDY_CERT_DIR` | if auto-detection fails for TLS | Caddy directory for the server hostname, mounted read-only |
+| `MITA_CADDY_HTTPS_PORT` | no | local Caddy HTTPS port for REALITY (default `443`) |
 | `MITA_OUTBOUND_PROBE_URL` | no | URL used to test outbounds (default `https://www.gstatic.com/generate_204`) |
 | `MITA_OUTBOUND_PROBE_FALLBACK_URL` | no | fallback URL used when the primary probe fails (default `https://cp.cloudflare.com/generate_204`) |
 | `MITA_DATA_VOLUME` | no | name of the data volume (default `mita-linux-data`) |
@@ -225,11 +258,14 @@ Hysteria 2, add `COMPOSE_PROFILES=hysteria2` there so deployment updates it too.
 
 | Port | Who listens | Expose publicly? |
 |---|---|---|
-| TCP 2022 | Mieru | yes |
-| UDP 443 (or chosen) | Hysteria 2 | yes, if Hysteria is used |
+| TCP 2022 | Mieru | if enabled |
+| UDP 443 | Hysteria 2 | if enabled |
+| TCP 8443 | VLESS + XHTTP + REALITY | if enabled |
+| TCP 8444 | NaiveProxy (HTTPS) | if enabled |
+| TCP 8445 | AnyTLS | if enabled |
+| TCP + UDP 8446 | Sudoku v2 | if enabled |
 | TCP 8099 | subscription server | no, only `/sub/*` via the reverse proxy |
 | TCP 8098 | admin panel (127.0.0.1) | no, use an SSH tunnel |
-| TCP 8097, 9090 | Hysteria auth / stats (127.0.0.1) | no |
 | TCP 1081+, 1179, 1180, 2081+ | awgm-box SOCKS and forwards (127.0.0.1) | no |
 
 ### Troubleshooting
@@ -237,9 +273,9 @@ Hysteria 2, add `COMPOSE_PROFILES=hysteria2` there so deployment updates it too.
 | Symptom | Check / fix |
 |---|---|
 | `backend` keeps restarting | `docker compose logs backend`; usually `MITA_ADMIN_PASSWORD` missing or short |
-| `mita` not starting | it waits for `backend` to be healthy; `docker compose logs mita` |
+| Mieru unavailable | Check `docker compose logs backend` and the configured TCP ports |
 | subscription link 404 | the reverse proxy must forward `/sub/*` to `127.0.0.1:8099` |
-| Hysteria error in the panel | `docker compose --profile hysteria2 up -d`; `docker compose logs hysteria2` (certificate path, UDP port busy) |
+| Hysteria error in the panel | `docker compose logs backend` (certificate path, UDP port busy) |
 | outbound Status shows an error | **Test** in Outbounds; the error text comes from awgm-box |
 | backup error in Settings | the status shows the database error; try **Connect via** an outbound |
 
@@ -249,4 +285,4 @@ Hysteria 2, add `COMPOSE_PROFILES=hysteria2` there so deployment updates it too.
 (cd mita/helper && go test -race ./...)
 node --test tests/*.mjs
 ```
-CI also builds the images and checks generated awgm-box and Hysteria configs with the real binaries.
+CI exercises both protocols over TCP and UDP, checks the generated router config with awgm-box, and tests the Compose migration on a disposable volume.

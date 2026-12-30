@@ -479,7 +479,7 @@ test('restart bar and Geo sources reflect the server state', async () => {
   };
   assert.equal(await element('#routingView').services.restart(), true);
   assert.equal(restarted, 'POST');
-  assert.match(element('#msg').textContent, /Mita restarted/);
+  assert.match(element('#msg').textContent, /Mihomo restarted/);
 });
 
 test('Settings gets the state it renders, saves through the API and polls statuses on its tab', async () => {

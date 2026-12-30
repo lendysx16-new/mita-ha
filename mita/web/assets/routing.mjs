@@ -459,13 +459,13 @@ function RoutingView(props) {
     ...outbounds.map(name => ({value: name, label: name}))];
   const geo = {geosite: '', geoip: '', ...geoSources, ...geoDraft};
   const restartText = restartPending
-    ? 'Mita needs a restart to enable or disable routing through awgm-box. Active connections drop for a few seconds.'
-    : 'Mita is up to date. Policy changes apply instantly through awgm-box.';
+    ? 'Mihomo needs a restart to enable or disable routing through awgm-box. Active connections drop for a few seconds.'
+    : 'Mihomo is up to date. Policy changes apply instantly through awgm-box.';
   const edit = (field, value) => patchEditor({[field]: value});
   return html`<div class="settings-stack">
     <div class="status-line restart-bar" role="status" data-state=${restartPending ? 'warn' : 'ok'}>
       <span>${restartText}</span><${Button} size="sm" variant=${restartPending ? 'primary' : 'secondary'}
-        disabled=${busy} onClick=${() => perform(() => props.services.restart())}>Restart Mita<//>
+        disabled=${busy} onClick=${() => perform(() => props.services.restart())}>Restart Mihomo<//>
     </div>
     <section class="ob-board ob-policies">
       <div class="ob-top"><div><h2>Routing policies</h2>

@@ -38,6 +38,8 @@ test('import URLs carry subscription, username and device HWID', () => {
   assert.equal(url.searchParams.get('xhwid'), 'true');
   assert.equal(url.searchParams.get('url'), rawSubscriptionUrl(data().url));
   assert.equal(url.searchParams.get('name'), 'Mieru Тест');
+  const alternate = new URL(importUrl(data({protocols: ['AnyTLS', 'Sudoku v2']}), client));
+  assert.equal(alternate.searchParams.get('name'), 'AnyTLS Тест');
   assert.equal(importUrl(data(), {scheme: null}), null);
 });
 

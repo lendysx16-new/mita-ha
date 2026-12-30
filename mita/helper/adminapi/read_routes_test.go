@@ -3,7 +3,6 @@ package adminapi
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -11,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/enfein/mieru/v3/pkg/metrics"
 
 	"mita/helper/outbound"
 	"mita/helper/py"
@@ -44,17 +45,12 @@ func TestNativeReadRoutes(t *testing.T) {
 		"dev_a": map[int64][2]int64{now / 3600: {200, 300}},
 	}})
 	write(filepath.Join(statusDir, "backup.json"), map[string]any{"enabled": true, "connected": true, "backup_count": 3})
+	if len(metrics.GetMetricsForUser("dev_a")) == 0 {
+		metrics.RegisterMetric("user - dev_a", metrics.UserMetricDownloadBytes, metrics.COUNTER_TIME_SERIES).Add(100)
+		metrics.RegisterMetric("user - dev_a", metrics.UserMetricUploadBytes, metrics.COUNTER_TIME_SERIES).Add(50)
+	}
 	s := &Server{
 		Username: "admin", Password: "admin-test-password-123456", IPs: []string{"127.0.0.1"}, DataDir: root, DBStatusDir: statusDir,
-		MitaCommand: func(_ context.Context, args ...string) ([]byte, error) {
-			if len(args) == 4 && args[3] == "dev_a" {
-				return py.Marshal([][]int64{{now / 3600 * 3600000, 3600000, 100, 50}}), nil
-			}
-			if len(args) == 2 {
-				return []byte("User  LastActive\n"), nil
-			}
-			return nil, errors.New("unexpected command")
-		},
 		FetchSubscription: func(source string, headers map[string]string) (string, error) {
 			if source != "https://provider.example/sub" || headers["x-client"] != "test" {
 				t.Fatal("saved subscription source changed")

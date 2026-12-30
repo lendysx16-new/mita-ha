@@ -5,11 +5,9 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
-	"io"
 	"net"
 	"net/http"
 	"net/url"
-	"os"
 	"path/filepath"
 	"reflect"
 	"time"
@@ -180,9 +178,9 @@ func (s *Server) routingRoute(w http.ResponseWriter, r *http.Request, match Matc
 			nativeError(w, err, 503)
 			return
 		}
-		output, err := c.restart(r.Context(), cfg, users)
+		output, err := c.restart(cfg, users, s.RestartIngress)
 		if err != nil {
-			fail(w, 503, "Mita restart failed: "+err.Error())
+			fail(w, 503, "Mihomo restart failed: "+err.Error())
 			return
 		}
 		reply(w, 200, map[string]any{"restarted": true, "mita_output": output})
@@ -295,47 +293,13 @@ func (s *Server) nativeState(w http.ResponseWriter, r *http.Request) {
 	pending := restartRequired(s.DataDir, cfg)
 	lease.Close()
 	lease = nil
-	ipsDone := make(chan struct{})
-	go func() {
-		defer close(ipsDone)
-		s.addClientIPs(r.Context(), users, projected, cfg)
-	}()
-	hy := hysteriaStatus(r.Context(), cfg)
-	<-ipsDone
+	s.addClientIPs(users, projected)
+	hy := map[string]any{"enabled": false}
+	if py.Truthy(cfg["hysteria2_enabled"]) && s.HysteriaStatus != nil {
+		hy = s.HysteriaStatus()
+	}
 	reply(w, 200, map[string]any{"users": projected, "settings": settings, "outbound_enabled": true,
 		"sing_box_available": c.Available, "sing_box_running": running, "outbound_health": health,
 		"restart_pending": pending, "geo_dat": geoStatus, "routing_active": c.Available && routingConfigured(cfg),
 		"sing_box_route": router["route"], "hysteria2": hy})
-}
-
-func hysteriaStatus(ctx context.Context, cfg object) map[string]any {
-	if !py.Truthy(cfg["hysteria2_enabled"]) {
-		return map[string]any{"enabled": false}
-	}
-	result := map[string]any{"enabled": true, "running": false, "online": 0, "error": ""}
-	if _, err := os.Stat("/hysteria-config/hysteria2.yaml"); err != nil {
-		result["error"] = "the Hysteria config was not written: the backend needs the hysteria-config volume from compose.yaml"
-		return result
-	}
-	client := &http.Client{Timeout: 1500 * time.Millisecond, Transport: &http.Transport{Proxy: nil},
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://127.0.0.1:9090/online", nil)
-	if err == nil {
-		req.Header.Set("Authorization", stringValue(cfg["hysteria2_stats_secret"]))
-		resp, err := client.Do(req)
-		if err == nil {
-			defer resp.Body.Close()
-			var online map[string]int
-			if resp.StatusCode == 200 && json.NewDecoder(io.LimitReader(resp.Body, 1024*1024)).Decode(&online) == nil {
-				count := 0
-				for _, value := range online {
-					count += value
-				}
-				result["running"], result["online"] = true, count
-				return result
-			}
-		}
-	}
-	result["error"] = "Hysteria is not answering. Start it with docker compose --profile hysteria2 up -d and check docker compose logs hysteria2"
-	return result
 }

@@ -1,9 +1,11 @@
 package settings
 
 import (
+	"crypto/rand"
 	"encoding/json"
 	"strconv"
 
+	"mita/helper/connections"
 	"mita/helper/egress"
 	"mita/helper/errs"
 	"mita/helper/geo"
@@ -21,8 +23,9 @@ type UpdateRequest struct {
 }
 
 type UpdateResult struct {
-	Settings       *py.Object `json:"settings"`
-	RoutingChanged bool       `json:"routing_changed"`
+	Connections    connections.Options `json:"-"`
+	Settings       *py.Object          `json:"settings"`
+	RoutingChanged bool                `json:"routing_changed"`
 }
 
 func object(raw json.RawMessage) *py.Object {
@@ -98,28 +101,30 @@ func Update(req UpdateRequest) (UpdateResult, error) {
 		}
 		settings.SetValue("contact_email", email)
 	}
-	if body.Has("hysteria2_enabled") {
-		kind := py.Kind(body.Get("hysteria2_enabled"))
-		if kind != 't' && kind != 'f' {
-			return UpdateResult{}, errs.Invalidf("hysteria2_enabled must be a boolean")
-		}
-		settings.Set("hysteria2_enabled", body.Get("hysteria2_enabled"))
-	}
-	if body.Has("hysteria2_host") || body.Has("hysteria2_sni") {
-		for _, key := range []string{"hysteria2_host", "hysteria2_sni"} {
-			value, ok := py.String(getOr(body, key, getOr(settings, key, py.Marshal(""))))
-			if !ok || py.Len(value) > 253 || py.HasSpace(value) || containsSlash(value) {
-				return UpdateResult{}, errs.Invalidf("invalid %s", key)
+	for _, name := range connections.Names {
+		enabled := name + "_enabled"
+		if body.Has(enabled) {
+			if kind := py.Kind(body.Get(enabled)); kind != 't' && kind != 'f' {
+				return UpdateResult{}, errs.Invalidf("%s must be a boolean", enabled)
 			}
-			settings.SetValue(key, py.Strip(value))
+			settings.Set(enabled, body.Get(enabled))
+		}
+		key := name + "_port"
+		if name != "mieru" && body.Has(key) {
+			value, err := ParseInt(body, key, 0, 1, 65535)
+			if err != nil {
+				return UpdateResult{}, err
+			}
+			settings.SetValue(key, value)
 		}
 	}
-	if body.Has("hysteria2_port") {
-		port, err := ParseInt(body, "hysteria2_port", 443, 1, 65535)
-		if err != nil {
-			return UpdateResult{}, err
+	settings.Delete("hysteria2_sni")
+	if body.Has("hysteria2_host") {
+		value, ok := py.String(body.Get("hysteria2_host"))
+		if !ok || (value != "" && !validHost(value)) {
+			return UpdateResult{}, errs.Invalidf("invalid hysteria2_host")
 		}
-		settings.SetValue("hysteria2_port", port)
+		settings.SetValue("hysteria2_host", value)
 	}
 	if body.Has("postgres_outbound") {
 		via := ""
@@ -180,7 +185,18 @@ func Update(req UpdateRequest) (UpdateResult, error) {
 	settings.SetValue("public_mieru_host", host)
 	settings.SetValue("public_mieru_port", port)
 	settings.SetValue("subscription_base_url", base)
-	return UpdateResult{Settings: settings, RoutingChanged: changed}, nil
+	var options connections.Options
+	if err := json.Unmarshal(py.Marshal(settings), &options); err != nil {
+		return UpdateResult{}, errs.Invalidf("invalid connection settings")
+	}
+	if options.NeedsSecret() && options.Secret == "" {
+		options.Secret = rand.Text()
+		settings.SetValue("inbound_secret", options.Secret)
+	}
+	if err := options.Validate(); err != nil {
+		return UpdateResult{}, err
+	}
+	return UpdateResult{Settings: settings, RoutingChanged: changed, Connections: options}, nil
 }
 
 func merged(base, extra *py.Object) *py.Object {
@@ -212,13 +228,4 @@ func upper(s string) string {
 		}
 	}
 	return string(runes)
-}
-
-func containsSlash(s string) bool {
-	for _, r := range s {
-		if r == '/' {
-			return true
-		}
-	}
-	return false
 }

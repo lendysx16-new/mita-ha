@@ -63,9 +63,10 @@ jobs:
       - name: Shell syntax and offline Linux installer checks
         run: |
           bash -n scripts/deploy-compose.sh
+          bash -n scripts/start-compose.sh
           bash -n scripts/frontend-only.sh
           bash -n scripts/smoke-native.sh
-          sh -n hysteria/watch.sh
+          bash -n scripts/smoke-migration.sh
           bash -n mita/install-linux.sh
           export MITA_INSTALL_ARCH=x86_64
           bash mita/install-linux.sh clashmi deb --dry-run | grep -F 'KaringX/clashmi|'
@@ -103,11 +104,10 @@ jobs:
           echo '{"chat_ids": "-100123, @alerts"}' \
             | docker run --rm -i --network none --entrypoint /usr/local/bin/mita-helper mita-ci telegram-normalize \
             | grep -F '{"result":["-100123","@alerts"]}'
-          docker build --target mita-runtime -t mita-server-ci mita
-          bash scripts/smoke-native.sh mita-ci mita-server-ci
+          bash scripts/smoke-native.sh mita-ci
+          bash scripts/smoke-migration.sh mita-ci
           docker run --rm --network none --entrypoint /bin/sh mita-ci -c 'test -x /usr/local/bin/mita-helper && ! command -v python3'
           docker run --rm --network none -e MITA_HTTP_DATA_DIR=/tmp/mita-native-init mita-ci /usr/local/bin/mita-helper init-backend
-          docker run --rm --network none --entrypoint /bin/sh mita-server-ci -c 'test -x /usr/local/bin/mita-helper && ! command -v python3'
           docker build --target awgm-box-runtime -t awgm-box-ci mita
           docker run --rm --network none awgm-box-ci version
 
@@ -118,34 +118,6 @@ jobs:
           (cd mita/helper && go run ./cmd/ci-fixtures router "$out")
           docker run --rm --network none -v "$out:$out:ro" \
             --entrypoint /usr/local/bin/awgm-box mita-ci check -c "$out/config.json"
-
-      - name: Validate Hysteria 2.14 ACL with its real parser
-        if: steps.changes.outputs.image == 'true'
-        run: |
-          out="$PWD/ci-hysteria"
-          (cd mita/helper && go run ./cmd/ci-fixtures hysteria "$out")
-          hy2() {
-            docker run --rm --network none -v "$out:/config:ro" \
-              --entrypoint hysteria tobyxdd/hysteria:v2.14.0 \
-              acl test -c /config/server.yaml "$@"
-          }
-          check_acl() {
-            local expected="$1"
-            shift
-            local output
-            if ! output=$(hy2 "$@" 2>&1); then
-              printf 'Hysteria ACL command failed:\n%s\n' "$output" >&2
-              return 1
-            fi
-            printf '%s\n' "$output"
-            if ! grep -E "Outbound: +${expected}( |$)" <<< "$output"; then
-              printf 'Expected outbound %s was not selected\n' "$expected" >&2
-              return 1
-            fi
-          }
-          check_acl reject --ipv4 10.0.0.1 --auth alice 10.0.0.1:80
-          check_acl router --ipv4 10.0.0.1 --auth bob 10.0.0.1:80
-          check_acl reject --ipv4 127.0.0.1 --auth bob 127.0.0.1:80
 
   deploy:
     name: Deploy production

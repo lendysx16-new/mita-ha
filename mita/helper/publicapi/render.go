@@ -10,6 +10,8 @@ import (
 	"regexp"
 	"strings"
 
+	"mita/helper/connections"
+	"mita/helper/hysteria"
 	"mita/helper/py"
 	"mita/helper/settings"
 )
@@ -28,12 +30,7 @@ type Credential struct {
 }
 
 type ProfileSettings struct {
-	PublicHost   string          `json:"public_mieru_host"`
-	PublicPort   int             `json:"public_mieru_port"`
-	Hy2Enabled   bool            `json:"hysteria2_enabled"`
-	Hy2Host      string          `json:"hysteria2_host"`
-	Hy2SNI       string          `json:"hysteria2_sni"`
-	Hy2Port      *int            `json:"hysteria2_port"`
+	connections.Options
 	BaseURL      string          `json:"subscription_base_url"`
 	ContactEmail json.RawMessage `json:"contact_email"`
 }
@@ -56,37 +53,43 @@ func Profile(user ProfileUser, credential *Credential, cfg ProfileSettings) stri
 	if label := strings.TrimSpace(credential.Label); label != "" && label != user.Username {
 		suffix = " · " + label
 	}
-	name := "Mieru " + user.Username + suffix
-	var b strings.Builder
-	fmt.Fprintf(&b, "mixed-port: 7890\nallow-lan: false\nmode: global\nlog-level: info\nipv6: true\n\nproxies:\n"+
-		"  - name: %s\n    type: mieru\n    server: %s\n    port: %d\n    transport: TCP\n    udp: true\n"+
-		"    username: %s\n    password: %s\n    multiplexing: MULTIPLEXING_HIGH\n",
-		jsonText(name), jsonText(cfg.PublicHost), cfg.PublicPort, jsonText(credential.Username), jsonText(credential.Password))
-	members := "      - " + jsonText(name) + "\n"
-	if cfg.Hy2Enabled {
-		host, sni, port := cfg.Hy2Host, cfg.Hy2SNI, 443
-		if host == "" {
-			host = cfg.PublicHost
+	var b, members strings.Builder
+	b.WriteString("mixed-port: 7890\nallow-lan: false\nmode: global\nlog-level: info\nipv6: true\n\nproxies:\n")
+	for _, node := range cfg.Nodes() {
+		name := jsonText(node.Label + " " + user.Username + suffix)
+		host := cfg.PublicHost
+		if node.Type == "hysteria2" && cfg.Hy2Host != "" {
+			host = cfg.Hy2Host
 		}
-		if sni == "" {
-			sni = host
+		fmt.Fprintf(&members, "      - %s\n", name)
+		fmt.Fprintf(&b, "  - name: %s\n    type: %s\n    server: %s\n    port: %d\n", name, node.Type, jsonText(host), node.Port)
+		username, password := credential.Username, credential.Password
+		switch node.Type {
+		case "mieru":
+			fmt.Fprintf(&b, "    transport: TCP\n    udp: true\n    username: %s\n    password: %s\n    multiplexing: MULTIPLEXING_HIGH\n", jsonText(username), jsonText(password))
+		case "hysteria2":
+			fmt.Fprintf(&b, "    password: %s\n    sni: %s\n    skip-cert-verify: false\n    udp: true\n", jsonText(hysteria.Password(username, password)), jsonText(cfg.PublicHost))
+		case "vless":
+			_, public := cfg.ServerKeys("vless")
+			fmt.Fprintf(&b, "    uuid: %s\n    tls: true\n    servername: %s\n    client-fingerprint: chrome\n    network: xhttp\n    udp: true\n"+
+				"    xhttp-opts:\n      path: %s\n      host: %s\n      mode: stream-one\n    reality-opts:\n      public-key: %s\n      short-id: %s\n",
+				jsonText(cfg.UUID(username, password)), jsonText(host), connections.XHTTPPath, jsonText(host), jsonText(public), jsonText(cfg.ShortID()))
+		case "naive":
+			fmt.Fprintf(&b, "    protocol: https\n    username: %s\n    password: %s\n    sni: %s\n    udp: true\n    udp-over-tcp: true\n",
+				jsonText(username), jsonText(cfg.Password(node.Type, username, password)), jsonText(host))
+		case "anytls":
+			fmt.Fprintf(&b, "    password: %s\n    sni: %s\n    skip-cert-verify: false\n    udp: true\n", jsonText(cfg.Password(node.Type, username, password)), jsonText(host))
+		case "sudoku":
+			_, public := cfg.ServerKeys("sudoku")
+			fmt.Fprintf(&b, "    key: %s\n    server-key: %s\n    udp-mode: \"on\"\n", jsonText(cfg.Password(node.Type, username, password)), jsonText(public))
 		}
-		if cfg.Hy2Port != nil {
-			port = *cfg.Hy2Port
-		}
-		hyName := "Hysteria 2 " + user.Username + suffix
-		members += "      - " + jsonText(hyName) + "\n"
-		auth := base64.RawURLEncoding.EncodeToString([]byte(jsonText([]string{credential.Username, credential.Password})))
-		fmt.Fprintf(&b, "  - name: %s\n    type: hysteria2\n    server: %s\n    port: %d\n"+
-			"    password: %s\n    sni: %s\n    skip-cert-verify: false\n    udp: true\n",
-			jsonText(hyName), jsonText(host), port, jsonText(auth), jsonText(sni))
 	}
-	choices := "      - AUTO\n" + members
+	choices := "      - AUTO\n" + members.String()
 	b.WriteString("\nproxy-groups:\n  - name: PROXY\n    type: select\n    proxies:\n")
 	b.WriteString(choices)
 	b.WriteString("  - name: AUTO\n    type: url-test\n    url: https://www.gstatic.com/generate_204\n" +
 		"    interval: 60\n    tolerance: 50\n    proxies:\n")
-	b.WriteString(members)
+	b.WriteString(members.String())
 	b.WriteString("  - name: GLOBAL\n    type: select\n    proxies:\n      - PROXY\n")
 	b.WriteString(choices)
 	b.WriteString("      - DIRECT\n      - REJECT\n")
@@ -124,8 +127,14 @@ func Page(template string, user ProfileUser, cfg ProfileSettings, agent string, 
 	if err != nil {
 		email = ""
 	}
+	var names []string
+	for _, node := range cfg.Nodes() {
+		names = append(names, node.Label)
+	}
+	title := strings.Join(names, " · ")
 	bootstrap := map[string]any{
-		"username": user.Username, "url": strings.TrimRight(cfg.BaseURL, "/") + "/sub/" + user.Token,
+		"protocols": names,
+		"username":  user.Username, "url": strings.TrimRight(cfg.BaseURL, "/") + "/sub/" + user.Token,
 		"platform": Platform(agent), "hwid_required": user.LegacyEnabled != nil && !*user.LegacyEnabled,
 		"clients": clients, "contact_email": email,
 	}
@@ -135,7 +144,7 @@ func Page(template string, user ProfileUser, cfg ProfileSettings, agent string, 
 	}
 	data := strings.ReplaceAll(string(py.DumpsSorted(value)), "</", "<\\/")
 	return strings.NewReplacer(
-		"@@PAGE_TITLE@@", html.EscapeString("Mieru · "+user.Username),
+		"@@PAGE_TITLE@@", html.EscapeString(title+" · "+user.Username),
 		"@@BOOTSTRAP_JSON@@", data,
 		"@@SUBSCRIPTION_MODULE_URL@@", html.EscapeString("/sub/"+user.Token+"/assets/subscription.mjs"),
 	).Replace(template), nil
@@ -165,6 +174,9 @@ func init() {
 			Settings   ProfileSettings
 		}
 		if err := json.Unmarshal(raw, &req); err != nil {
+			return nil, err
+		}
+		if err := req.Settings.Validate(); err != nil {
 			return nil, err
 		}
 		return Profile(req.User, req.Credential, req.Settings), nil

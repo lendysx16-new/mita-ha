@@ -10,6 +10,8 @@ import (
 	"testing"
 
 	"gopkg.in/yaml.v3"
+
+	"mita/helper/connections"
 )
 
 func TestProfile(t *testing.T) {
@@ -30,7 +32,7 @@ func TestProfile(t *testing.T) {
 		{"Mieru and Hysteria 2", cred, true, []string{"Mieru alice · Phone", "Hysteria 2 alice · Phone"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			cfg := ProfileSettings{PublicHost: "vpn.example.com", PublicPort: 2022, Hy2Enabled: tc.hy2, Hy2Host: "hy.example.com"}
+			cfg := ProfileSettings{Options: connections.Options{PublicHost: "vpn.example.com", PublicPort: 2022, Hy2Enabled: tc.hy2, Hy2Host: "hy.example.com"}}
 			var profile struct {
 				Mode    string
 				Rules   []string
@@ -99,5 +101,59 @@ func TestSubscriptionPage(t *testing.T) {
 	digest := sha256.Sum256([]byte(scripts[0][1]))
 	if !strings.Contains(PageHeaders(page)["Content-Security-Policy"], "'sha256-"+base64.StdEncoding.EncodeToString(digest[:])+"'") {
 		t.Fatal("CSP hash does not match script")
+	}
+}
+
+func TestProfileProtocolCombinations(t *testing.T) {
+	user := ProfileUser{Username: "alice", Password: "retired"}
+	device := &Credential{Username: "device1", Password: "fixture", Label: "Phone"}
+	for mask := 1; mask < 64; mask++ {
+		mieru := mask&1 != 0
+		cfg := ProfileSettings{Options: connections.Options{
+			PublicHost: "vpn.example", MieruEnabled: &mieru, Hy2Enabled: mask&2 != 0, Hy2Host: "192.0.2.3",
+			VlessEnabled: mask&4 != 0, NaiveEnabled: mask&8 != 0, AnyTLSEnabled: mask&16 != 0,
+			SudokuEnabled: mask&32 != 0, Secret: "test-server-secret",
+		}}
+		if err := cfg.Validate(); err != nil {
+			t.Fatalf("mask %d: %v", mask, err)
+		}
+		raw := Profile(user, device, cfg)
+		vless, _ := cfg.ServerKeys("vless")
+		sudoku, _ := cfg.ServerKeys("sudoku")
+		for _, secret := range []string{user.Password, cfg.Secret, vless, sudoku} {
+			if strings.Contains(raw, secret) {
+				t.Fatalf("mask %d exposed a private credential", mask)
+			}
+		}
+		var doc struct {
+			Proxies []struct{ Name, Type, Server, SNI, Servername string }
+			Groups  []struct{ Proxies []string } `yaml:"proxy-groups"`
+		}
+		if err := yaml.Unmarshal([]byte(raw), &doc); err != nil {
+			t.Fatal(err)
+		}
+		var names []string
+		for i, kind := range []string{"mieru", "hysteria2", "vless", "naive", "anytls", "sudoku"} {
+			if mask&(1<<i) == 0 {
+				continue
+			}
+			if len(doc.Proxies) <= len(names) || doc.Proxies[len(names)].Type != kind {
+				t.Fatalf("mask %d missing %s", mask, kind)
+			}
+			node := doc.Proxies[len(names)]
+			names = append(names, node.Name)
+			if kind == "hysteria2" && node.Server != cfg.Hy2Host {
+				t.Fatal("Hysteria address lost")
+			}
+			if kind != "mieru" && kind != "sudoku" && node.SNI+node.Servername != cfg.PublicHost {
+				t.Fatalf("mask %d: wrong SNI for %s", mask, kind)
+			}
+		}
+		choices := slices.Concat([]string{"AUTO"}, names)
+		if len(names) != len(doc.Proxies) || len(doc.Groups) != 3 ||
+			!slices.Equal(doc.Groups[0].Proxies, choices) || !slices.Equal(doc.Groups[1].Proxies, names) ||
+			!slices.Equal(doc.Groups[2].Proxies, slices.Concat([]string{"PROXY"}, choices, []string{"DIRECT", "REJECT"})) {
+			t.Fatalf("mask %d: invalid group membership", mask)
+		}
 	}
 }

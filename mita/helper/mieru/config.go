@@ -11,6 +11,10 @@ import (
 
 type object = map[string]json.RawMessage
 
+func ListenPorts() ([]int, error) {
+	return Ports(envDefault("MITA_MIERU_LISTEN_PORTS", "2022"))
+}
+
 func Ports(value string) ([]int, error) {
 	ports := []int{}
 	seen := map[int]bool{}

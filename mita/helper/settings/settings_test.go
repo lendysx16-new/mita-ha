@@ -72,7 +72,7 @@ func TestUpdateKeepsOrderAndUnknownValues(t *testing.T) {
 	}
 	want := `{"public_mieru_host":"mita.example","public_mieru_port":9443,"subscription_base_url":"https://sub.example",` +
 		`"zeta":{"keep":[1.50,"x"]},"log_level":"DEBUG","postgres_dsn":"","contact_email":"a@b.co","hysteria2_enabled":true,` +
-		`"hysteria2_host":"","hysteria2_sni":"sni.example","hysteria2_port":8444}`
+		`"hysteria2_port":8444}`
 	encoded, _ := json.Marshal(settings)
 	if string(encoded) != want {
 		t.Fatalf("got  %s\nwant %s", encoded, want)
@@ -141,4 +141,33 @@ func TestUpdateRoutingAndGeoSnapshots(t *testing.T) {
 func TestBaseURLRejectsNetlocsPythonRejects(t *testing.T) {
 	_, err := NormalizeBaseURL(json.RawMessage(`"https://example.com：443"`))
 	wantError(t, err, "netloc 'example.com：443' contains invalid characters under NFKC normalization")
+}
+
+func TestProtocolSettings(t *testing.T) {
+	dir := t.TempDir()
+	for _, body := range []string{
+		`{"mieru_enabled":false}`, `{"sudoku_enabled":"true"}`, `{"anytls_port":65536}`, `{"naive_port":0}`,
+		`{"vless_enabled":true,"vless_port":8443}`,
+		`{"sudoku_enabled":true,"hysteria2_enabled":true,"hysteria2_port":8446}`,
+		`{"naive_enabled":true,"public_mieru_host":"127.0.0.1"}`,
+		`{"vless_enabled":true,"vless_port":4433,"public_mieru_host":"bad:hostname"}`,
+	} {
+		if _, _, err := update(t, body, stored, dir); err == nil {
+			t.Errorf("accepted %s", body)
+		}
+	}
+	old, _, err := update(t, `{"hysteria2_enabled":true,"hysteria2_port":8443,"inbound_secret":"ignored"}`, stored, dir)
+	if err != nil || old.Has("inbound_secret") {
+		t.Fatal("independent TCP and UDP port or secret handling", err)
+	}
+	old.SetValue("hysteria2_sni", "old.invalid")
+	cfg, changed, err := update(t, `{"mieru_enabled":false,"hysteria2_enabled":false,"anytls_enabled":true,"hysteria2_sni":"bad.invalid"}`, string(py.Marshal(old)), dir)
+	if err != nil || changed || cfg.Has("hysteria2_sni") || py.Truthy(cfg.Get("mieru_enabled")) || !py.Truthy(cfg.Get("anytls_enabled")) {
+		t.Fatal("AnyTLS-only update", err)
+	}
+	key := string(cfg.Get("inbound_secret"))
+	next, _, err := update(t, `{"inbound_secret":"override","vless_enabled":true}`, string(py.Marshal(cfg)), dir)
+	if err != nil || len(key) < 22 || string(next.Get("inbound_secret")) != key {
+		t.Fatal("server secret changed", err)
+	}
 }

@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"mita/helper/connections"
 	"mita/helper/geo"
 	"mita/helper/store"
 )
@@ -31,7 +32,7 @@ func TestNativeSettingsUpdate(t *testing.T) {
 	reject := false
 	s := &Server{
 		Username: "admin", Password: "admin-test-password-123456", IPs: []string{"127.0.0.1"}, DataDir: root,
-		ReloadMieru: func() (bool, string, error) {
+		ReloadIngress: func() (bool, string, error) {
 			reloads++
 			if reject {
 				reject = false
@@ -83,6 +84,39 @@ func TestNativeSettingsUpdate(t *testing.T) {
 	raw, err = os.ReadFile(filepath.Join(root, "mita-server.json"))
 	if err != nil || !strings.Contains(string(raw), "\"DEBUG\"") || strings.Contains(string(raw), "\"ERROR\"") {
 		t.Fatal("old Mieru config was not restored")
+	}
+	if code, _ := call(`{"mieru_enabled":false}`); code != 400 || reloads != 3 {
+		t.Fatal("empty selection must fail before reload")
+	}
+	before, err := os.ReadFile(filepath.Join(root, "settings.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.CheckIngressPorts = func(options connections.Options, newPublicPort bool) error {
+		if !options.SudokuEnabled || options.SudokuPort != 8446 || newPublicPort {
+			t.Fatal("incorrect port check")
+		}
+		return connections.PortConflicts{{Protocol: "sudoku", Network: "udp", Port: 8446, Message: "UDP 8446 is already in use on the server."}}
+	}
+	for _, routing := range []*RoutingController{nil, NewRoutingController(root)} {
+		s.Routing = routing
+		code, response := call(`{"sudoku_enabled":true,"sudoku_port":8446}`)
+		conflicts, _ := response["port_conflicts"].([]any)
+		if code != http.StatusConflict || len(conflicts) != 1 || conflicts[0].(map[string]any)["protocol"] != "sudoku" || reloads != 3 {
+			t.Fatal("port conflict did not prevent a reload", code)
+		}
+		after, err := os.ReadFile(filepath.Join(root, "settings.json"))
+		if err != nil || string(after) != string(before) {
+			t.Fatal("port conflict changed persisted settings", err)
+		}
+	}
+	s.Routing = nil
+	s.CheckIngressPorts = nil
+	code, result := call(`{"mieru_enabled":false,"sudoku_enabled":true,"hysteria2_sni":"ignored.example"}`)
+	public, ok := result["settings"].(map[string]any)
+	if code != 200 || !ok || public["mieru_enabled"] != false || public["sudoku_enabled"] != true ||
+		public["hysteria2_sni"] != "vpn.example" || public["inbound_secret"] != nil || reloads != 4 {
+		t.Fatal("protocol update failed or exposed credentials")
 	}
 	if code, _ := call("{\"routing_final\":\"direct\"}"); code != 200 || forwarded != 1 {
 		t.Fatal("routing coordinator was bypassed")
