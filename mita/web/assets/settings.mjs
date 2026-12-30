@@ -1,4 +1,4 @@
-// <mita-settings>: public connection (Mieru, Hysteria 2) and server settings (logging, PostgreSQL).
+// <mita-settings>: public connection protocols and server settings (logging, PostgreSQL).
 //
 // Properties (set by admin.html after every state reload):
 //   settings   settings from /api/state
@@ -18,17 +18,59 @@ import {Button, Form, Input} from './components.mjs';
 
 const LOG_LEVELS = ['FATAL', 'ERROR', 'WARN', 'INFO', 'DEBUG', 'TRACE'];
 
+const protocols = [
+  ['mieru', 'Mieru', 'TCP', 2022],
+  ['hysteria2', 'Hysteria 2', 'UDP', 443],
+  ['vless', 'VLESS', 'TCP', 8443, 'XHTTP + REALITY'],
+  ['naive', 'NaiveProxy', 'TCP', 8444, 'HTTPS'],
+  ['anytls', 'AnyTLS', 'TCP', 8445],
+  ['sudoku', 'Sudoku v2', 'TCP + UDP', 8446],
+].map(([id, name, network, port, detail]) => ({
+  id, name, network, port, detail, flag: id + '_enabled', field: id === 'mieru' ? 'public_mieru_port' : id + '_port',
+}));
+
 function connectionForm(s) {
-  return {
+  const values = {
     public_mieru_host: s.public_mieru_host || '',
-    public_mieru_port: String(s.public_mieru_port || 8443),
     subscription_base_url: s.subscription_base_url || '',
     contact_email: s.contact_email || '',
-    hysteria2_enabled: !!s.hysteria2_enabled,
     hysteria2_host: s.hysteria2_host || '',
-    hysteria2_port: String(s.hysteria2_port || 443),
-    hysteria2_sni: s.hysteria2_sni || '',
   };
+  for (const {id, flag, field, port} of protocols) {
+    values[flag] = s[flag] ?? (id === 'mieru');
+    values[field] = String(s[field] || port);
+  }
+  return values;
+}
+
+function connectionBody(values) {
+  const body = {
+    public_mieru_host: values.public_mieru_host.trim(),
+    subscription_base_url: values.subscription_base_url.trim(),
+    contact_email: values.contact_email.trim(),
+    hysteria2_host: values.hysteria2_host.trim(),
+  };
+  for (const {flag, field} of protocols) {
+    body[flag] = values[flag];
+    if (values[flag]) body[field] = Number(values[field]);
+  }
+  return body;
+}
+
+function connectionError(values) {
+  const active = protocols.filter(item => values[item.flag]);
+  if (!active.length) return 'Select at least one protocol.';
+  const used = new Map();
+  for (const {name, network, field} of active) {
+    const port = Number(values[field]);
+    if (!Number.isInteger(port) || port < 1 || port > 65535) return 'Choose a port from 1 to 65535 for ' + name + '.';
+    for (const transport of network.split(' + ')) {
+      const key = transport + ' ' + port;
+      if (used.has(key)) return used.get(key) + ' and ' + name + ' cannot share ' + key + '.';
+      used.set(key, name);
+    }
+  }
+  return '';
 }
 
 function serverForm(s) {
@@ -86,6 +128,7 @@ function SettingsView({settings, hysteria, services, refreshRef}) {
 
   const [editing, setEditing] = useState('');
   const [draft, setDraft] = useState(null);
+  const [connectionFailure, setConnectionFailure] = useState('');
   const [showDsn, setShowDsn] = useState(false);
   const connectionModal = useRef(null);
   const serverModal = useRef(null);
@@ -97,6 +140,7 @@ function SettingsView({settings, hysteria, services, refreshRef}) {
   function open(form) {
     setDraft((form === 'connection' ? connectionForm : serverForm)(settings));
     setEditing(form);
+    setConnectionFailure('');
     setShowDsn(false);
   }
 
@@ -107,6 +151,7 @@ function SettingsView({settings, hysteria, services, refreshRef}) {
   }
 
   function edit(key, value) {
+    setConnectionFailure('');
     setDraft(previous => ({...previous, [key]: value}));
   }
 
@@ -120,16 +165,8 @@ function SettingsView({settings, hysteria, services, refreshRef}) {
     event.preventDefault();
     if (submitting.current || !draft) return;
     const values = draft;
-    const body = form === 'connection' ? {
-      public_mieru_host: values.public_mieru_host.trim(),
-      public_mieru_port: Number(values.public_mieru_port),
-      subscription_base_url: values.subscription_base_url.trim(),
-      contact_email: values.contact_email.trim(),
-      hysteria2_enabled: values.hysteria2_enabled,
-      hysteria2_host: values.hysteria2_host.trim(),
-      hysteria2_port: Number(values.hysteria2_port),
-      hysteria2_sni: values.hysteria2_sni.trim(),
-    } : {log_level: values.log_level, postgres_dsn: values.postgres_dsn.trim(), postgres_outbound: values.postgres_outbound};
+    if (form === 'connection' && connectionError(values)) return;
+    const body = form === 'connection' ? connectionBody(values) : {log_level: values.log_level, postgres_dsn: values.postgres_dsn.trim(), postgres_outbound: values.postgres_outbound};
     submitting.current = true;
     try {
       const refreshed = await mutateAsync(body);
@@ -140,14 +177,19 @@ function SettingsView({settings, hysteria, services, refreshRef}) {
         void refreshStatuses();
       }
     } catch (error) {
-      services.toast(error.message || String(error), 'error');
+      const message = error.message || String(error);
+      if (form === 'connection') setConnectionFailure(message);
+      services.toast(message, 'error');
     } finally {
       reset();
       submitting.current = false;
     }
   }
 
-  const c = editing === 'connection' ? draft : connectionForm(settings);
+  const current = connectionForm(settings);
+  const c = editing === 'connection' ? draft : current;
+  const connectionWarning = connectionError(c);
+  const enabled = protocols.filter(p => current[p.flag]);
   const s = editing === 'server' ? draft : serverForm(settings);
   const input = (values, name, attrs = {}) => html`<${Input} name=${name} spellcheck="false" ...${attrs}
     value=${values[name]} onInput=${e => edit(name, e.currentTarget.value)} />`;
@@ -155,13 +197,13 @@ function SettingsView({settings, hysteria, services, refreshRef}) {
   if (s.postgres_outbound && !dbChoices.includes(s.postgres_outbound)) dbChoices.push(s.postgres_outbound);
   return html`
     <section class="card">
-      <div class="card-header"><div><h2>Public connection</h2><p class="card-subtitle">Host and subscription URL shared with clients.</p></div>
+      <div class="card-header"><div><h2>Public connection</h2><p class="card-subtitle">Enabled protocols are available in AUTO and manual selection.</p></div>
         <${Button} variant="secondary" disabled=${!!busy} onClick=${() => open('connection')}>Edit connection<//></div>
       <div class="card-body"><div class="settings-summary">
-        <div><span class="field-help">Hostname</span><strong>${settings.public_mieru_host || '—'}</strong></div>
-        <div><span class="field-help">TCP port</span><strong>${settings.public_mieru_port || 8443}</strong></div>
-        <div><span class="field-help">Subscription base URL</span><strong>${settings.subscription_base_url || '—'}</strong></div>
-        <div><span class="field-help">Hysteria 2</span><strong>${settings.hysteria2_enabled ? 'Enabled' : 'Disabled'}</strong></div>
+        <div><span class="field-help">Server hostname</span><strong>${current.public_mieru_host || '—'}</strong></div>
+        <div><span class="field-help">Subscription base URL</span><strong>${current.subscription_base_url || '—'}</strong></div>
+      </div><div class="connection-summary">
+        ${enabled.map(p => html`<span key=${p.id}>${p.name} <code>${p.network} ${current[p.field]}</code></span>`)}
       </div><${StatusLine} status=${hysteriaStatus(hysteria)} /></div>
     </section>
     <section class="card">
@@ -181,26 +223,38 @@ function SettingsView({settings, hysteria, services, refreshRef}) {
       labelledby="connectionModalTitle" onClose=${closed}>
       ${editing === 'connection' && html`<${Form} className="modal-form" onSubmit=${e => save(e, 'connection')}>
         <div class="modal-header"><div><h2 id="connectionModalTitle">Edit public connection</h2>
-          <p class="card-subtitle">Host and subscription URL shared with clients.</p></div>
+          <p class="card-subtitle">Changes apply to the server and to refreshed subscriptions.</p></div>
           <${Button} variant="secondary" size="sm" onClick=${() => connectionModal.current?.close()}>Close<//></div>
         <div class="modal-content"><div class="form-grid">
-          <label>Hostname${input(c, 'public_mieru_host', {required: true, placeholder: 'vpn.example.com',
+          <label>Server hostname${input(c, 'public_mieru_host', {required: true, placeholder: 'vpn.example.com',
             pattern: '[^\\s\\/]+', title: 'Hostname without scheme, path or spaces'})}</label>
-          <label>TCP port${input(c, 'public_mieru_port', {type: 'number', required: true, min: 1, max: 65535, inputmode: 'numeric'})}</label>
-          <label class="span-2">Subscription base URL${input(c, 'subscription_base_url', {type: 'url', placeholder: 'https://vpn.example.com'})}</label>
-          <label class="span-2">Contact email (optional)${input(c, 'contact_email', {type: 'email', maxLength: 254,
-            placeholder: 'support@example.com', autocomplete: 'email'})}
-            <span class="field-help">Shown on the public subscription page only when set. Leave blank to hide it.</span></label>
-          <label class="check span-2"><${Input} name="hysteria2_enabled" type="checkbox" checked=${c.hysteria2_enabled}
-            onChange=${e => edit('hysteria2_enabled', e.currentTarget.checked)} /> Add Hysteria 2 to subscriptions</label>
-          <label>Hysteria 2 hostname${input(c, 'hysteria2_host', {placeholder: 'vpn.example.com'})}
-            <span class="field-help">Leave blank to reuse the Mieru hostname.</span></label>
-          <label>Hysteria 2 UDP port${input(c, 'hysteria2_port', {type: 'number', required: true, min: 1, max: 65535, inputmode: 'numeric'})}</label>
-          <label class="span-2">Hysteria 2 TLS SNI (optional)${input(c, 'hysteria2_sni', {placeholder: 'vpn.example.com'})}
-            <span class="field-help">Must match the TLS certificate. Certificate files and the Hysteria 2 Compose profile are configured on the server.</span></label>
-        </div></div>
+          <label>TLS SNI<${Input} name="hysteria2_sni" disabled value=${c.public_mieru_host.trim()} placeholder="Server hostname" /></label>
+          <label>Subscription base URL${input(c, 'subscription_base_url', {type: 'url', placeholder: 'https://vpn.example.com'})}</label>
+          <label>Contact email (optional)${input(c, 'contact_email', {type: 'email', maxLength: 254,
+            placeholder: 'support@example.com', autocomplete: 'email'})}</label>
+        </div>
+        <fieldset class="connection-protocols">
+          <legend>Protocols</legend>
+          <p class="field-help">Select at least one. TLS uses the server hostname and Caddy certificate. REALITY and Sudoku v2 manage their own keys.</p>
+          <div class="protocol-list">
+            ${protocols.map(p => html`<div key=${p.id} class="protocol-row" data-enabled=${String(c[p.flag])}>
+              <label class="check">
+                <${Input} type="checkbox" name=${p.flag} checked=${c[p.flag]} onChange=${e => edit(p.flag, e.currentTarget.checked)} />
+                <span>${p.name}${p.detail && html`<small>${p.detail}</small>`}</span>
+              </label>
+              <span class="protocol-network">${p.network}</span>
+              ${input(c, p.field, {type: 'number', required: true, disabled: !c[p.flag], min: 1, max: 65535,
+                inputmode: 'numeric', 'aria-label': p.name + ' ' + p.network + ' port'})}
+            </div>`)}
+          </div>
+          ${connectionWarning && html`<div class="protocol-error" role="alert">${connectionWarning}</div>`}
+          ${c.hysteria2_enabled && html`<label>Hysteria 2 address (optional)${input(c, 'hysteria2_host',
+            {placeholder: c.public_mieru_host || 'Server hostname'})}
+            <span class="field-help">Overrides the connection address only. SNI stays linked to the server hostname.</span></label>`}
+        </fieldset>
+        ${connectionFailure && html`<p class="protocol-error" role="alert">${connectionFailure}</p>`}</div>
         <div class="modal-footer"><${Button} variant="secondary" onClick=${() => connectionModal.current?.close()}>Cancel<//>
-          <${Button} type="submit" busy=${busy === 'connection'} disabled=${!!busy}>Save connection<//></div>
+          <${Button} type="submit" busy=${busy === 'connection'} disabled=${!!busy || !!connectionWarning}>Save connection<//></div>
       <//>`}
     <//>
     <${Modal} modalRef=${serverModal} id="serverSettingsModal" className="settings-modal"

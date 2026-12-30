@@ -1,6 +1,27 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+site=
+cert_dir=
+while IFS='=' read -r name value; do
+    case "$name" in
+        MITA_PUBLIC_HOST) site=$value ;;
+        CADDY_CERT_DIR) cert_dir=$value ;;
+    esac
+done < <(docker compose config --environment | grep -E '^(MITA_PUBLIC_HOST|CADDY_CERT_DIR)=')
+if [[ -z $cert_dir && $site =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]*$ ]]; then
+    site=${site,,}
+    for dir in /var/lib/caddy/.local/share/caddy/certificates/*/"$site"; do
+        if [[ -f "$dir/$site.crt" && -f "$dir/$site.key" ]]; then
+            export CADDY_CERT_DIR="$dir"
+            break
+        fi
+    done
+fi
+
+if [[ ${1:-} == --no-build ]]; then
+    exec docker compose up -d --no-build --wait --wait-timeout 180
+fi
 docker compose build
 containers=$(docker compose ps --all --quiet --orphans)
 legacy=()

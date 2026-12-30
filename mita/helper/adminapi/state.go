@@ -57,9 +57,11 @@ func geoCount(raw json.RawMessage) (int64, error) {
 
 func PublicSettings(settings object) (object, error) {
 	result := copyFields(settings)
-	for _, key := range []string{"router_password", "hysteria2_auth_secret", "hysteria2_stats_secret"} {
+	for _, key := range []string{"inbound_secret", "router_password", "hysteria2_auth_secret", "hysteria2_stats_secret"} {
 		delete(result, key)
 	}
+	result["mieru_enabled"] = getOr(settings, "mieru_enabled", true)
+	result["hysteria2_sni"] = getOr(settings, "public_mieru_host", "")
 	if !py.Truthy(result["postgres_outbound"]) {
 		result["postgres_outbound"] = py.Marshal("")
 	}

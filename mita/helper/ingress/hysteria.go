@@ -4,8 +4,8 @@ import (
 	"context"
 	"errors"
 	"net"
-	"os"
 	"strconv"
+	"sync/atomic"
 
 	"github.com/metacubex/mihomo/adapter/inbound"
 	C "github.com/metacubex/mihomo/constant"
@@ -20,27 +20,12 @@ import (
 )
 
 type hyListener struct {
-	engine  *Engine
-	port    int
-	users   map[string]account
-	conn    net.PacketConn
-	service *hysteria2.Service[string]
-}
-
-func (e *Engine) refreshTLS() error {
-	cert, key := os.Getenv("MITA_HY2_TLS_CERT"), os.Getenv("MITA_HY2_TLS_KEY")
-	if cert == "" {
-		cert = "/certs/fullchain.pem"
-	}
-	if key == "" {
-		key = "/certs/privkey.pem"
-	}
-	pair, err := tls.LoadX509KeyPair(cert, key)
-	if err != nil {
-		return err
-	}
-	e.certificate.Store(&pair)
-	return nil
+	listen      string
+	certificate atomic.Pointer[tls.Certificate]
+	port        int
+	users       map[string]account
+	conn        net.PacketConn
+	service     *hysteria2.Service[string]
 }
 
 func (l *hyListener) Name() string { return "hysteria2" }
@@ -55,7 +40,7 @@ func (l *hyListener) Listen(t C.Tunnel) error {
 	}
 	l.service, err = hysteria2.NewService[string](hysteria2.ServiceOptions{
 		Context: context.Background(), Logger: log.SingLogger, UDPTimeout: sing.UDPTimeout, Handler: handler, UdpMTU: 1197,
-		TLSConfig:        &tls.Config{MinVersion: tls.VersionTLS13, NextProtos: []string{"h3"}, GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) { return l.engine.certificate.Load(), nil }},
+		TLSConfig:        &tls.Config{MinVersion: tls.VersionTLS13, NextProtos: []string{"h3"}, GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) { return l.certificate.Load(), nil }},
 		SetBBRCongestion: func(conn *quic.Conn) { common.SetCongestionController(conn, "bbr", 0, "") },
 	})
 	if err != nil {
@@ -67,7 +52,7 @@ func (l *hyListener) Listen(t C.Tunnel) error {
 		passwords = append(passwords, hysteria.Password(user.Name, user.Password))
 	}
 	l.service.UpdateUsers(names, passwords)
-	l.conn, err = net.ListenPacket("udp", net.JoinHostPort(l.engine.listen, strconv.Itoa(l.port)))
+	l.conn, err = net.ListenPacket("udp", net.JoinHostPort(l.listen, strconv.Itoa(l.port)))
 	if err != nil {
 		return err
 	}

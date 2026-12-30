@@ -39,7 +39,7 @@ func newGateway(cfg config) *gateway {
 }
 
 func (g *gateway) inherit(old *gateway) {
-	if g.cfg.HyPort == 0 {
+	if !g.cfg.Hy2Enabled {
 		return
 	}
 	old.mu.Lock()
@@ -64,7 +64,7 @@ func (g *gateway) stop() {
 	}
 	statistic.DefaultManager.Range(func(c statistic.Tracker) bool {
 		m := c.Info().Metadata
-		if m.NetWork == C.UDP && (m.Type == C.MIERU || m.Type == C.HYSTERIA2) {
+		if m.NetWork == C.UDP && m.InUser != "" {
 			_ = c.Close()
 		}
 		return true
@@ -173,13 +173,17 @@ func (g *gateway) register(m *C.Metadata, stream net.Conn) bool {
 }
 
 func (g *gateway) HandleTCPConn(conn net.Conn, m *C.Metadata) {
+	if m.Type == C.INNER && m.SpecialProxy == "DIRECT" && g.cfg.VlessEnabled && m.DstIP == netip.MustParseAddr("127.0.0.1") && int(m.DstPort) == g.cfg.CaddyPort && !g.closed.Load() {
+		g.Tunnel.HandleTCPConn(conn, m)
+		return
+	}
 	if !g.authorize(m) || !g.register(m, conn) {
 		_ = conn.Close()
 		return
 	}
 	defer func() { g.mu.Lock(); delete(g.streams, conn); g.mu.Unlock() }()
 	inbound := conn
-	if m.Type == C.HYSTERIA2 {
+	if m.Type != C.MIERU {
 		inbound = &countedStream{conn, g.counters[m.InUser]}
 	}
 	g.Tunnel.HandleTCPConn(inbound, m)
@@ -191,7 +195,7 @@ func (g *gateway) HandleUDPPacket(p C.UDPPacket, m *C.Metadata) {
 		return
 	}
 	packet := &sessionPacket{UDPPacket: p, gateway: g}
-	if m.Type == C.HYSTERIA2 {
+	if m.Type != C.MIERU {
 		packet.count = g.counters[m.InUser]
 		packet.count.up.Add(int64(len(p.Data())))
 	}

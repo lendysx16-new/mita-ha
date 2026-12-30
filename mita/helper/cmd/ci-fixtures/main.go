@@ -137,7 +137,7 @@ func validate(root string) error {
 		}
 	}
 	mounts := fmt.Sprint(compose.Services["backend"].Volumes)
-	if !strings.Contains(mounts, "mita-data:/data") || !strings.Contains(mounts, ":/certs:ro") {
+	if !strings.Contains(mounts, "mita-data:/data") || !strings.Contains(mounts, "CADDY_CERT_DIR") || !strings.Contains(mounts, ":/certs:ro") {
 		return errors.New("Mihomo needs persistent data and read-only certificates")
 	}
 	return nil

@@ -10,6 +10,7 @@ import (
 	"syscall"
 	"time"
 
+	"mita/helper/connections"
 	"mita/helper/geo"
 	"mita/helper/mieru"
 	"mita/helper/py"
@@ -38,7 +39,17 @@ func restartRequired(root string, cfg object) bool {
 }
 
 func inboundChanged(updated, previous object) bool {
-	for _, key := range []string{"log_level", "prefer_ipv4", "hysteria2_enabled", "hysteria2_port"} {
+	for _, name := range connections.Names {
+		enabled := name + "_enabled"
+		on := string(getOr(updated, enabled, name == "mieru")) == "true"
+		if on != (string(getOr(previous, enabled, name == "mieru")) == "true") {
+			return true
+		}
+		if on && name != "mieru" && !bytes.Equal(updated[name+"_port"], previous[name+"_port"]) {
+			return true
+		}
+	}
+	for _, key := range []string{"log_level", "prefer_ipv4", "public_mieru_host", "inbound_secret"} {
 		if !bytes.Equal(updated[key], previous[key]) {
 			return true
 		}

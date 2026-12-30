@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+docker compose config --quiet
 start="$PWD/scripts/start-compose.sh"
 export COMPOSE_PROJECT_NAME="mita-migration-$$"
 export TEST_IMAGE=${1:?Pass the backend image}

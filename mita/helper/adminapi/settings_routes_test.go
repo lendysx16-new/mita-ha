@@ -84,6 +84,15 @@ func TestNativeSettingsUpdate(t *testing.T) {
 	if err != nil || !strings.Contains(string(raw), "\"DEBUG\"") || strings.Contains(string(raw), "\"ERROR\"") {
 		t.Fatal("old Mieru config was not restored")
 	}
+	if code, _ := call(`{"mieru_enabled":false}`); code != 400 || reloads != 3 {
+		t.Fatal("empty selection must fail before reload")
+	}
+	code, result := call(`{"mieru_enabled":false,"sudoku_enabled":true,"hysteria2_sni":"ignored.example"}`)
+	public, ok := result["settings"].(map[string]any)
+	if code != 200 || !ok || public["mieru_enabled"] != false || public["sudoku_enabled"] != true ||
+		public["hysteria2_sni"] != "vpn.example" || public["inbound_secret"] != nil || reloads != 4 {
+		t.Fatal("protocol update failed or exposed credentials")
+	}
 	if code, _ := call("{\"routing_final\":\"direct\"}"); code != 200 || forwarded != 1 {
 		t.Fatal("routing coordinator was bypassed")
 	}

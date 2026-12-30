@@ -2,6 +2,8 @@ package ingress
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/x509"
 	"encoding/json"
@@ -26,6 +28,7 @@ import (
 	"google.golang.org/protobuf/proto"
 	"gopkg.in/yaml.v3"
 
+	"mita/helper/connections"
 	"mita/helper/hysteria"
 	"mita/helper/mieru"
 	"mita/helper/publicapi"
@@ -36,8 +39,11 @@ import (
 
 func testCertificate(t *testing.T, root string) {
 	t.Helper()
-	srv := httptest.NewTLSServer(nil)
-	defer srv.Close()
+	srv := httptest.NewUnstartedServer(nil)
+	srv.EnableHTTP2 = true
+	srv.StartTLS()
+	t.Cleanup(srv.Close)
+	t.Setenv("MITA_CADDY_HTTPS_PORT", strconv.Itoa(srv.Listener.Addr().(*net.TCPAddr).Port))
 	pair := srv.TLS.Certificates[0]
 	key, err := x509.MarshalPKCS8PrivateKey(pair.PrivateKey)
 	if err != nil {
@@ -48,12 +54,12 @@ func testCertificate(t *testing.T, root string) {
 		t.Fatal(err)
 	}
 	t.Cleanup(ca.ResetCertificate)
-	for env, content := range map[string][]byte{"MITA_HY2_TLS_CERT": cert, "MITA_HY2_TLS_KEY": pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: key})} {
-		path := filepath.Join(root, env)
+	t.Setenv("MITA_CADDY_CERT_DIR", root)
+	for file, content := range map[string][]byte{"example.com.crt": cert, "example.com.key": pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: key})} {
+		path := filepath.Join(root, file)
 		if err := os.WriteFile(path, content, 0600); err != nil {
 			t.Fatal(err)
 		}
-		t.Setenv(env, path)
 	}
 }
 
@@ -164,11 +170,11 @@ func TestMigration(t *testing.T) {
 	hyPort := u.LocalAddr().(*net.UDPAddr).Port
 	u.Close()
 	t.Setenv("MITA_MIERU_LISTEN_PORTS", strconv.Itoa(port))
-	settings := map[string]any{"public_mieru_host": "127.0.0.1", "public_mieru_port": port, "hysteria2_sni": "example.com", "hysteria2_enabled": true, "hysteria2_port": hyPort, "router_password": "fixture-password", "routing_final": "block"}
+	settings := map[string]any{"public_mieru_host": "example.com", "hysteria2_host": "127.0.0.1", "public_mieru_port": port, "hysteria2_sni": "ignored.example", "hysteria2_enabled": true, "hysteria2_port": hyPort, "router_password": "fixture-password", "routing_final": "block"}
 	account := "dev_" + rand.Text()[:12]
 	cred := &publicapi.Credential{Username: account, Password: "device:<&>secret", Label: "Phone"}
 	user := publicapi.ProfileUser{Username: "alice", Password: "retired"}
-	profile := publicapi.Profile(user, cred, publicapi.ProfileSettings{PublicHost: "127.0.0.1", PublicPort: port, Hy2Enabled: true, Hy2Port: &hyPort, Hy2SNI: "example.com"})
+	profile := publicapi.Profile(user, cred, publicapi.ProfileSettings{Options: connections.Options{PublicHost: "example.com", PublicPort: port, Hy2Enabled: true, Hy2Port: hyPort, Hy2Host: "127.0.0.1"}})
 	users := []map[string]any{{"username": user.Username, "password": user.Password, "legacy_enabled": false, "device_limit": 2, "token": "abcdefghijklmnopqrstuv", "devices": []any{map[string]any{"hwid": "existing-device", "id": "0123456789abcdef", "mita_username": account, "password": cred.Password, "model": "Phone", "last_seen": "2026-01-01", "first_seen": "2026-01-01"}}}}
 	hour := time.Now().Unix() / 3600
 	for name, data := range map[string]any{
@@ -233,6 +239,7 @@ func TestMigration(t *testing.T) {
 	}
 	for _, node := range cfg.Proxies {
 		t.Run(node["type"].(string), func(t *testing.T) {
+			node["server"] = "127.0.0.1"
 			proxy, err := adapter.ParseProxy(node)
 			if err != nil {
 				t.Fatal(err)
@@ -274,6 +281,9 @@ func TestMigration(t *testing.T) {
 			t.Fatalf("lost or duplicated Hysteria traffic: %v", rows)
 		}
 	}
+	t.Run("protocol selection", func(t *testing.T) {
+		testProtocols(t, root, account, engine, settings, func() string { return subscribe("existing-device").Body.String() })
+	})
 	first := subscribe("another-device")
 	if first.Code != 200 || len(engine.current.config.Users) != 2 || first.Body.String() == profile || first.Body.String() != subscribe("another-device").Body.String() {
 		t.Fatal("HWID registration failed", first.Code)
@@ -293,7 +303,7 @@ func TestMigration(t *testing.T) {
 	if err := store.Write(filepath.Join(root, "settings.json"), py.Marshal(settings)); err != nil {
 		t.Fatal(err)
 	}
-	if ok, _, err := engine.Reload(); ok || err == nil || engine.current == nil || engine.current.config.HyPort != hyPort {
+	if ok, _, err := engine.Reload(); ok || err == nil || engine.current == nil || engine.current.config.Hy2Port != hyPort {
 		t.Fatal("failed bind did not roll back")
 	}
 	settings["hysteria2_port"] = hyPort
@@ -311,5 +321,145 @@ func TestMigration(t *testing.T) {
 	}
 	if len(engine.current.listeners) != 0 {
 		t.Fatal("listeners open with no authorized devices")
+	}
+}
+
+func testProtocols(t *testing.T, root, account string, e *Engine, settings map[string]any, subscribe func() string) {
+	saved := py.Marshal(settings)
+	restore := func() {
+		if err := store.Write(filepath.Join(root, "settings.json"), saved); err != nil {
+			t.Error(err)
+		}
+		if _, _, err := e.Reload(); err != nil {
+			t.Error(err)
+		}
+	}
+	defer restore()
+	cfg := map[string]any{}
+	if err := json.Unmarshal(saved, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	reload := func() {
+		if err := store.Write(filepath.Join(root, "settings.json"), py.Marshal(cfg)); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := e.Reload(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cfg["mieru_enabled"] = false
+	reload()
+	if len(e.current.listeners) != 1 || e.HysteriaStatus()["running"] != true {
+		t.Fatal("Hysteria alone not running")
+	}
+	m, err := net.Listen("tcp4", "127.0.0.1:"+e.current.config.Ports[0])
+	if err != nil {
+		t.Fatal("disabled Mieru did not release its port", err)
+	}
+	m.Close()
+	cfg["mieru_enabled"] = true
+	cfg["inbound_secret"] = rand.Text()
+	var listeners []net.Listener
+	for _, name := range []string{"vless", "naive", "anytls", "sudoku"} {
+		l := tcpListener(t)
+		if name == "sudoku" {
+			for attempt := 0; ; attempt++ {
+				udp, err := net.ListenPacket("udp4", l.Addr().String())
+				if err == nil {
+					udp.Close()
+					break
+				}
+				if attempt >= 5 {
+					t.Fatal(err)
+				}
+				l.Close()
+				l = tcpListener(t)
+			}
+		}
+		listeners = append(listeners, l)
+		cfg[name+"_enabled"] = true
+		cfg[name+"_port"] = l.Addr().(*net.TCPAddr).Port
+	}
+	for _, l := range listeners {
+		l.Close()
+	}
+	reload()
+	profile := subscribe()
+	var parsed struct{ Proxies []map[string]any }
+	if err := yaml.Unmarshal([]byte(profile), &parsed); err != nil || len(parsed.Proxies) != 6 || len(e.current.listeners) != 6 {
+		t.Fatal("six protocols expected", err)
+	}
+	for _, node := range parsed.Proxies[2:] {
+		t.Run(node["type"].(string), func(t *testing.T) {
+			node["server"] = "127.0.0.1"
+			if node["type"] == "naive" {
+				cert, err := os.ReadFile(filepath.Join(root, "example.com.crt"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				node["ca"] = string(cert)
+			}
+			proxy, err := adapter.ParseProxy(node)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer proxy.Close()
+			c := e.counters[account]
+			up, down := c.up.Load(), c.down.Load()
+			exercise(t, proxy)
+			deadline := time.Now().Add(time.Second)
+			for c.up.Load()-up < 10 || c.down.Load()-down < 10 {
+				if time.Now().After(deadline) {
+					t.Fatal("TCP or UDP bytes missing for the device")
+				}
+				time.Sleep(time.Millisecond)
+			}
+		})
+	}
+	if t.Failed() {
+		return
+	}
+	t.Run("Caddy renewal", func(t *testing.T) {
+		old := e.current
+		key := filepath.Join(root, "example.com.key")
+		write := func(path, contents string) {
+			t.Helper()
+			if err := os.WriteFile(path, []byte(contents), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, ext := range []string{".key", ".crt"} {
+			content, err := os.ReadFile(filepath.Join(root, "example.com"+ext))
+			if err != nil {
+				t.Fatal(err)
+			}
+			write(filepath.Join(root, "wrong.example"+ext), string(content))
+		}
+		if _, _, err := caddyCertificate("wrong.example"); err == nil {
+			t.Fatal("accepted the wrong hostname")
+		}
+		bad, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		der, err := x509.MarshalPKCS8PrivateKey(bad)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer write(key, old.config.TLS.key)
+		write(key, string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der})))
+		if err := e.refreshTLS(); err == nil || e.current != old {
+			t.Fatal("mismatched Caddy key displaced active listeners")
+		}
+		write(key, old.config.TLS.key+"\n")
+		if err := e.refreshTLS(); err != nil || e.current == old || len(e.current.listeners) != 6 {
+			t.Fatal("valid Caddy renewal failed", err)
+		}
+	})
+	if _, _, err := e.Restart(); err != nil {
+		t.Fatal(err)
+	}
+	if profile != subscribe() {
+		t.Fatal("credentials changed on restart")
 	}
 }

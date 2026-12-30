@@ -93,7 +93,8 @@ test('connection draft survives reloads and saves the typed values', async () =>
   await tick();
   assert.deepEqual(calls[0], ['save', {
     public_mieru_host: 'new.example', public_mieru_port: 8443, subscription_base_url: 'https://vpn.example',
-    contact_email: '', hysteria2_enabled: false, hysteria2_host: '', hysteria2_port: 443, hysteria2_sni: '',
+    contact_email: '', mieru_enabled: true, hysteria2_enabled: false, hysteria2_host: '',
+    naive_enabled: false, vless_enabled: false, anytls_enabled: false, sudoku_enabled: false,
   }]);
   assert.deepEqual(toasts.at(-1), ['Connection settings saved', undefined]);
   view.settings = {...SETTINGS, public_mieru_host: 'new.example'};
@@ -101,6 +102,51 @@ test('connection draft survives reloads and saves the typed values', async () =>
   assert.equal(view.querySelectorAll('dialog')[0].open, false, 'the editor is closed after saving');
   await edit(view, 'connection');
   assert.equal(field(view, 'public_mieru_host').value, 'new.example', 'the draft is dropped after saving');
+});
+
+test('connection protocols use the server SNI and validate shared ports', async () => {
+  const {view, calls} = await mount();
+  view.settings = {...SETTINGS, hysteria2_sni: 'legacy.example'};
+  await tick();
+  await edit(view, 'connection');
+  const save = view.querySelectorAll('button').find(b => b.textContent === 'Save connection');
+  const sni = field(view, 'hysteria2_sni');
+  assert.equal(sni.disabled, true);
+  assert.equal(sni.value, 'vpn.example');
+  assert.equal(field(view, 'mieru_enabled').checked, true);
+  assert.equal(field(view, 'naive_port').disabled, true);
+  fire(field(view, 'public_mieru_host'), 'input', {value: 'server.example'});
+  fire(field(view, 'hysteria2_host'), 'input', {value: '203.0.113.1'});
+  fire(field(view, 'mieru_enabled'), 'change', {checked: false});
+  fire(field(view, 'hysteria2_enabled'), 'change', {checked: false});
+  await tick();
+  assert.equal(sni.value, 'server.example');
+  assert.equal(save.disabled, true);
+  fire(forms(view)[0], 'submit', {preventDefault() {}});
+  await tick();
+  assert.equal(calls.length, 0);
+  for (const id of ['vless', 'naive', 'anytls', 'sudoku']) {
+    fire(field(view, id + '_enabled'), 'change', {checked: true});
+  }
+  await tick();
+  assert.equal(save.disabled, false);
+  assert.equal(field(view, 'naive_port').disabled, false);
+  fire(field(view, 'anytls_port'), 'input', {value: '8444'});
+  await tick();
+  assert.equal(save.disabled, true);
+  assert.match(view.querySelector('.protocol-error').textContent, /cannot share TCP 8444/);
+  fire(field(view, 'anytls_port'), 'input', {value: '9443'});
+  await tick();
+  fire(forms(view)[0], 'submit', {preventDefault() {}});
+  await tick();
+  assert.equal(calls.length, 1);
+  const body = calls[0][1];
+  assert.equal(body.anytls_port, 9443);
+  assert.equal(body.vless_enabled, true);
+  assert.equal(body.naive_enabled, true);
+  assert.equal(body.sudoku_enabled, true);
+  assert.equal(body.mieru_enabled, false);
+  assert.equal('hysteria2_sni' in body, false);
 });
 
 test('server settings: show the DSN, save and refresh the statuses', async () => {
@@ -135,6 +181,7 @@ test('a failed save keeps the draft and reports the error', async () => {
   await tick();
   await tick();
   assert.deepEqual(toasts.at(-1), ['invalid hostname', 'error']);
+  assert.equal(view.querySelector('.protocol-error').textContent, 'invalid hostname');
   assert.equal(field(view, 'public_mieru_host').value, 'bad host');
 });
 

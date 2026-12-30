@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -19,11 +20,10 @@ import (
 	"github.com/metacubex/mihomo/adapter"
 	"github.com/metacubex/mihomo/adapter/outbound"
 	C "github.com/metacubex/mihomo/constant"
-	"github.com/metacubex/mihomo/listener/inbound"
 	"github.com/metacubex/mihomo/log"
 	"github.com/metacubex/mihomo/tunnel"
-	"github.com/metacubex/tls"
 
+	"mita/helper/connections"
 	"mita/helper/hysteria"
 	"mita/helper/mieru"
 	"mita/helper/ports"
@@ -42,7 +42,9 @@ type config struct {
 	Users      map[string]account
 	Router     bool
 	PreferIPv4 bool
-	HyPort     int
+	connections.Options
+	TLS       tlsMaterial
+	CaddyPort int
 }
 
 type Engine struct {
@@ -54,7 +56,6 @@ type Engine struct {
 	generation     string
 	counters       map[string]*counter
 	level          atomic.Int32
-	certificate    atomic.Pointer[tls.Certificate]
 }
 
 type listener interface {
@@ -67,6 +68,7 @@ type running struct {
 	config    config
 	gateway   *gateway
 	listeners []listener
+	hy        *hyListener
 }
 
 type counter struct{ up, down atomic.Int64 }
@@ -112,8 +114,7 @@ func (e *Engine) load() (config, string, error) {
 		LoggingLevel string
 	}
 	var settings struct {
-		Enabled  bool   `json:"hysteria2_enabled"`
-		Port     int    `json:"hysteria2_port"`
+		connections.Options
 		Password string `json:"router_password"`
 	}
 	var cfg config
@@ -141,15 +142,39 @@ func (e *Engine) load() (config, string, error) {
 	}
 	cfg.Router = py.Truthy(legacy.Egress)
 	cfg.PreferIPv4 = legacy.DNS.DualStack == "PREFER_IPv4"
-	if settings.Enabled {
-		cfg.HyPort = settings.Port
-		if cfg.HyPort == 0 {
-			cfg.HyPort = 443
+	cfg.Options = settings.Options
+	if err := cfg.Validate(); err != nil {
+		return cfg, "", err
+	}
+	if cfg.NeedsCertificate() {
+		material, _, err := caddyCertificate(cfg.PublicHost)
+		if err != nil {
+			return cfg, "", err
 		}
-		if len(cfg.Users) > 0 {
-			if err := e.refreshTLS(); err != nil {
-				return cfg, "", fmt.Errorf("Hysteria 2 certificate: %w", err)
-			}
+		cfg.TLS = material
+	}
+	if cfg.VlessEnabled {
+		cfg.CaddyPort = 443
+		if value := os.Getenv("MITA_CADDY_HTTPS_PORT"); value != "" {
+			cfg.CaddyPort, _ = strconv.Atoi(value)
+		}
+		if cfg.CaddyPort < 1 || cfg.CaddyPort > 65535 {
+			return cfg, "", errors.New("invalid Caddy HTTPS port")
+		}
+	}
+	mieruOn := cfg.MieruEnabled == nil || *cfg.MieruEnabled
+	if mieruOn && cfg.VlessEnabled && slices.Contains(cfg.Ports, strconv.Itoa(cfg.CaddyPort)) {
+		return cfg, "", errors.New("Mieru is bound to the Caddy HTTPS port")
+	}
+	for _, node := range cfg.Nodes() {
+		if !node.TCP || node.Type == "mieru" {
+			continue
+		}
+		if mieruOn && slices.Contains(cfg.Ports, strconv.Itoa(node.Port)) {
+			return cfg, "", fmt.Errorf("%s port %d is bound by Mieru", node.Label, node.Port)
+		}
+		if node.Port == cfg.CaddyPort {
+			return cfg, "", errors.New("the local Caddy HTTPS port is reserved for REALITY")
 		}
 	}
 	level := log.INFO
@@ -160,35 +185,6 @@ func (e *Engine) load() (config, string, error) {
 	}
 	e.level.Store(int32(level))
 	return cfg, settings.Password, nil
-}
-
-func (e *Engine) prepare(cfg config) (*running, error) {
-	g := newGateway(cfg)
-	r := &running{config: cfg, gateway: g}
-	if len(cfg.Users) == 0 {
-		return r, nil
-	}
-	users := map[string]string{}
-	for name, u := range cfg.Users {
-		users[name] = u.Password
-
-		if e.counters[name] == nil {
-			e.counters[name] = &counter{}
-		}
-		g.counters[name] = e.counters[name]
-	}
-	m, err := inbound.NewMieru(&inbound.MieruOption{
-		BaseOption: inbound.BaseOption{NameStr: "mieru", Listen: e.listen, Port: strings.Join(cfg.Ports, ",")},
-		Transport:  "TCP", Users: users,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("Mieru configuration: %w", err)
-	}
-	r.listeners = append(r.listeners, m)
-	if cfg.HyPort != 0 {
-		r.listeners = append(r.listeners, &hyListener{engine: e, port: cfg.HyPort, users: cfg.Users})
-	}
-	return r, nil
 }
 
 func (r *running) start() error {
@@ -239,6 +235,10 @@ func (e *Engine) reload(force bool) (bool, string, error) {
 	if !force && e.current != nil && reflect.DeepEqual(e.current.config, cfg) {
 		return true, "Mihomo unchanged", nil
 	}
+	return e.apply(cfg)
+}
+
+func (e *Engine) apply(cfg config) (bool, string, error) {
 	next, err := e.prepare(cfg)
 	if err != nil {
 		return false, "", err
@@ -272,7 +272,7 @@ func (e *Engine) reload(force bool) (bool, string, error) {
 func (e *Engine) HysteriaStatus() map[string]any {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if e.current == nil || len(e.current.listeners) < 2 {
+	if e.current == nil || e.current.hy == nil {
 		return map[string]any{"enabled": true, "running": false, "online": 0, "error": "Hysteria 2 listener inactive"}
 	}
 	_, _, online := e.current.gateway.clients()
@@ -352,10 +352,8 @@ func (e *Engine) Run(ctx context.Context) error {
 				return err
 			}
 			e.mu.Lock()
-			if e.current != nil && e.current.config.HyPort != 0 && len(e.current.config.Users) > 0 {
-				if tlsErr := e.refreshTLS(); tlsErr != nil {
-					fmt.Fprintf(os.Stderr, "[mihomo] keeping current Hysteria 2 certificate: %v\n", tlsErr)
-				}
+			if tlsErr := e.refreshTLS(); tlsErr != nil {
+				fmt.Fprintf(os.Stderr, "[mihomo] keeping current Caddy certificate: %v\n", tlsErr)
 			}
 			err = e.flush()
 			e.mu.Unlock()

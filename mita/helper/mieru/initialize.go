@@ -351,8 +351,8 @@ func Initialize(root string, available bool) ([]string, error) {
 			"subscription_base_url": strings.TrimRight(envDefault("MITA_SUBSCRIPTION_BASE_URL", "http://localhost:8099"), "/"),
 			"log_level":             "INFO", "prefer_ipv4": true, "default_allow_private_ip": false, "default_allow_loopback_ip": false,
 			"postgres_dsn": strings.TrimSpace(os.Getenv("MITA_POSTGRES_DSN")), "contact_email": "",
-			"hysteria2_enabled": false, "hysteria2_host": strings.TrimSpace(os.Getenv("MITA_HY2_HOST")),
-			"hysteria2_port": hy2Port, "hysteria2_sni": "",
+			"mieru_enabled": true, "hysteria2_enabled": false, "hysteria2_host": strings.TrimSpace(os.Getenv("MITA_HY2_HOST")),
+			"hysteria2_port": hy2Port,
 		}))
 	} else if json.Unmarshal(raw, &settings) != nil || settings == nil {
 		return nil, errs.Invalidf("settings.json has an invalid structure; restore it from a backup")

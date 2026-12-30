@@ -36,7 +36,7 @@ built=$(cat -- "$built_file" 2>/dev/null || true)
 if [[ -n $built ]] && bash scripts/frontend-only.sh "$built" "$revision"; then
     # compose.yaml bind-mounts mita/web into the backend, so the merge above already updated it.
     echo "Only the frontend changed since the images were built at $built; skipping the image build."
-    docker compose up -d --no-build --wait --wait-timeout 180
+    bash scripts/start-compose.sh --no-build
 else
     bash scripts/start-compose.sh
     printf '%s\n' "$revision" > "$built_file"

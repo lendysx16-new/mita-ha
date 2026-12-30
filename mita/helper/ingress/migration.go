@@ -37,7 +37,7 @@ func PrepareMigration(ctx context.Context, root string) error {
 	if _, err = e.prepare(cfg); err != nil {
 		return err
 	}
-	if cfg.HyPort == 0 {
+	if !cfg.Hy2Enabled {
 		return nil
 	}
 	return checkpointLegacy(ctx, root, "/run/hysteria2/generation", "http://127.0.0.1:9090/traffic")

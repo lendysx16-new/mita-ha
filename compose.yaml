@@ -22,11 +22,10 @@ services:
       MITA_TELEGRAM_CHAT_IDS: ${MITA_TELEGRAM_CHAT_IDS:-}
       MITA_HY2_HOST: ${MITA_HY2_HOST:-}
       MITA_HY2_PORT: ${MITA_HY2_PORT:-443}
-      MITA_HY2_TLS_CERT: ${MITA_HY2_TLS_CERT:-/certs/fullchain.pem}
-      MITA_HY2_TLS_KEY: ${MITA_HY2_TLS_KEY:-/certs/privkey.pem}
+      MITA_CADDY_HTTPS_PORT: ${MITA_CADDY_HTTPS_PORT:-443}
     volumes:
       - mita-data:/data
-      - ${HYSTERIA_CERT_DIR:-./hysteria/certs}:/certs:ro
+      - ${CADDY_CERT_DIR:-${HYSTERIA_CERT_DIR:-./hysteria/certs}}:/certs:ro
       # The admin frontend is served from the checkout, so frontend-only updates need no rebuild.
       - ./mita/web:/app/web:ro
 

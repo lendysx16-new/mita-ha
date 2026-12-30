@@ -36,7 +36,7 @@ export function rawSubscriptionUrl(url) {
 }
 export function importUrl(data, client) {
   if (!client?.scheme) return null;
-  const params = new URLSearchParams({url: rawSubscriptionUrl(data.url), name: 'Mieru ' + data.username});
+  const params = new URLSearchParams({url: rawSubscriptionUrl(data.url), name: (data.protocols?.[0] || 'Mieru') + ' ' + data.username});
   if (client.xhwid_param) params.set('xhwid', 'true');
   return client.scheme + '://install-config?' + params.toString();
 }
@@ -122,7 +122,7 @@ export function SubscriptionView({data, browser = {}, copy: writeClipboard = cop
     .sort((a, b) => Number(b.id === preferred) - Number(a.id === preferred));
   return html`<main id="app">
     <div class="identity"><div class="logo" aria-hidden="true">M</div>
-      <div><strong>Mita</strong><small>Подключение к Mieru</small></div></div>
+      <div><strong>Mita</strong><small>${data.protocols?.join(' · ') || 'Mieru'}</small></div></div>
     <h1>Настройка VPN</h1>
     <p class="intro">Профиль <strong>${data.username}</strong> · Установка в два шага</p>
     <section class="choice" aria-label="Выбор приложения">
@@ -185,7 +185,7 @@ export function SubscriptionView({data, browser = {}, copy: writeClipboard = cop
         <p class="notice">Ссылка содержит секретный токен доступа. Не передавайте её посторонним.</p>
       </div></details></div>
     ${data.contact_email && html`<p class="contact-info">Связаться: <a href=${'mailto:' + data.contact_email}>${data.contact_email}</a></p>`}
-    <p class="footer">Mita · Приватная подписка Mieru</p>
+    <p class="footer">Mita · Приватная подписка</p>
   </main>`;
 }
 

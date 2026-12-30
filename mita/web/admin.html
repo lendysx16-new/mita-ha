@@ -304,6 +304,26 @@ dialog form.modal-form, dialog form.user-modal-form { display: block; padding: 0
 .settings-summary, .access-summary { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
 .settings-summary > div, .access-summary > div { display: grid; gap: 4px; min-width: 0; overflow-wrap: anywhere; }
 .settings-summary strong, .access-summary strong { font-size: 13px; font-weight: 560; }
+.connection-summary { display: flex; flex-wrap: wrap; gap: 7px; }
+.connection-summary > span { display: inline-flex; gap: 8px; align-items: baseline; font-size: 12px; font-weight: 560; border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 6px 9px; }
+.connection-summary code, .protocol-network { font: 11px var(--mono); color: var(--muted-foreground); }
+.connection-protocols { display: grid; min-width: 0; gap: 10px; padding: 0; border: 0; margin: 20px 0 0; }
+.connection-protocols legend { font-size: 14px; font-weight: 600; padding: 0; margin-bottom: 5px; }
+.connection-protocols p { margin: 0; }
+.protocol-list { border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
+.protocol-row { display: grid; grid-template-columns: minmax(0, 1fr) max-content 94px; gap: 14px; align-items: center; padding: 6px 12px; }
+.protocol-row + .protocol-row { border-top: 1px solid var(--border); }
+.protocol-row .check { font-size: 13px; min-height: 34px; }
+.protocol-row small { display: inline-block; margin-left: 9px; font-size: 11px; color: var(--muted-foreground); }
+.protocol-row input[type="number"] { font: 12px var(--mono); padding: 6px 9px; min-height: 32px; }
+#connectionModal input:disabled { background: var(--muted); color: var(--muted-foreground); border-color: var(--border); opacity: 1; cursor: not-allowed; }
+.protocol-error { color: var(--destructive); font-size: 12px; }
+@media (max-width: 500px) {
+  .protocol-row { padding: 6px 9px; gap: 8px; grid-template-columns: minmax(0, 1fr) max-content 80px; }
+  .protocol-row small { display: block; margin: 2px 0 0; }
+  .protocol-network { font-size: 10px; }
+  .protocol-row input[type="number"] { padding: 6px; min-height: 36px; }
+}
 .final-row > div { display: grid; gap: 4px; }
 .final-row > .btn { margin-left: auto; }
 .modal-header, .modal-footer { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 17px 22px; }

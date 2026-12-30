@@ -7,14 +7,14 @@ import (
 
 func TestPublicSettings(t *testing.T) {
 	var settings object
-	if err := json.Unmarshal([]byte("{\"router_password\":\"hidden\",\"hysteria2_auth_secret\":\"hidden\",\"hysteria2_stats_secret\":\"hidden\",\"outbounds\":[{\"name\":\"NL\",\"port\":1081,\"password\":\"internal\",\"outbound\":{\"type\":\"trojan\"},\"subscription\":{\"url\":\"https://provider.example\",\"headers\":\"Authorization: secret\",\"selector\":\"private\",\"server_name\":\"NL\",\"refresh\":false}}],\"geo_snapshots\":{\"source\":{\"domains\":[\"example.com\",\"example.org\"],\"ip_ranges\":3}}}"), &settings); err != nil {
+	if err := json.Unmarshal([]byte("{\"inbound_secret\":\"hidden\",\"router_password\":\"hidden\",\"hysteria2_auth_secret\":\"hidden\",\"hysteria2_stats_secret\":\"hidden\",\"outbounds\":[{\"name\":\"NL\",\"port\":1081,\"password\":\"internal\",\"outbound\":{\"type\":\"trojan\"},\"subscription\":{\"url\":\"https://provider.example\",\"headers\":\"Authorization: secret\",\"selector\":\"private\",\"server_name\":\"NL\",\"refresh\":false}}],\"geo_snapshots\":{\"source\":{\"domains\":[\"example.com\",\"example.org\"],\"ip_ranges\":3}}}"), &settings); err != nil {
 		t.Fatal(err)
 	}
 	public, err := PublicSettings(settings)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, key := range []string{"router_password", "hysteria2_auth_secret", "hysteria2_stats_secret"} {
+	for _, key := range []string{"inbound_secret", "router_password", "hysteria2_auth_secret", "hysteria2_stats_secret"} {
 		if _, ok := public[key]; ok {
 			t.Fatal("internal credential exposed")
 		}

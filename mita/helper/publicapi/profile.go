@@ -87,7 +87,7 @@ func (s *Server) resolveProfile(ctx context.Context, token string, headers http.
 	if json.Unmarshal(rawSettings, &settings) != nil || settings == nil {
 		return unavailable()
 	}
-	if err := json.Unmarshal(rawSettings, &cfg); err != nil {
+	if err := json.Unmarshal(rawSettings, &cfg); err != nil || cfg.Validate() != nil {
 		return unavailable()
 	}
 	if !yaml {
