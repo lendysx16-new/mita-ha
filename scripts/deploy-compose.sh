@@ -1,10 +1,15 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-cd -- "${1:?Pass the deployment checkout path}"
-revision=${2:?Pass the validated commit SHA}
-# The last revision whose images were built and started successfully. Kept inside .git so it
-# is neither tracked nor shown as an untracked file.
+revision=${1:?Pass the validated commit SHA}
+[[ $revision =~ ^[a-f0-9]{40}$ ]] || exit 2
+IFS= read -r digest
+if [[ $digest != frontend-only ]]; then
+    [[ $digest =~ ^sha256:[a-f0-9]{64}$ ]] || exit 2
+    IFS= read -r actor
+    IFS= read -r token
+    [[ -n $actor && -n $token ]] || exit 2
+fi
 built_file=.git/mita-deployed-build
 
 if [[ $(git branch --show-current) != main || -n $(git rev-parse --show-prefix) ]]; then
@@ -29,16 +34,38 @@ if ! git merge-base --is-ancestor HEAD "$revision"; then
     echo "The server checkout has diverged from the validated revision." >&2
     exit 1
 fi
-git merge --ff-only "$revision"
-
-docker compose config --quiet
-built=$(cat -- "$built_file" 2>/dev/null || true)
-if [[ -n $built ]] && bash scripts/frontend-only.sh "$built" "$revision"; then
-    # compose.yaml bind-mounts mita/web into the backend, so the merge above already updated it.
-    echo "Only the frontend changed since the images were built at $built; skipping the image build."
-    bash scripts/start-compose.sh --no-build
+if [[ $digest == frontend-only ]]; then
+    built=$(cat -- "$built_file" 2>/dev/null || true)
+    if [[ -z $built ]] || ! bash scripts/frontend-only.sh "$built" "$revision"; then
+        echo "The server needs a backend image. Run Validate manually on main." >&2
+        exit 1
+    fi
 else
-    bash scripts/start-compose.sh
-    printf '%s\n' "$revision" > "$built_file"
+    image="ghcr.io/lendysx16-new/mita-ha@$digest"
+    (
+        DOCKER_CONFIG=$(mktemp -d)
+        export DOCKER_CONFIG
+        trap 'rm -rf -- "$DOCKER_CONFIG"' EXIT
+        printf '%s\n' "$token" | docker login ghcr.io --username "$actor" --password-stdin
+        docker pull "$image"
+    )
+    unset token
+    if [[ $(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$image") != "$revision" ]]; then
+        echo "The published image does not match the validated commit." >&2
+        exit 1
+    fi
 fi
+
+git merge --ff-only "$revision"
+docker compose config --quiet
+if [[ $digest != frontend-only ]]; then
+    target=$(docker compose config --images backend)
+    running=$(docker compose ps -q backend)
+    if [[ -n $running ]]; then
+        docker image tag "$(docker inspect -f '{{.Image}}' "$running")" "$target:previous"
+    fi
+    docker image tag "$image" "$target"
+fi
+bash scripts/start-compose.sh --no-build
+printf '%s\n' "$revision" > "$built_file"
 docker compose ps

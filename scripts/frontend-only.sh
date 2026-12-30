@@ -3,7 +3,7 @@
 # Exits 0 when every file changed between the two commits takes effect without rebuilding
 # the Docker images: the admin frontend (bind-mounted from the checkout by compose.yaml),
 # its Node tests and documentation. Exits 1 otherwise, or when BASE is not a known commit.
-# CI uses it to skip the image build; deploy-compose.sh uses it to skip `--build`.
+# CI skips the image build and the server keeps its current image.
 set -euo pipefail
 
 base=${1:?Pass the base commit}

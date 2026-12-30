@@ -19,10 +19,9 @@ if [[ -z $cert_dir && $site =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]*$ ]]; then
     done
 fi
 
-if [[ ${1:-} == --no-build ]]; then
-    exec docker compose up -d --no-build --wait --wait-timeout 180
+if [[ ${1:-} != --no-build ]]; then
+    docker compose build
 fi
-docker compose build
 containers=$(docker compose ps --all --quiet --orphans)
 legacy=()
 status_volume=
@@ -58,7 +57,7 @@ if (( ${#legacy[@]} )); then
     echo "Saved pre-migration backup to $backup"
 fi
 
-docker compose up -d --no-build --wait --wait-timeout 180
+docker compose up -d --no-build --pull never --wait --wait-timeout 180
 if (( ${#legacy[@]} )); then
     docker rm "${legacy[@]}"
 fi

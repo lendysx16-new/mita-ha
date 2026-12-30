@@ -40,7 +40,7 @@ docker compose run --rm -T backend /usr/local/bin/mita-helper init-backend
 docker compose -f compose.yaml -f legacy.yaml up -d --wait
 sentinel=$(docker compose -f compose.yaml -f legacy.yaml ps -q unrelated)
 before=$(docker compose exec -T backend sha256sum /data/users.json /data/settings.json)
-bash "$start"
+bash "$start" --no-build
 after=$(docker compose exec -T backend sha256sum /data/users.json /data/settings.json)
 [[ "$before" == "$after" ]]
 [[ $(docker inspect -f '{{.State.Running}}' "$sentinel") == true ]]

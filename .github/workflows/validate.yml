@@ -7,9 +7,16 @@ on:
     branches: [main, refactor/backend-modules]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   validate:
     runs-on: ubuntu-latest
+    env:
+      PRODUCTION: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && vars.DEPLOY_ENABLED == 'true' }}
+    outputs:
+      image: ${{ steps.changes.outputs.image }}
     concurrency:
       group: validate-${{ github.event_name }}-${{ github.ref }}
       cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
@@ -58,12 +65,11 @@ jobs:
           go vet ./...
           go run honnef.co/go/tools/cmd/staticcheck@2025.1.1 ./...
           go test -race ./...
-          go build -o "$RUNNER_TEMP/mita-helper" .
-          echo "MITA_HELPER_BIN=$RUNNER_TEMP/mita-helper" >> "$GITHUB_ENV"
       - name: Shell syntax and offline Linux installer checks
         run: |
           bash -n scripts/deploy-compose.sh
           bash -n scripts/start-compose.sh
+          bash scripts/test-deploy.sh
           bash -n scripts/frontend-only.sh
           bash -n scripts/smoke-native.sh
           bash -n scripts/smoke-migration.sh
@@ -99,7 +105,9 @@ jobs:
       - name: Build the image and verify bundled awgm-box
         if: steps.changes.outputs.image == 'true'
         run: |
-          docker build -t mita-ci mita
+          docker build -t mita-ci \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" mita
           docker run --rm --network none --entrypoint /usr/local/bin/awgm-box mita-ci version
           echo '{"chat_ids": "-100123, @alerts"}' \
             | docker run --rm -i --network none --entrypoint /usr/local/bin/mita-helper mita-ci telegram-normalize \
@@ -119,23 +127,71 @@ jobs:
           docker run --rm --network none -v "$out:$out:ro" \
             --entrypoint /usr/local/bin/awgm-box mita-ci check -c "$out/config.json"
 
+      - name: Save the tested backend image
+        if: env.PRODUCTION == 'true' && steps.changes.outputs.image == 'true'
+        run: docker image save -o "$RUNNER_TEMP/backend.tar" mita-ci
+      - uses: actions/upload-artifact@v7
+        if: env.PRODUCTION == 'true' && steps.changes.outputs.image == 'true'
+        with:
+          name: backend
+          path: ${{ runner.temp }}/backend.tar
+          retention-days: 1
+          compression-level: 1
+          overwrite: true
+          if-no-files-found: error
+
+  publish:
+    name: Publish tested image
+    needs: validate
+    if: >-
+      github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+      vars.DEPLOY_ENABLED == 'true' && needs.validate.outputs.image == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      packages: write
+    outputs:
+      digest: ${{ steps.push.outputs.digest }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: backend
+          digest-mismatch: error
+      - name: Push to GHCR
+        id: push
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          docker image load -i backend.tar
+          docker image tag mita-ci "$image:$GITHUB_SHA"
+          printf '%s\n' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push "$image:$GITHUB_SHA"
+          ref=$(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$image:$GITHUB_SHA" | grep -F "$image@")
+          digest=${ref#"$image@"}
+          [[ $digest =~ ^sha256:[a-f0-9]{64}$ ]]
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+
   deploy:
     name: Deploy production
-    needs: validate
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && vars.DEPLOY_ENABLED == 'true'
+    needs: [validate, publish]
+    if: >-
+      !cancelled() && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+      vars.DEPLOY_ENABLED == 'true' && needs.validate.result == 'success' &&
+      (needs.publish.result == 'success' || needs.validate.outputs.image == 'false')
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 15
     permissions:
-      contents: read
+      packages: read
     concurrency:
       group: mita-production
       cancel-in-progress: false
     steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
       - name: Update Docker Compose on the server
         env:
+          IMAGE_REQUIRED: ${{ needs.validate.outputs.image }}
+          IMAGE_DIGEST: ${{ needs.publish.outputs.digest }}
+          GHCR_TOKEN: ${{ github.token }}
           DEPLOY_HOST: ${{ vars.DEPLOY_HOST }}
           DEPLOY_USER: ${{ vars.DEPLOY_USER }}
           DEPLOY_PORT: ${{ vars.DEPLOY_PORT || '22' }}
@@ -158,11 +214,17 @@ jobs:
           fi
           umask 077
           ssh_dir=$(mktemp -d)
-          trap 'rm -f -- "$ssh_dir/key" "$ssh_dir/known_hosts"; rmdir -- "$ssh_dir"' EXIT
+          trap 'rm -f -- "$ssh_dir/key" "$ssh_dir/known_hosts" "$ssh_dir/input"; rmdir -- "$ssh_dir"' EXIT
           printf '%s\n' "$DEPLOY_SSH_KEY" > "$ssh_dir/key"
           printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > "$ssh_dir/known_hosts"
+          if [[ $IMAGE_REQUIRED == true ]]; then
+            [[ $IMAGE_DIGEST =~ ^sha256:[a-f0-9]{64}$ ]]
+            printf '%s\n' "$IMAGE_DIGEST" "$GITHUB_ACTOR" "$GHCR_TOKEN" > "$ssh_dir/input"
+          else
+            printf '%s\n' frontend-only > "$ssh_dir/input"
+          fi
           ssh -T -i "$ssh_dir/key" -l "$DEPLOY_USER" -p "$DEPLOY_PORT" \
             -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
             -o "UserKnownHostsFile=$ssh_dir/known_hosts" -o GlobalKnownHostsFile=/dev/null \
             -o ConnectTimeout=15 -o ServerAliveInterval=30 \
-            -- "$DEPLOY_HOST" bash -s -- "$DEPLOY_PATH" "$GITHUB_SHA" < scripts/deploy-compose.sh
+            -- "$DEPLOY_HOST" "cd $DEPLOY_PATH && bash scripts/deploy-compose.sh $GITHUB_SHA" < "$ssh_dir/input"

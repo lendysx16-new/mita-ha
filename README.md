@@ -186,8 +186,8 @@ check [Caddy and SNI](#caddy-and-sni) **before the first upgrade**. The prefligh
 requires a Caddy pair for the server hostname. The old `MITA_HY2_TLS_CERT` and
 `MITA_HY2_TLS_KEY` paths are no longer used. A previous `HYSTERIA_CERT_DIR` works as
 a fallback if it contains the Caddy filenames. The `hysteria2` profile is retired.
-The deploy workflow calls the same script. It builds the image, checks the old configuration
-and traffic files, and takes a final sample from a running Hysteria 2 stats API before
+Manual upgrades build locally. Automated deployments use the image tested in CI.
+Both paths check the old configuration and traffic files and take a final sample from a running Hysteria 2 stats API before
 stopping the old listeners. Clients reconnect during the cutover. Changing the account list
 also restarts the listeners. Refreshing an existing device does not.
 
@@ -208,10 +208,23 @@ when restoring a backup to a separate volume.
 
 ### Automatic deployment from GitHub Actions
 
-The **Validate** workflow deploys pushes to `main` after CI passes. You can also run it
-manually on `main`. The runner connects to the existing server over SSH and updates
-its Compose checkout to the exact commit CI tested. The deploy job stays disabled
-until the `DEPLOY_ENABLED` repository variable is set to `true`.
+The **Validate** workflow deploys pushes to `main` when `DEPLOY_ENABLED` is `true`.
+The Linux amd64 runner builds and tests the backend image once. A separate job
+publishes that image to `ghcr.io/lendysx16-new/mita-ha` with the commit SHA as its tag.
+The server pulls by immutable digest, verifies the image revision against the tip of
+`main`, tags the running backend as `<project>-backend:previous` and starts Compose
+with `--no-build`. Frontend-only changes reuse the running image. If the server missed
+a backend update, run **Validate** manually on `main` to publish a fresh image.
+
+The publishing job needs `packages: write`. Only the deploy job's temporary
+`packages: read` token is sent over SSH. Docker uses a temporary configuration
+directory for the pull. The server needs outbound HTTPS access to GHCR.
+The SSH command is `cd <DEPLOY_PATH> && bash scripts/deploy-compose.sh <SHA>`.
+For a restricted deployment key, allow only that command for the fixed checkout
+and a 40-character lowercase hex SHA. Execute the deployment script from the
+verified tip of `main`, leaving stdin available for the digest, actor and token
+or the single line `frontend-only`. When upgrading an unrestricted SSH checkout,
+update the deployment script before the first automated deployment.
 
 In **Settings → Secrets and variables → Actions** add these repository variables:
 
