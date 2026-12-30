@@ -105,13 +105,9 @@ function serverForm(s) {
   return {log_level: s.log_level || 'INFO', postgres_dsn: s.postgres_dsn || '', postgres_outbound: s.postgres_outbound || ''};
 }
 
-const plural = (count, one, many) => count + ' ' + (count === 1 ? one : many);
-
 export function hysteriaStatus(status) {
-  if (!status?.enabled) return null;
-  return status.running
-    ? {state: 'ok', text: 'Hysteria 2 is running · ' + plural(status.online || 0, 'client', 'clients') + ' online.'}
-    : {state: 'error', text: 'Subscriptions include Hysteria 2, but it is not working: ' + (status.error || 'no answer') + '.'};
+  if (!status?.enabled || status.running) return null;
+  return {state: 'error', text: 'Subscriptions include Hysteria 2, but it is not working: ' + (status.error || 'no answer') + '.'};
 }
 
 export function logDbStatus(s, displayTime) {

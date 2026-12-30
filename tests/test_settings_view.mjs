@@ -41,8 +41,8 @@ async function mount(services = {}) {
 
 test('status texts', () => {
   assert.equal(hysteriaStatus({enabled: false}), null);
-  assert.deepEqual(hysteriaStatus({enabled: true, running: true, online: 1}),
-    {state: 'ok', text: 'Hysteria 2 is running · 1 client online.'});
+  assert.equal(hysteriaStatus({enabled: true, running: true, online: 0}), null);
+  assert.equal(hysteriaStatus({enabled: true, running: true, online: 1}), null);
   assert.match(hysteriaStatus({enabled: true, running: false, error: 'Hysteria is not answering'}).text,
     /include Hysteria 2, but it is not working: Hysteria is not answering/);
   assert.equal(logDbStatus({enabled: false}, String).state, 'off');
@@ -59,7 +59,7 @@ test('fills both forms; Connect via keeps a saved outbound that no longer exists
   assert.equal(field(view, 'public_mieru_host').value, 'vpn.example');
   assert.equal(field(view, 'public_mieru_port').value, '8443');
   assert.equal(field(view, 'hysteria2_enabled').checked, true);
-  assert.match(view.querySelector('.status-line[data-state="ok"]').textContent, /running · 1 client online/);
+  assert.equal(view.querySelector('.card .status-line'), null);
   fire(view.querySelectorAll('dialog')[0].querySelectorAll('button').find(b => b.textContent === 'Cancel'), 'click');
   await tick();
   await edit(view, 'server');
